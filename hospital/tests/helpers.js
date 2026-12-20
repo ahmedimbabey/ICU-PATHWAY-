@@ -12,3 +12,7 @@ export const DOC = { id: 'doc-1', name: 'Dr. Aldous Quill', role: 'doctor' };
 export const NURSE = { id: 'nur-1', name: 'Nurse Brindle Fenn', role: 'nurse' };
 export const ADMIN = { id: 'adm-1', name: 'Admin Fenwick Rook', role: 'admin' };
 export const PHARM = { id: 'pha-1', name: 'Pharm. Corva Lund', role: 'pharmacist' };
+export const LAB = { id: 'lab-1', name: 'Lab Tech Dorin Vale', role: 'lab' };
+export const RAD = { id: 'rad-1', name: 'Dr. Elara Moss (Radiology)', role: 'radiology' };
+export const CARDIO = { id: 'con-card', name: 'Dr. Gideon Marsh', role: 'consultant', specialty: 'Cardiology' };
+export const NEPHRO = { id: 'con-neph', name: 'Dr. Hester Wynn', role: 'consultant', specialty: 'Nephrology' };
