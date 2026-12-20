@@ -64,9 +64,14 @@ export function createOrder(db, actor, patientId, { type, urgency, details } = {
   return copy(db.state.orders.find(o => o.id === id));
 }
 
-function findOrder(db, orderId, type) {
+export function getOrder(db, orderId) {
   const o = db.state.orders.find(x => x.id === orderId);
   if (!o) throw new Error('Unknown order');
+  return o;
+}
+
+function findOrder(db, orderId, type) {
+  const o = getOrder(db, orderId);
   if (o.type !== type) throw new Error(`Order is not a ${type} order`);
   if (!OPEN.includes(o.status)) throw new Error(`Order is already ${o.status}`);
   return o;
