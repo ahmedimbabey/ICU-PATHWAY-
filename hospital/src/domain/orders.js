@@ -64,6 +64,7 @@ export function createOrder(db, actor, patientId, { type, urgency, details } = {
   return copy(db.state.orders.find(o => o.id === id));
 }
 
+// Returns the live state object: for internal domain use only, never hand it to callers.
 export function getOrder(db, orderId) {
   const o = db.state.orders.find(x => x.id === orderId);
   if (!o) throw new Error('Unknown order');

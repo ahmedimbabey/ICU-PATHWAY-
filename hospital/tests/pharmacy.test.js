@@ -27,7 +27,11 @@ test('allergyMatch: " NSAIDs " vs "Ibuprofen 400 mg" → " NSAIDs "', () => {
 });
 test('allergyMatch: direct drug-name, case/hyphen/slash variants', () => {
   assert.equal(allergyMatch('Co-Amoxiclav', ['co amoxiclav']), 'co amoxiclav');
-  assert.equal(allergyMatch('Sulfamethoxazole', ['Sulfa/drugs', 'sulfonamide']), 'sulfonamide');
+  assert.equal(allergyMatch('Sulfamethoxazole', ['Sulfonamide']), 'Sulfonamide');
+  for (const a of ['Sulfa', 'Sulfa drugs', 'Sulfa/drugs', 'Sulphonamides']) {
+    assert.equal(allergyMatch('Sulfamethoxazole', [a]), a);
+    assert.equal(allergyMatch('Co-trimoxazole', [a]), a);
+  }
   assert.equal(allergyMatch('Morphine sulfate', ['Codeine']), 'Codeine');
 });
 test('allergyMatch: no allergy → null; "Latex" vs "Paracetamol" → null; tiny allergy never matches', () => {
@@ -36,6 +40,12 @@ test('allergyMatch: no allergy → null; "Latex" vs "Paracetamol" → null; tiny
   assert.equal(allergyMatch('Paracetamol', ['Latex']), null);
   assert.equal(allergyMatch('Paracetamol', ['pa', ' ', '']), null);
   assert.equal(allergyMatch('Ceftriaxone', ['Penicillin']), null);
+  assert.equal(allergyMatch('Paracetamol', ['Opioids']), null);
+  assert.equal(allergyMatch('Morphine sulfate', ['Opioids']), 'Opioids');
+  assert.equal(allergyMatch('Amoxicillin', ['Cephalosporins']), null);
+  assert.equal(allergyMatch('Penicillin V', ['Pen']), null);
+  assert.equal(allergyMatch('Iodixanol', ['Iod']), null);
+  assert.equal(allergyMatch('Amoxicillin 500 mg', ['Amoxicillin']), 'Amoxicillin');
 });
 
 test('verify moves med out of pending queue and onto the MAR', () => {

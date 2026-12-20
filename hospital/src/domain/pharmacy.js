@@ -19,17 +19,29 @@ const norm = s => String(s ?? '').toLowerCase().replace(/[-_/]+/g, ' ').replace(
 // Allergy text additionally drops a trailing plural 's' per word ("NSAIDs" → "nsaid").
 const normAllergy = s => norm(s).split(' ').map(w => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)).join(' ');
 
-const CLASSES = Object.entries(DRUG_CLASSES).map(([key, members]) => ({ key: norm(key), members: members.map(norm) }));
+// Extra allergy wording that names a class (besides its key and member drugs).
+const CLASS_ALIASES = { sulfonamide: ['sulfa', 'sulpha', 'sulphonamide'] };
 
-/** Returns the original allergy string that matches the drug (directly or via drug class), else null. */
+const CLASSES = Object.entries(DRUG_CLASSES).map(([key, members]) => ({
+  names: [key, ...(CLASS_ALIASES[key] ?? []), ...members].map(norm),
+  members: members.map(norm),
+}));
+
+const hasWords = (text, words) => ` ${text} `.includes(` ${words} `);
+
+/**
+ * Returns the original allergy string that matches the drug, else null.
+ * Direct match: the allergy's words appear as whole words in the drug name ('Pen' never matches 'Penicillin').
+ * Class match: the allergy names a class (key, alias or member drug, as whole words) and the drug contains a member.
+ */
 export function allergyMatch(drug, allergies) {
   const d = norm(drug);
   if (!d) return null;
   for (const allergy of allergies ?? []) {
     const a = normAllergy(allergy);
     if (a.length < 3) continue;
-    if (d.includes(a)) return allergy;
-    const cls = CLASSES.find(c => a.includes(c.key) || c.members.some(m => a.includes(m)));
+    if (hasWords(d, a)) return allergy;
+    const cls = CLASSES.find(c => c.names.some(n => hasWords(a, n)));
     if (cls && cls.members.some(m => d.includes(m))) return allergy;
   }
   return null;
