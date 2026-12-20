@@ -55,7 +55,7 @@ export function createDb({ storage, now, seed }) {
           at: now().toISOString(),
           actor: { name: actor.name, role: actor.role },
           action,
-          patientId: patientId ?? null,
+          patientId: (typeof patientId === 'function' ? patientId(result) : patientId) ?? null,
           summary,
         });
       } catch (e) {

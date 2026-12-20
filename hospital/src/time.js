@@ -1,0 +1,26 @@
+// Shifts: Day 07:00–19:00, Night 19:00–07:00, in local time.
+const at = (t, dayOffset, hour) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + dayOffset, hour);
+
+export function shiftWindow(t) {
+  const h = t.getHours();
+  if (h >= 19) return { start: at(t, 0, 19), end: at(t, 1, 7), label: 'Night' };
+  if (h < 7) return { start: at(t, -1, 19), end: at(t, 0, 7), label: 'Night' };
+  return { start: at(t, 0, 7), end: at(t, 0, 19), label: 'Day' };
+}
+
+export function dayWindow(t) {
+  const first = t.getHours() < 7 ? -1 : 0;
+  return { start: at(t, first, 7), end: at(t, first + 1, 7) };
+}
+
+// Windows starting at the one containing `from` and ending no later than `to`.
+export function windowsBetween(kind, from, to) {
+  const windowOf = kind === 'shift' ? shiftWindow : dayWindow;
+  const out = [];
+  let w = windowOf(from);
+  while (w.end <= to) {
+    out.push({ start: w.start, end: w.end });
+    w = windowOf(w.end);
+  }
+  return out;
+}

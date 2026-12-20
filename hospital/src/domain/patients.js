@@ -1,0 +1,112 @@
+import { assertCan } from '../roles.js';
+
+const UNITS = ['er', 'ward', 'icu'];
+const REQUIRED = ['name', 'sex', 'dob', 'diagnosis', 'attending', 'unit', 'bed'];
+
+const blank = v => v == null || String(v).trim() === '';
+
+function checkUnit(unit) {
+  if (!UNITS.includes(unit)) throw new Error(`Unknown unit ${unit}`);
+}
+
+function checkBedFree(db, unit, bed) {
+  const taken = db.state.patients.some(p => {
+    const s = currentStay(p);
+    return s && s.unit === unit && s.bed === bed;
+  });
+  if (taken) throw new Error(`Bed ${bed} in ${unit} is occupied`);
+}
+
+export function currentStay(patient) {
+  return patient.stays.find(s => s.to === null) ?? null;
+}
+
+export function unitAt(patient, t) {
+  const ms = t.getTime();
+  const stay = patient.stays.find(s => Date.parse(s.from) <= ms && (s.to === null || ms < Date.parse(s.to)));
+  return stay ? stay.unit : null;
+}
+
+export function getPatient(db, id) {
+  const p = db.state.patients.find(x => x.id === id);
+  if (!p) throw new Error('Unknown patient');
+  return p;
+}
+
+export function guardActive(patient) {
+  if (patient.dischargedAt) throw new Error('Patient is discharged');
+}
+
+const bedKey = p => currentStay(p)?.bed ?? '';
+const byBed = (a, b) => bedKey(a).localeCompare(bedKey(b), undefined, { numeric: true });
+
+export function listUnit(db, unit) {
+  if (unit === 'discharged') return db.state.patients.filter(p => p.dischargedAt);
+  return db.state.patients.filter(p => currentStay(p)?.unit === unit).sort(byBed);
+}
+
+export function admitPatient(db, actor, input) {
+  assertCan(actor, 'admit');
+  for (const f of REQUIRED) if (blank(input[f])) throw new Error(`${f} is required`);
+  checkUnit(input.unit);
+  checkBedFree(db, input.unit, input.bed);
+  // patientId is derived from mutate's result because the id is allocated inside the commit.
+  const id = db.commit(actor, 'admit', pid => pid, `Admitted ${input.name} to ${input.unit} ${input.bed}`, st => {
+    const pid = db.id('p');
+    const at = db.now().toISOString();
+    st.patients.push({
+      id: pid,
+      mrn: `MRN${String(st.seq).padStart(6, '0')}`,
+      name: input.name,
+      sex: input.sex,
+      dob: input.dob,
+      allergies: [...(input.allergies ?? [])],
+      problems: [...(input.problems ?? [])],
+      codeStatus: input.codeStatus || 'Full code',
+      diagnosis: input.diagnosis,
+      attending: input.attending,
+      admittedAt: at,
+      dischargedAt: null,
+      stays: [{ unit: input.unit, bed: input.bed, from: at, to: null }],
+    });
+    return pid;
+  });
+  return getPatient(db, id);
+}
+
+export function transferPatient(db, actor, patientId, { unit, bed }) {
+  assertCan(actor, 'transfer');
+  guardActive(getPatient(db, patientId));
+  checkUnit(unit);
+  checkBedFree(db, unit, bed);
+  db.commit(actor, 'transfer', patientId, `Transferred to ${unit} ${bed}`, st => {
+    const p = st.patients.find(x => x.id === patientId);
+    const at = db.now().toISOString();
+    currentStay(p).to = at;
+    p.stays.push({ unit, bed, from: at, to: null });
+  });
+  return getPatient(db, patientId);
+}
+
+export function dischargePatient(db, actor, patientId, summaryText) {
+  assertCan(actor, 'discharge');
+  guardActive(getPatient(db, patientId));
+  if (blank(summaryText)) throw new Error('Discharge summary is required');
+  db.commit(actor, 'discharge', patientId, 'Discharged', st => {
+    const p = st.patients.find(x => x.id === patientId);
+    const at = db.now().toISOString();
+    currentStay(p).to = at;
+    p.dischargedAt = at;
+    st.notes.push({
+      id: db.id('n'),
+      patientId,
+      kind: 'doctor',
+      type: 'discharge',
+      text: summaryText,
+      author: { name: actor.name, role: actor.role },
+      signedAt: at,
+      parentId: null,
+    });
+  });
+  return getPatient(db, patientId);
+}

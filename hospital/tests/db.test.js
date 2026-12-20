@@ -108,3 +108,9 @@ test('reset restores the seed and saves', () => {
   assert.deepEqual(db.state, seed());
   assert.deepEqual(JSON.parse(storage.data), seed());
 });
+
+test('commit accepts a function for patientId, resolved from mutate result', () => {
+  const db = createDb({ storage: null, now, seed });
+  db.commit(actor, 'admit', r => r, 'x', () => 'p-9');
+  assert.equal(db.state.audit.at(-1).patientId, 'p-9');
+});
