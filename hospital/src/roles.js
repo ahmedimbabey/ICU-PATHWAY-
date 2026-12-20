@@ -1,0 +1,50 @@
+export const ROLES = [
+  { id: 'doctor', label: 'Doctor' },
+  { id: 'nurse', label: 'Nurse' },
+  { id: 'pharmacist', label: 'Pharmacist' },
+  { id: 'lab', label: 'Laboratory' },
+  { id: 'radiology', label: 'Radiology' },
+  { id: 'consultant', label: 'Consultant' },
+  { id: 'admin', label: 'Admin' },
+];
+
+// Fictional staff for the prototype.
+export const STAFF = [
+  { id: 'doc-1', name: 'Dr. Aldous Quill', role: 'doctor' },
+  { id: 'nur-1', name: 'Nurse Brindle Fenn', role: 'nurse' },
+  { id: 'pha-1', name: 'Pharm. Corva Lund', role: 'pharmacist' },
+  { id: 'lab-1', name: 'Lab Tech Dorin Vale', role: 'lab' },
+  { id: 'rad-1', name: 'Dr. Elara Moss (Radiology)', role: 'radiology' },
+  { id: 'adm-1', name: 'Admin Fenwick Rook', role: 'admin' },
+  { id: 'con-card', name: 'Dr. Gideon Marsh', role: 'consultant', specialty: 'Cardiology' },
+  { id: 'con-neph', name: 'Dr. Hester Wynn', role: 'consultant', specialty: 'Nephrology' },
+  { id: 'con-id', name: 'Dr. Ignatius Thorn', role: 'consultant', specialty: 'Infectious Diseases' },
+];
+
+const PERMISSIONS = {
+  admit: ['admin', 'doctor'],
+  transfer: ['admin', 'doctor'],
+  discharge: ['doctor'],
+  doctorNote: ['doctor'],
+  order: ['doctor'],
+  nursingNote: ['nurse'],
+  giveDose: ['nurse'],
+  vitals: ['nurse', 'doctor'],
+  tickBundle: ['nurse', 'doctor'],
+  bundleEvent: ['nurse', 'doctor'],
+  verifyMed: ['pharmacist'],
+  resultLab: ['lab'],
+  reportImaging: ['radiology'],
+  replyConsult: ['consultant'],
+  viewAudit: ['admin'],
+};
+
+export function can(role, action) {
+  return Object.hasOwn(PERMISSIONS, action) && PERMISSIONS[action].includes(role);
+}
+
+export function assertCan(actor, action) {
+  if (!can(actor?.role, action)) {
+    throw new Error(`Not permitted: ${actor?.role} cannot ${action}`);
+  }
+}

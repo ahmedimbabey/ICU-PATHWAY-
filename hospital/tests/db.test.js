@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createDb } from '../src/db.js';
+
+const KEY = 'hospital-prototype:v1';
+const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [] });
+const now = () => new Date('2026-12-20T08:00:00Z');
+const fakeStorage = (initial = null) => {
+  const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
+  return s;
+};
+const actor = { id: 'doc-1', name: 'Dr Test', role: 'doctor' };
+
+test('loads seed when storage empty, and saves it', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  assert.deepEqual(db.state, seed());
+  assert.equal(storage.sets[0], KEY);
+  assert.equal(db.saveError, null);
+});
+
+test('reseeds when stored JSON is corrupt or version differs', () => {
+  for (const bad of ['{bad', '{"version":0}', 'null', '[]']) {
+    const db = createDb({ storage: fakeStorage(bad), now, seed });
+    assert.deepEqual(db.state, seed(), bad);
+  }
+});
+
+test('loads valid stored state', () => {
+  const stored = { ...seed(), seq: 7 };
+  const db = createDb({ storage: fakeStorage(JSON.stringify(stored)), now, seed });
+  assert.equal(db.state.seq, 7);
+});
+
+test('commit appends audit entry with actor, action, patientId and returns mutate result', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  const out = db.commit(actor, 'note', 'p-1', 'Added note', st => { st.notes.push({ id: 'n-1' }); return 42; });
+  assert.equal(out, 42);
+  assert.equal(db.state.notes.length, 1);
+  assert.equal(db.state.audit.length, 1);
+  const a = db.state.audit[0];
+  assert.deepEqual(a.actor, { name: 'Dr Test', role: 'doctor' });
+  assert.equal(a.action, 'note');
+  assert.equal(a.patientId, 'p-1');
+  assert.equal(a.summary, 'Added note');
+  assert.equal(a.at, now().toISOString());
+  assert.ok(a.id);
+  assert.equal(JSON.parse(storage.data).audit.length, 1);
+});
+
+test('commit leaves state untouched when mutate throws', () => {
+  const db = createDb({ storage: fakeStorage(), now, seed });
+  const before = JSON.stringify(db.state);
+  assert.throws(() => db.commit(actor, 'x', null, 's', st => { st.notes.push({}); st.seq = 99; throw new Error('boom'); }), /boom/);
+  assert.equal(JSON.stringify(db.state), before);
+  assert.equal(db.state.audit.length, 0);
+});
+
+test('save failure keeps state in memory and sets saveError', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  storage.setItem = () => { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; };
+  db.commit(actor, 'note', null, 's', st => { st.notes.push({ id: 'n-1' }); });
+  assert.equal(db.state.notes.length, 1);
+  assert.ok(db.saveError);
+});
+
+test('saveError clears after a later successful save', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  const ok = storage.setItem;
+  storage.setItem = () => { throw new Error('blocked'); };
+  db.commit(actor, 'a', null, 's', () => {});
+  assert.ok(db.saveError);
+  storage.setItem = ok;
+  db.commit(actor, 'a', null, 's', () => {});
+  assert.equal(db.saveError, null);
+});
+
+test('null storage works in memory', () => {
+  const db = createDb({ storage: null, now, seed });
+  db.commit(actor, 'a', null, 's', st => { st.notes.push({}); });
+  assert.equal(db.state.notes.length, 1);
+  assert.equal(db.saveError, null);
+});
+
+test('storage whose getItem throws reseeds', () => {
+  const storage = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const db = createDb({ storage, now, seed });
+  assert.deepEqual(db.state, seed());
+  assert.ok(db.saveError);
+});
+
+test('id() yields unique prefixed ids', () => {
+  const db = createDb({ storage: null, now, seed });
+  assert.equal(db.id('p'), 'p-1');
+  assert.equal(db.id('p'), 'p-2');
+  assert.equal(db.id('n'), 'n-3');
+  assert.equal(db.state.seq, 3);
+});
+
+test('reset restores the seed and saves', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  db.commit(actor, 'a', null, 's', st => { st.notes.push({}); });
+  db.reset();
+  assert.deepEqual(db.state, seed());
+  assert.deepEqual(JSON.parse(storage.data), seed());
+});

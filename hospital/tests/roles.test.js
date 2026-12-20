@@ -1,0 +1,29 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ROLES, STAFF, can, assertCan } from '../src/roles.js';
+
+test('can() follows the matrix', () => {
+  assert.equal(can('nurse', 'order'), false);
+  assert.equal(can('doctor', 'order'), true);
+  assert.equal(can('pharmacist', 'verifyMed'), true);
+  assert.equal(can('admin', 'admit'), true);
+  assert.equal(can('doctor', 'transfer'), true);
+  assert.equal(can('nurse', 'tickBundle'), true);
+  assert.equal(can('lab', 'tickBundle'), false);
+  assert.equal(can('admin', 'viewAudit'), true);
+  assert.equal(can('doctor', 'viewAudit'), false);
+  assert.equal(can('nurse', 'unknownAction'), false);
+});
+
+test('assertCan throws for a forbidden action', () => {
+  assert.throws(() => assertCan({ role: 'nurse' }, 'order'), { message: 'Not permitted: nurse cannot order' });
+  assert.doesNotThrow(() => assertCan({ role: 'doctor' }, 'order'));
+});
+
+test('ROLES and STAFF cover every role', () => {
+  assert.deepEqual(ROLES.map(r => r.id), ['doctor', 'nurse', 'pharmacist', 'lab', 'radiology', 'consultant', 'admin']);
+  for (const r of ROLES) assert.ok(STAFF.some(s => s.role === r.id));
+  const cons = STAFF.filter(s => s.role === 'consultant').map(s => s.specialty);
+  assert.deepEqual(cons, ['Cardiology', 'Nephrology', 'Infectious Diseases']);
+  assert.equal(new Set(STAFF.map(s => s.id)).size, STAFF.length);
+});
