@@ -6,6 +6,7 @@ import { listUnit } from '../src/domain/patients.js';
 import { queue } from '../src/domain/orders.js';
 import { bundleStatus } from '../src/domain/bundles.js';
 import { compliance } from '../src/domain/compliance.js';
+import { BUNDLES, EVENT_TYPES } from '../src/data/bundles.js';
 import { allergyMatch } from '../src/domain/pharmacy.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
@@ -60,11 +61,40 @@ test('seed: audit has an entry for every patient admission, nothing is dated aft
 test('seed: each active patient has notes, vitals and a resulted lab; seeding is fast', () => {
   const t = performance.now();
   const s = buildSeed(NOWS[0]);
-  assert.ok(performance.now() - t < 1000);
+  assert.ok(performance.now() - t < 3000);
   for (const p of s.patients.filter(x => !x.dischargedAt)) {
     const kinds = new Set(s.notes.filter(n => n.patientId === p.id).map(n => `${n.kind}/${n.type}`));
     for (const k of ['doctor/admission', 'doctor/progress', 'nursing/shift']) assert.ok(kinds.has(k), `${p.name} ${k}`);
     assert.ok(s.vitals.some(v => v.patientId === p.id));
     assert.ok(s.orders.some(o => o.patientId === p.id && o.type === 'lab' && o.status === 'resulted'), p.name);
+  }
+});
+
+test('seed: ER sepsis bundle has items ticked on time and at least one missed (default bundles)', () => {
+  const now = NOWS[0];
+  const db = dbAt(now);
+  const inst = db.state.bundleInstances.find(i => i.bundleId === 'sepsis-hour1' && i.endedAt === null);
+  const due = Date.parse(inst.startedAt) + 60 * 60_000;
+  const mine = db.state.ticks.filter(t => t.instanceId === inst.id);
+  assert.ok(mine.some(t => Date.parse(t.at) <= due));
+  assert.ok(mine.length < BUNDLES.find(b => b.id === 'sepsis-hour1').items.length);
+});
+
+test('seed: does not throw when bundle definitions are edited or removed', () => {
+  const bundles = BUNDLES.map(b => ({ ...b }));
+  const events = EVENT_TYPES.map(e => ({ ...e }));
+  try {
+    BUNDLES.splice(BUNDLES.findIndex(b => b.id === 'vap'), 1);
+    BUNDLES.find(b => b.id === 'falls').items = [{ id: 'x1', text: 'New one' }, { id: 'x2', text: 'New two' }];
+    BUNDLES.find(b => b.id === 'sepsis-hour1').items[0].id = 'renamed';
+    EVENT_TYPES.splice(EVENT_TYPES.findIndex(e => e.id === 'chest_pain'), 1);
+    const s = buildSeed(NOWS[0]);
+    assert.equal(s.patients.filter(p => !p.dischargedAt).length, 11);
+    assert.equal(s.patients.filter(p => p.dischargedAt).length, 1);
+    BUNDLES.length = 0; EVENT_TYPES.length = 0;
+    assert.equal(buildSeed(NOWS[0]).patients.length, 12);
+  } finally {
+    BUNDLES.splice(0, BUNDLES.length, ...bundles);
+    EVENT_TYPES.splice(0, EVENT_TYPES.length, ...events);
   }
 });

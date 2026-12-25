@@ -3,8 +3,8 @@
 // and bundle ticks are consistent. All names are invented. No randomness, no real clock.
 import { createDb, emptyState } from './db.js';
 import { STAFF } from './roles.js';
-import { BUNDLES } from './data/bundles.js';
-import { admitPatient, transferPatient, dischargePatient } from './domain/patients.js';
+import { BUNDLES, EVENT_TYPES } from './data/bundles.js';
+import { admitPatient, transferPatient, dischargePatient, currentStay } from './domain/patients.js';
 import { addNote } from './domain/notes.js';
 import { recordVitals } from './domain/vitals.js';
 import { createOrder, resultLab, reportImaging, replyConsult } from './domain/orders.js';
@@ -18,7 +18,6 @@ const staff = id => STAFF.find(s => s.id === id);
 const [DOC, NURSE, PHARM, LAB, RAD, ADMIN] = ['doc-1', 'nur-1', 'pha-1', 'lab-1', 'rad-1', 'adm-1'].map(staff);
 const CONSULTANT = Object.fromEntries(STAFF.filter(s => s.specialty).map(s => [s.specialty, s]));
 const ENDS_ON_MOVE = ['sepsis', 'chest_pain', 'stroke', 'intubated'];
-const FORCED_GAPS = ['falls', 'vap']; // first item of these is missed in the previous and current window
 const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest X-ray in 6 weeks.';
 
 // Order specs. m = minutes after admission (or ago = minutes before now); o = extra fields.
@@ -29,13 +28,13 @@ const con = (m, sp, q, rep, o) => ({ t: 'con', m, sp, q, rep, ...o });
 const med = (m, drug, dose, route, freq, ind, o) => ({ t: 'med', m, drug, dose, route, freq, ind, ...o });
 
 // stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
-// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]. ev = [eventType, minutes after admission, ER tick plan [[item, minutes after event]]].
+// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]. ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]]].
 const ROWS = [
   { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
     v: [118, 86, 50, 24, 93, 38.9, 15, 3, null],
     adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
     prog: 'Responding partially to fluids. Awaiting lactate trend and ID advice on antibiotics.', nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
-    ev: [['sepsis', 10, [['lactate', 15], ['cultures', 30], ['antibiotics', 50], ['fluids', 75]]]],
+    ev: [['sepsis', 10, [[0, 15], [1, 30], [2, 50], [3, 75]]]],
     ord: [lab(8, 'LACTATE', { lac: 4.1 }, { u: 'stat' }), lab(8, 'CBC', { hb: 11.2, wbc: 18.2, plt: 210 }), lab(8, 'BMP', { na: 133, k: 4.6, cr: 148, urea: 11.2, glu: 12.4 }),
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Sepsis', { n: 1, ev: 24 }),
       con(0, 'Infectious Diseases', 'Antibiotic choice in sepsis with diabetes?', null, { ago: 60, u: 'urgent' })] },
@@ -43,7 +42,7 @@ const ROWS = [
     v: [96, 150, 92, 18, 96, 36.8, 15, 7, null],
     adm: 'Central chest pressure radiating to the left arm for 1 hour. ECG shows lateral ST depression. Chest pain pathway started.',
     prog: 'Pain eased after aspirin. Troponin elevated, cardiology advice requested.', nn: 'ECG done within 10 minutes. Pain score 7 reducing to 3. Remains on monitor.',
-    ev: [['chest_pain', 5, [['i1', 3], ['i2', 8]]]],
+    ev: [['chest_pain', 5, [[0, 3], [1, 8]]]],
     ord: [lab(6, 'TROPONIN', { trop: 48 }, { u: 'stat' }), img(10, 'Chest X-ray', 'Chest pain', 'No consolidation. Heart size at the upper limit of normal.', { u: 'urgent' }),
       med(8, 'Aspirin', '300 mg', 'PO', 'once', 'ACS', { n: 1 }), med(0, 'Atorvastatin', '80 mg', 'PO', 'nightly', 'ACS', { f: 'pending', ago: 20 }),
       con(0, 'Cardiology', 'Troponin rise with ST depression: timing of angiography?', null, { ago: 40, u: 'urgent' })] },
@@ -119,7 +118,7 @@ const ROWS = [
     v: [96, 118, 70, 18, 96, 37.2, 15, 1, 55],
     adm: 'Fever, productive cough and hypotension. Sepsis pathway started in ER, transferred to ICU for vasopressor support.',
     prog: 'Off vasopressors, afebrile. Moved to the ward. Completing oral antibiotics before discharge.', nn: 'Mobilising independently. Observations stable. Discharge teaching completed.',
-    ev: [['sepsis', 10, [['lactate', 15], ['cultures', 25], ['antibiotics', 40], ['fluids', 50], ['vasopressors', 58]]], ['central_line', 260]],
+    ev: [['sepsis', 10, [[0, 15], [1, 25], [2, 40], [3, 50], [4, 58]]], ['central_line', 260]],
     ord: [lab(8, 'LACTATE', { lac: 3.6 }, { u: 'stat' }), lab(8, 'CBC', { hb: 13.4, wbc: 17.9, plt: 230 }), lab(60, 'CRP', { crp: 188 }), img(30, 'Chest X-ray', 'Pneumonia', 'Left lower lobe consolidation.'),
       con(120, 'Infectious Diseases', 'Duration of antibiotics?', 'Seven days total. Switch to oral amoxicillin once afebrile for 48 hours.'),
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Pneumonia', { n: 4, ev: 24 })] },
@@ -173,12 +172,17 @@ export function buildSeed(now) {
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
     for (let n = 0, t = t0 + 5 * MIN; t <= nowMs; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, vitalsAt(s.v, n)));
 
+    // Bundle content is user-editable: skip events/ticks that no longer exist instead of failing.
+    const eventInstance = type => db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null
+      && BUNDLES.find(b => b.id === i.bundleId)?.trigger?.event === type);
     for (const [type, m, ticks = []] of s.ev ?? []) {
+      if (!EVENT_TYPES.some(e => e.id === type)) continue;
       sched(when(m), () => startEvent(db, NURSE, id.value, type));
-      for (const [item, dm] of ticks) {
+      for (const [pos, dm] of ticks) {
         sched(when(m + dm), () => {
-          const inst = db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null && BUNDLES.find(b => b.id === i.bundleId)?.trigger.event === type);
-          tickItem(db, NURSE, inst.id, item);
+          const inst = eventInstance(type);
+          const item = inst && BUNDLES.find(b => b.id === inst.bundleId).items[pos];
+          if (item) tickItem(db, NURSE, inst.id, item.id);
         });
       }
     }
@@ -206,8 +210,13 @@ export function buildSeed(now) {
     }
   }
 
-  // Hourly nursing round: tick bundle items a little into each window. A hashed few are never done,
-  // and FORCED_GAPS guarantees some overdue items at `now` whatever the clock.
+  // Per unit, the first shift bundle (else daily) gets its last item missed in the previous and current
+  // window of `now`, so overdue items exist whatever the clock. Derived from the live bundle list.
+  const forcedBundle = unit => (BUNDLES.find(b => b.units.includes(unit) && b.frequency === 'shift')
+    ?? BUNDLES.find(b => b.units.includes(unit) && b.frequency === 'daily'))?.id;
+  const unitOf = patientId => currentStay(db.state.patients.find(p => p.id === patientId))?.unit;
+
+  // Hourly nursing round: tick bundle items a little into each window. A hashed few are never done.
   const nursingRound = () => {
     const t = clock.getTime();
     for (const inst of db.state.bundleInstances.filter(i => i.endedAt === null)) {
@@ -219,7 +228,7 @@ export function buildSeed(now) {
       const prev = bundle.frequency === 'once' ? cur : windowFor(bundle, inst, new Date(cur.start.getTime() - 1));
       bundle.items.forEach((item, k) => {
         if (t < open + (1 + k) * H || (bundle.frequency === 'once' && t > w.end.getTime())) return;
-        if (FORCED_GAPS.includes(bundle.id) && k === 0 && w.start.getTime() >= prev.start.getTime()) return;
+        if (bundle.id === forcedBundle(unitOf(inst.patientId)) && k === bundle.items.length - 1 && w.start.getTime() >= prev.start.getTime()) return;
         if (hash(`${inst.id}|${item.id}|${w.start.getTime()}`) % 12 === 0) return;
         if (db.state.ticks.some(x => x.instanceId === inst.id && x.itemId === item.id && x.windowStart === w.start.toISOString())) return;
         tickItem(db, NURSE, inst.id, item.id);
