@@ -33,6 +33,14 @@ export function ageYears(dob, now) {
   return age;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// `hh:mm` if `t` is on the same local day as `now`, else `dd Mon hh:mm`.
+export function fmtShortTime(t, now) {
+  const d = new Date(t);
+  return fmtDate(d) === fmtDate(now) ? hhmm(d) : `${two(d.getDate())} ${MONTHS[d.getMonth()]} ${hhmm(d)}`;
+}
+
 // Day 1 = admission calendar date (local time).
 export function dayNumber(admittedAt, now) {
   const a = new Date(admittedAt);

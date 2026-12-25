@@ -88,3 +88,19 @@ test('latestNews2 uses complete sets and reports trend', () => {
   assert.deepEqual([r.score.total, r.trend], [2, 'same']);
   assert.notEqual(r.at, last.at);
 });
+
+test('latestNews2 reports a newer incomplete set', () => {
+  const { db, setNow } = makeDb();
+  const p = admitPatient(db, DOC, { name: 'A B', sex: 'F', dob: '1970-01-01', diagnosis: 'x', attending: 'Dr Q', unit: 'icu', bed: 'I1' });
+  let h = 8;
+  const record = v => { setNow(new Date(2026, 11, 20, ++h, 0)); return recordVitals(db, NURSE, p.id, v); };
+  const newer = () => latestNews2(db, p.id).newerIncompleteAt;
+
+  record(set());
+  assert.equal(newer(), null);
+  record({ hr: 150 });
+  const second = record({ temp: 39 });
+  assert.equal(newer(), second.at); // the newest of the later sets
+  record(set());
+  assert.equal(newer(), null); // an older incomplete set does not count
+});

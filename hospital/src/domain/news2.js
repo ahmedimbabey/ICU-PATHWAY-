@@ -37,12 +37,15 @@ export function news2(set) {
 }
 
 // Score of the most recent complete set; trend is against the complete set before it.
+// newerIncompleteAt: time of the newest set when it is incomplete, so the score shown is not the latest reading.
 export function latestNews2(db, patientId) {
-  const scored = vitalsFor(db, patientId).map(v => ({ at: v.at, score: news2(v) })).filter(x => x.score);
+  const sets = vitalsFor(db, patientId).map(v => ({ at: v.at, score: news2(v) }));
+  const scored = sets.filter(x => x.score);
   const last = scored.at(-1);
   if (!last) return null;
   const prev = scored.at(-2);
   const diff = prev ? last.score.total - prev.score.total : null;
   const trend = diff === null ? null : diff > 0 ? 'up' : diff < 0 ? 'down' : 'same';
-  return { score: last.score, at: last.at, trend };
+  const newest = sets.at(-1);
+  return { score: last.score, at: last.at, trend, newerIncompleteAt: newest.score ? null : newest.at };
 }

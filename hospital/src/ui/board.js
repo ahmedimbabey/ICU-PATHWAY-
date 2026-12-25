@@ -1,4 +1,4 @@
-import { el, fmtDate, ageYears, dayNumber } from './dom.js';
+import { el, fmtDate, fmtShortTime, ageYears, dayNumber } from './dom.js';
 import { can } from '../roles.js';
 import { listUnit, currentStay } from '../domain/patients.js';
 import { patientAlerts } from '../domain/summary.js';
@@ -8,11 +8,26 @@ export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', dischar
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-// NEWS2 total in a band-coloured chip, or `—` for a missing or incomplete set. `prefix` is for the header.
-export function news2Chip(score, prefix = '') {
-  if (!score) return el('span', { text: '—', attrs: { title: 'Incomplete set', 'aria-label': 'Incomplete set' } });
+// NEWS2 total in a band-coloured chip, or `—` for a missing or incomplete set. Non-low bands are named in
+// the text, so bands never differ by colour alone. The header names the band beside the chip instead.
+export function news2Chip(score, { prefix = '', withBand = true } = {}) {
+  if (!score) {
+    return el('span', { attrs: { title: 'Incomplete set' } },
+      el('span', { text: '—', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { cls: 'visually-hidden', text: 'Incomplete set' }));
+  }
   const { label, colour } = NEWS2_BANDS[score.band];
-  return el('span', { cls: `chip news2 news2-${colour}`, text: `${prefix}${score.total}`, attrs: { title: label } });
+  const band = withBand && score.band !== 'low' ? ` · ${label}` : '';
+  return el('span', { cls: `chip news2 news2-${colour}`, text: `${prefix}${score.total}${band}`, attrs: { title: label } });
+}
+
+// Board cell: score, when it was taken, and a warning if a newer partial set was recorded since.
+function news2Cell(latest, now) {
+  if (!latest) return el('div', {}, news2Chip(null));
+  const line = text => el('span', { cls: 'news2-when muted', text });
+  return el('div', {}, news2Chip(latest.score),
+    line(fmtShortTime(latest.at, now)),
+    latest.newerIncompleteAt ? line(`Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}`) : null);
 }
 
 export function alertChips(a, news2Score) {
@@ -51,7 +66,7 @@ export function boardView(ctx, root, { unit }) {
     const link = text => el('a', { text, attrs: { href } });
     const cell = (label, content, cls) => el('td', { cls, attrs: { 'data-label': label } }, content);
     const plain = text => el('div', { text });
-    const score = discharged ? null : latestNews2(db, p.id)?.score;
+    const latest = discharged ? null : latestNews2(db, p.id);
     tbody.append(el('tr', {},
       cell('Bed', link(stay?.bed ?? '—')),
       cell('Name', link(p.name), 'name'),
@@ -59,9 +74,9 @@ export function boardView(ctx, root, { unit }) {
       cell('MRN', plain(p.mrn)),
       cell('Diagnosis', plain(p.diagnosis)),
       cell(discharged ? 'Discharged' : 'Day', plain(discharged ? fmtDate(p.dischargedAt) : String(dayNumber(p.admittedAt, now)))),
-      discharged ? null : cell('NEWS2', el('div', {}, news2Chip(score))),
+      discharged ? null : cell('NEWS2', news2Cell(latest, now)),
       cell('Attending', plain(p.attending)),
-      cell('Alerts', alertChips(patientAlerts(db, p, now), score)),
+      cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
     ));
   }
   root.append(el('table', { cls: 'board' },
