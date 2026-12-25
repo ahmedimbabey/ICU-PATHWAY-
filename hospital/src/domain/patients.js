@@ -1,4 +1,5 @@
 import { assertCan } from '../roles.js';
+import { onUnitChange, endAllBundles } from './bundles.js';
 
 const UNITS = ['er', 'ward', 'icu'];
 const REQUIRED = ['name', 'sex', 'dob', 'diagnosis', 'attending', 'unit', 'bed'];
@@ -69,6 +70,7 @@ export function admitPatient(db, actor, input) {
       dischargedAt: null,
       stays: [{ unit: input.unit, bed: input.bed, from: at, to: null }],
     });
+    onUnitChange(db, st, st.patients.at(-1), at, actor);
     return pid;
   });
   return getPatient(db, id);
@@ -84,6 +86,7 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
     const at = db.now().toISOString();
     currentStay(p).to = at;
     p.stays.push({ unit, bed, from: at, to: null });
+    onUnitChange(db, st, p, at, actor);
   });
   return getPatient(db, patientId);
 }
@@ -97,6 +100,7 @@ export function dischargePatient(db, actor, patientId, summaryText) {
     const at = db.now().toISOString();
     currentStay(p).to = at;
     p.dischargedAt = at;
+    endAllBundles(st, patientId, at);
     st.notes.push({
       id: db.id('n'),
       patientId,
