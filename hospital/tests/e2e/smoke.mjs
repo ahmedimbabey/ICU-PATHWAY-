@@ -1,0 +1,86 @@
+// Browser smoke test. Run: node hospital/tests/e2e/smoke.mjs
+// Later tasks append entries to STEPS (name + async fn({ page, check })).
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import http from 'node:http';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const PORT = 8765;
+const URL_ = `http://127.0.0.1:${PORT}/hospital/`;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function ping() {
+  return new Promise(res => {
+    const req = http.get(URL_, r => { r.resume(); res(r.statusCode === 200); });
+    req.on('error', () => res(false));
+  });
+}
+function check(cond, msg) { if (!cond) throw new Error(msg); }
+
+export const STEPS = [
+  ['banner is shown', async ({ page }) => {
+    const t = await page.locator('#banner').innerText();
+    check(t.includes('Prototype — sample data only, not for clinical use'), `banner text missing: ${t}`);
+  }],
+  ['role picker lists 9 staff', async ({ page }) => {
+    await page.waitForSelector('button[data-staff]');
+    check(await page.locator('button[data-staff]').count() === 9, 'expected 9 staff buttons');
+  }],
+  ['nurse sees ICU board with 4 rows', async ({ page }) => {
+    await page.click('button[data-staff="nur-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    check(page.url().endsWith('#/unit/icu'), `expected ICU route, got ${page.url()}`);
+    const n = await page.locator('table.board tbody tr').count();
+    check(n === 4, `expected 4 ICU rows, got ${n}`);
+  }],
+  ['admit then reset restores sample data', async ({ page }) => {
+    const count = () => page.evaluate(() => window.__hospital.db.state.patients.length);
+    const before = await count();
+    await page.evaluate(async () => {
+      const { admitPatient } = await import('/hospital/src/domain/patients.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      admitPatient(window.__hospital.db, STAFF.find(s => s.id === 'adm-1'), {
+        name: 'Smoke Test', sex: 'M', dob: '1980-01-01', diagnosis: 'Test', attending: 'Dr. Aldous Quill', unit: 'er', bed: 'ER6',
+      });
+    });
+    check(await count() === before + 1, 'admit did not add a patient');
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    check(await count() === before, 'reset did not remove the admitted patient');
+    check(await page.evaluate(() => !window.__hospital.db.state.patients.some(p => p.name === 'Smoke Test')), 'extra patient still present');
+  }],
+];
+
+async function main() {
+  const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
+  let browser;
+  let failed = false;
+  try {
+    for (let i = 0; i < 50 && !(await ping()); i++) await sleep(100);
+    check(await ping(), 'http server did not start');
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    page.on('pageerror', e => { throw e; });
+    await page.goto(URL_);
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await page.reload();
+    for (const [name, fn] of STEPS) {
+      try { await fn({ page, check }); console.log(`ok   ${name}`); }
+      catch (e) { failed = true; console.error(`FAIL ${name}: ${e.message}`); break; }
+    }
+  } catch (e) {
+    failed = true;
+    console.error(`FAIL setup: ${e.message}`);
+  } finally {
+    await browser?.close();
+    server.kill();
+  }
+  process.exit(failed ? 1 : 0);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
