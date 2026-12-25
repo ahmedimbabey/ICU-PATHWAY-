@@ -1,9 +1,9 @@
 // Admin views: admit form, transfer/discharge panels (used by the chart header), compliance, audit.
-import { el, clear, showError, runAction, fmtDateTime } from './dom.js';
+import { el, clear, showError, runAction, fmtDate, fmtDateTime } from './dom.js';
 import { can, STAFF } from '../roles.js';
 import { UNIT_LABELS } from './board.js';
 import { BEDS, freeBeds } from './beds.js';
-import { admitPatient, transferPatient, dischargePatient } from '../domain/patients.js';
+import { admitPatient, transferPatient, dischargePatient, currentStay } from '../domain/patients.js';
 import { buildDischargeSummary } from '../domain/summary.js';
 import { compliance } from '../domain/compliance.js';
 
@@ -15,16 +15,21 @@ const unitSelect = id => el('select', { attrs: { id } }, ...UNITS.map(u => el('o
 const splitList = s => s.split(',').map(x => x.trim()).filter(Boolean);
 
 // A unit select + bed select that lists only free beds of the chosen unit.
-function bedPicker(db, unitId, bedId) {
+// `submit` (set later via picker.submit) is disabled while the chosen unit has no free bed.
+function bedPicker(db, unitId, bedId, excludeUnit = null) {
   const unit = unitSelect(unitId);
+  if (excludeUnit) [...unit.options].find(o => o.value === excludeUnit)?.remove();
   const bed = el('select', { attrs: { id: bedId } });
+  const picker = { unit, bed, submit: null };
   const fill = () => {
     const free = freeBeds(db, unit.value);
     bed.replaceChildren(...(free.length ? free : ['']).map(b => el('option', { text: b || 'No free beds', attrs: { value: b } })));
+    if (picker.submit) picker.submit.disabled = !free.length;
   };
   unit.addEventListener('change', fill);
+  picker.refresh = fill;
   fill();
-  return { unit, bed };
+  return picker;
 }
 
 export function admitView(ctx, root) {
@@ -34,20 +39,23 @@ export function admitView(ctx, root) {
   const f = {
     name: el('input', { attrs: { id: 'a-name', type: 'text', required: '' } }),
     sex: select('a-sex', ['Female', 'Male', 'Other']),
-    dob: el('input', { attrs: { id: 'a-dob', type: 'date', required: '' } }),
+    dob: el('input', { attrs: { id: 'a-dob', type: 'date', required: '', max: fmtDate(new Date()) } }),
     allergies: el('input', { attrs: { id: 'a-allergies', type: 'text', placeholder: 'comma-separated' } }),
     problems: el('input', { attrs: { id: 'a-problems', type: 'text', placeholder: 'comma-separated' } }),
     code: select('a-code', CODE_STATUSES),
     diagnosis: el('input', { attrs: { id: 'a-diagnosis', type: 'text', required: '' } }),
     attending: select('a-attending', STAFF.filter(s => s.role === 'doctor').map(s => s.name)),
   };
-  const { unit, bed } = bedPicker(db, 'a-unit', 'a-bed');
+  const picker = bedPicker(db, 'a-unit', 'a-bed');
+  const { unit, bed } = picker;
   const form = el('form', { cls: 'card form', attrs: { 'aria-label': 'Admit patient' } },
     ...field('Name', 'a-name', f.name), ...field('Sex', 'a-sex', f.sex), ...field('Date of birth', 'a-dob', f.dob),
     ...field('Allergies', 'a-allergies', f.allergies), ...field('Problems', 'a-problems', f.problems),
     ...field('Code status', 'a-code', f.code), ...field('Admitting diagnosis', 'a-diagnosis', f.diagnosis),
     ...field('Attending', 'a-attending', f.attending), ...field('Unit', 'a-unit', unit), ...field('Bed', 'a-bed', bed),
     el('button', { cls: 'btn', text: 'Admit', attrs: { type: 'submit' } }));
+  picker.submit = form.querySelector('button[type=submit]');
+  picker.refresh();
   form.addEventListener('submit', e => {
     e.preventDefault();
     let patient;
@@ -79,12 +87,15 @@ export function headerActions(ctx, patient) {
 }
 
 function transferPanel(ctx, patient, close) {
-  const { unit, bed } = bedPicker(ctx.db, 't-unit', 't-bed');
+  const picker = bedPicker(ctx.db, 't-unit', 't-bed', currentStay(patient).unit);
+  const { unit, bed } = picker;
   const form = el('form', { cls: 'card form', attrs: { 'aria-label': 'Transfer patient' } },
     ...field('Unit', 't-unit', unit), ...field('Bed', 't-bed', bed),
     el('div', { cls: 'toolbar' },
       el('button', { cls: 'btn', text: 'Confirm transfer', attrs: { type: 'submit' } }),
       el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } })));
+  picker.submit = form.querySelector('button[type=submit]');
+  picker.refresh();
   form.addEventListener('submit', e => {
     e.preventDefault();
     runAction(ctx, form, () => transferPatient(ctx.db, ctx.actor, patient.id, { unit: unit.value, bed: bed.value }));

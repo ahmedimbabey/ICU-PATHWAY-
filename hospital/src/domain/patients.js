@@ -79,6 +79,8 @@ export function admitPatient(db, actor, input) {
 export function transferPatient(db, actor, patientId, { unit, bed }) {
   assertCan(actor, 'transfer');
   guardActive(getPatient(db, patientId));
+  if (blank(unit)) throw new Error('unit is required');
+  if (blank(bed)) throw new Error('bed is required');
   checkUnit(unit);
   checkBedFree(db, unit, bed);
   db.commit(actor, 'transfer', patientId, `Transferred to ${unit} ${bed}`, st => {

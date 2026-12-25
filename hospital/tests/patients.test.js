@@ -125,3 +125,14 @@ test('listUnit sorts beds naturally (ICU2 before ICU10)', () => {
   for (const bed of ['ICU10', 'ICU2', 'ICU1']) admitPatient(db, ADMIN, input({ name: bed, unit: 'icu', bed }));
   assert.deepEqual(listUnit(db, 'icu').map(p => currentStay(p).bed), ['ICU1', 'ICU2', 'ICU10']);
 });
+
+test('transfer with blank bed or unit throws and writes nothing', () => {
+  const { db } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const a = admitPatient(db, ADMIN, input({ bed: 'W1' }));
+  const audits = db.state.audit.length;
+  assert.throws(() => transferPatient(db, DOC, a.id, { unit: 'icu', bed: '' }), /bed is required/);
+  assert.throws(() => transferPatient(db, DOC, a.id, { unit: 'icu', bed: '  ' }), /bed is required/);
+  assert.throws(() => transferPatient(db, DOC, a.id, { unit: '', bed: 'ICU1' }), /unit is required/);
+  assert.equal(currentStay(getPatient(db, a.id)).bed, 'W1');
+  assert.equal(db.state.audit.length, audits);
+});
