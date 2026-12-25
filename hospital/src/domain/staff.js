@@ -24,7 +24,9 @@ export function signIn(db, loginId, password) {
     db.commit(account, 'signIn', null, 'Signed in', () => {});
     return publicStaff(account);
   }
-  db.commit({ name: 'Unknown', role: 'none' }, 'signInFailed', null, `Failed sign-in for ID ${wanted}`, () => {});
+  // Only a known ID is logged: the ID box may hold a mistyped or pasted password.
+  const who = account ? `ID ${account.loginId}` : 'an unknown ID';
+  db.commit({ name: 'Unknown', role: 'none' }, 'signInFailed', null, `Failed sign-in for ${who}`, () => {});
   return null;
 }
 

@@ -25,6 +25,10 @@ test('sha256 agrees with node:crypto across block boundaries', async () => {
     const text = 'x'.repeat(n);
     assert.equal(sha256(text), createHash('sha256').update(text).digest('hex'), `length ${n}`);
   }
+  for (const n of [1, 7, 8, 13, 50, 200]) {
+    const text = 'é😀中'.repeat(n); // 9 UTF-8 bytes per repeat
+    assert.equal(sha256(text), createHash('sha256').update(text).digest('hex'), `multi-byte x${n}`);
+  }
 });
 
 test('hashPassword is the salted sha256', () => {
@@ -53,7 +57,20 @@ test('signIn with a wrong password or unknown ID returns null and audits the att
   const last = db.state.audit.at(-1);
   assert.equal(last.action, 'signInFailed');
   assert.deepEqual(last.actor, { name: 'Unknown', role: 'none' });
-  assert.equal(last.summary, 'Failed sign-in for ID X9999');
+  assert.equal(last.summary, 'Failed sign-in for an unknown ID');
+});
+
+test('a wrong password for a known ID logs that ID', () => {
+  const db = seedAccounts();
+  assert.equal(signIn(db, ' d1001 ', 'wrong'), null);
+  assert.equal(db.state.audit.at(-1).summary, 'Failed sign-in for ID D1001');
+});
+
+test('text typed as an unknown ID is not stored anywhere', () => {
+  const db = seedAccounts();
+  assert.equal(signIn(db, 'Secret-Zebra-77', ''), null);
+  assert.equal(db.state.audit.at(-1).action, 'signInFailed');
+  assert.ok(!JSON.stringify(db.state).toUpperCase().includes('SECRET-ZEBRA-77'));
 });
 
 test('consultant sign-in carries specialty', () => {
@@ -114,8 +131,10 @@ test('addStaff validates fields', () => {
 
 test('only admin may add staff or reset passwords', () => {
   const db = seedAccounts();
+  const before = [snapshot(db), JSON.stringify(db.state.staff)];
   assert.throws(() => addStaff(db, DOC, { name: 'X', role: 'nurse', loginId: 'Z100', password: 'p' }), /Not permitted/);
   assert.throws(() => resetPassword(db, NURSE, 'doc-1', 'x'), /Not permitted/);
+  assert.deepEqual([snapshot(db), JSON.stringify(db.state.staff)], before);
 });
 
 test('resetPassword changes the password; old one stops working', () => {
@@ -125,8 +144,10 @@ test('resetPassword changes the password; old one stops working', () => {
   assert.equal(db.state.audit.at(-1).summary, 'Reset password for Nurse Brindle Fenn');
   assert.equal(signIn(db, 'N2001', 'demo1234'), null);
   assert.equal(signIn(db, 'N2001', 'newpass').id, 'nur-1');
+  const before = [snapshot(db), JSON.stringify(db.state.staff)];
   assert.throws(() => resetPassword(db, ADMIN, 'nope', 'x'), /Staff member not found/);
   assert.throws(() => resetPassword(db, ADMIN, 'nur-1', ''), /Password is required/);
+  assert.deepEqual([snapshot(db), JSON.stringify(db.state.staff)], before);
 });
 
 test('passwords never appear in state, audit or listStaff', () => {
