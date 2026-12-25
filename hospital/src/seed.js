@@ -11,6 +11,7 @@ import { createOrder, resultLab, reportImaging, replyConsult } from './domain/or
 import { verifyMed, rejectMed, recordDose } from './domain/pharmacy.js';
 import { startEvent, endEvent, tickItem, windowFor } from './domain/bundles.js';
 import { buildDischargeSummary } from './domain/summary.js';
+import { makeAccount } from './domain/staff.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -140,6 +141,8 @@ export function buildSeed(now) {
   const startMs = hourStart.getTime() - 96 * H;
   let clock = new Date(startMs);
   const db = createDb({ storage: null, now: () => clock, seed: emptyState });
+  // Before the first commit, so every cloned draft carries the accounts.
+  db.state.staff = STAFF.map(s => makeAccount({ ...s, password: 'demo1234', salt: `seed-${s.id}` }));
 
   const plan = [];
   const at = (t, fn) => plan.push({ t, seq: plan.length, fn });

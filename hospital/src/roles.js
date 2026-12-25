@@ -10,15 +10,15 @@ export const ROLES = [
 
 // Fictional staff for the prototype.
 export const STAFF = [
-  { id: 'doc-1', name: 'Dr. Aldous Quill', role: 'doctor' },
-  { id: 'nur-1', name: 'Nurse Brindle Fenn', role: 'nurse' },
-  { id: 'pha-1', name: 'Pharm. Corva Lund', role: 'pharmacist' },
-  { id: 'lab-1', name: 'Lab Tech Dorin Vale', role: 'lab' },
-  { id: 'rad-1', name: 'Dr. Elara Moss (Radiology)', role: 'radiology' },
-  { id: 'adm-1', name: 'Admin Fenwick Rook', role: 'admin' },
-  { id: 'con-card', name: 'Dr. Gideon Marsh', role: 'consultant', specialty: 'Cardiology' },
-  { id: 'con-neph', name: 'Dr. Hester Wynn', role: 'consultant', specialty: 'Nephrology' },
-  { id: 'con-id', name: 'Dr. Ignatius Thorn', role: 'consultant', specialty: 'Infectious Diseases' },
+  { id: 'doc-1', loginId: 'D1001', name: 'Dr. Aldous Quill', role: 'doctor' },
+  { id: 'nur-1', loginId: 'N2001', name: 'Nurse Brindle Fenn', role: 'nurse' },
+  { id: 'pha-1', loginId: 'P3001', name: 'Pharm. Corva Lund', role: 'pharmacist' },
+  { id: 'lab-1', loginId: 'L4001', name: 'Lab Tech Dorin Vale', role: 'lab' },
+  { id: 'rad-1', loginId: 'R5001', name: 'Dr. Elara Moss (Radiology)', role: 'radiology' },
+  { id: 'adm-1', loginId: 'A9001', name: 'Admin Fenwick Rook', role: 'admin' },
+  { id: 'con-card', loginId: 'C6001', name: 'Dr. Gideon Marsh', role: 'consultant', specialty: 'Cardiology' },
+  { id: 'con-neph', loginId: 'C6002', name: 'Dr. Hester Wynn', role: 'consultant', specialty: 'Nephrology' },
+  { id: 'con-id', loginId: 'C6003', name: 'Dr. Ignatius Thorn', role: 'consultant', specialty: 'Infectious Diseases' },
 ];
 
 const PERMISSIONS = {
@@ -37,6 +37,7 @@ const PERMISSIONS = {
   reportImaging: ['radiology'],
   replyConsult: ['consultant'],
   viewAudit: ['admin'],
+  manageStaff: ['admin'],
 };
 
 export function can(role, action) {

@@ -27,3 +27,13 @@ test('ROLES and STAFF cover every role', () => {
   assert.deepEqual(cons, ['Cardiology', 'Nephrology', 'Infectious Diseases']);
   assert.equal(new Set(STAFF.map(s => s.id)).size, STAFF.length);
 });
+
+test('every STAFF entry has a unique loginId', () => {
+  assert.ok(STAFF.every(s => s.loginId));
+  assert.equal(new Set(STAFF.map(s => s.loginId)).size, STAFF.length);
+});
+
+test('only admin may manage staff', () => {
+  assert.equal(can('admin', 'manageStaff'), true);
+  assert.equal(can('doctor', 'manageStaff'), false);
+});
