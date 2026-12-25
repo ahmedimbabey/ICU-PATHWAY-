@@ -22,7 +22,7 @@ export function showError(container, err) {
   return p;
 }
 
-const two = n => String(n).padStart(2, '0');
+export const two = n => String(n).padStart(2, '0');
 export const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 export const fmtDateTime = t => `${fmtDate(t)} ${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
 
@@ -41,3 +41,19 @@ export function dayNumber(admittedAt, now) {
   return Math.round((today - start) / 86_400_000) + 1;
 }
 
+export const hhmm = t => `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
+
+// Run a domain call; on Error show it in `box` (input kept), otherwise re-render the route.
+export function runAction(ctx, box, fn) {
+  try { fn(); } catch (err) { showError(box, err); return; }
+  ctx.rerender();
+}
+
+// One-line description of an order's details (shared by the orders tab and the queues).
+export function orderSummary(o) {
+  const d = o.details;
+  if (o.type === 'lab') return d.panel;
+  if (o.type === 'imaging') return `${d.study} — ${d.indication}`;
+  if (o.type === 'consult') return `${d.specialty}: ${d.question}`;
+  return `${d.drug} ${d.dose} ${d.route} ${d.frequency}${d.indication ? ` (${d.indication})` : ''}`;
+}

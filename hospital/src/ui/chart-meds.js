@@ -1,5 +1,5 @@
 // Orders tab (doctor order forms + all orders) and Medications tab (MAR).
-import { el, showError, fmtDateTime } from './dom.js';
+import { el, fmtDateTime, orderSummary, runAction } from './dom.js';
 import { can } from '../roles.js';
 import { createOrder, ordersFor } from '../domain/orders.js';
 import { allergyMatch, marFor, discontinueMed, recordDose } from '../domain/pharmacy.js';
@@ -63,19 +63,10 @@ function orderForm(ctx, patient) {
     el('button', { cls: 'btn', text: 'Place order', attrs: { type: 'submit' } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
-    try { createOrder(ctx.db, ctx.actor, patient.id, { type: type.value, urgency: urgency.value, details: current.read() }); } catch (err) { showError(form, err); return; }
-    ctx.rerender();
+    runAction(ctx, form, () => createOrder(ctx.db, ctx.actor, patient.id, { type: type.value, urgency: urgency.value, details: current.read() }));
   });
   return form;
 }
-
-const orderSummary = o => {
-  const d = o.details;
-  if (o.type === 'lab') return d.panel;
-  if (o.type === 'imaging') return `${d.study} — ${d.indication}`;
-  if (o.type === 'consult') return `${d.specialty}: ${d.question}`;
-  return `${d.drug} ${d.dose} ${d.route} ${d.frequency}${d.indication ? ` (${d.indication})` : ''}`;
-};
 
 export function renderOrders(ctx, root, patient) {
   const { db, actor } = ctx;
@@ -99,8 +90,7 @@ function discontinueButton(ctx, o) {
   const wrap = el('div', {});
   const btn = el('button', { cls: 'btn small', text: 'Discontinue', attrs: { type: 'button' } });
   btn.addEventListener('click', () => {
-    try { discontinueMed(ctx.db, ctx.actor, o.id); } catch (err) { showError(wrap, err); return; }
-    ctx.rerender();
+    runAction(ctx, wrap, () => discontinueMed(ctx.db, ctx.actor, o.id));
   });
   wrap.append(btn);
   return wrap;
@@ -134,11 +124,11 @@ function doseForm(ctx, o) {
   for (const outcome of ['given', 'held', 'refused']) {
     const btn = el('button', { cls: 'btn small', text: outcome[0].toUpperCase() + outcome.slice(1), attrs: { type: 'button' } });
     btn.addEventListener('click', () => {
-      try { recordDose(ctx.db, ctx.actor, o.id, { outcome, note: note.value }); } catch (err) { showError(form, err); return; }
-      ctx.rerender();
+      runAction(ctx, form, () => recordDose(ctx.db, ctx.actor, o.id, { outcome, note: note.value }));
     });
     row.append(btn);
   }
+  form.addEventListener('submit', e => e.preventDefault()); // Enter in the note box must not reload; the outcome is chosen by button
   form.append(note, row);
   return form;
 }

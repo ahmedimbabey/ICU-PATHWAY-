@@ -1,13 +1,11 @@
 // Bundles tab: active bundles with item states, events panel, manual start.
-import { el, showError, fmtDateTime } from './dom.js';
+import { el, fmtDateTime, hhmm, runAction } from './dom.js';
 import { can } from '../roles.js';
 import { bundleStatus, tickItem, endBundle, startEvent, endEvent, startBundle } from '../domain/bundles.js';
 import { currentStay } from '../domain/patients.js';
 import { BUNDLES, EVENT_TYPES } from '../data/bundles.js';
 import { shiftWindow } from '../time.js';
 
-const two = n => String(n).padStart(2, '0');
-const hhmm = d => `${two(d.getHours())}:${two(d.getMinutes())}`;
 
 export function windowLabel(bundle, window) {
   if (bundle.frequency === 'once') return `Due by ${hhmm(window.end)}`;
@@ -15,8 +13,6 @@ export function windowLabel(bundle, window) {
   return bundle.frequency === 'shift' ? `${shiftWindow(window.start).label} shift ${range}` : `Day ${range}`;
 }
 
-// Run a domain action; show its error in `box`, otherwise re-render.
-const act = (ctx, box, fn) => { try { fn(); } catch (err) { showError(box, err); return; } ctx.rerender(); };
 
 export function renderBundles(ctx, root, patient) {
   const { db, actor } = ctx;
@@ -38,17 +34,17 @@ function bundleCard(ctx, { instance, bundle, window, items }) {
       el('span', { cls: `chip state-${state}`, text: state === 'done' ? `done — ${done.by.name}, ${fmtDateTime(done.at)}` : state }));
     if (state !== 'done' && can(actor.role, 'tickBundle')) {
       const btn = el('button', { cls: 'btn small', text: 'Mark done', attrs: { type: 'button', 'aria-label': `Mark done: ${item.text}` } });
-      btn.addEventListener('click', () => act(ctx, card, () => tickItem(ctx.db, actor, instance.id, item.id)));
+      btn.addEventListener('click', () => runAction(ctx, card, () => tickItem(ctx.db, actor, instance.id, item.id)));
       li.append(' ', btn);
     }
     list.append(li);
   }
   card.append(list);
   const links = el('div', { cls: 'chips' });
-  if (bundle.pathway) links.append(el('a', { cls: 'btn small', text: 'Open pathway', attrs: { href: `../#/p/${bundle.pathway}` } }));
+  if (bundle.pathway) links.append(el('a', { cls: 'btn small', text: 'Open pathway', attrs: { href: `../#/p/${encodeURIComponent(bundle.pathway)}` } }));
   if (can(actor.role, 'bundleEvent')) {
     const end = el('button', { cls: 'btn small', text: 'End bundle', attrs: { type: 'button' } });
-    end.addEventListener('click', () => act(ctx, card, () => endBundle(ctx.db, actor, instance.id)));
+    end.addEventListener('click', () => runAction(ctx, card, () => endBundle(ctx.db, actor, instance.id)));
     links.append(end);
   }
   card.append(links);
@@ -62,7 +58,7 @@ function eventsPanel(ctx, patient, statuses) {
   if (!active.length) panel.append(el('p', { cls: 'muted', text: 'No active events.' }));
   for (const e of active) {
     const end = el('button', { cls: 'btn small', text: 'End', attrs: { type: 'button', 'aria-label': `End event: ${label(e.type)}` } });
-    end.addEventListener('click', () => act(ctx, panel, () => endEvent(db, actor, e.id)));
+    end.addEventListener('click', () => runAction(ctx, panel, () => endEvent(db, actor, e.id)));
     panel.append(el('p', {}, `${label(e.type)} since ${fmtDateTime(e.at)} `, end));
   }
 
@@ -81,6 +77,6 @@ const label = type => EVENT_TYPES.find(t => t.id === type)?.label ?? type;
 function pickRow(title, id, options, buttonText, run, ctx, box) {
   const sel = el('select', { attrs: { id } }, ...options.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));
   const btn = el('button', { cls: 'btn small', text: buttonText, attrs: { type: 'button' } });
-  btn.addEventListener('click', () => act(ctx, box, () => run(sel.value)));
+  btn.addEventListener('click', () => runAction(ctx, box, () => run(sel.value)));
   return el('div', { cls: 'form' }, el('label', { attrs: { for: id }, text: title }), sel, btn);
 }

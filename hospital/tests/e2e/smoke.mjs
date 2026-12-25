@@ -162,6 +162,18 @@ export const STEPS = [
     check(done.includes('Nurse Brindle Fenn'), `done item lacks nurse name: ${done} (was ${text})`);
     check((await page.locator('.bundle-card .badge.draft').count()) > 0, 'Draft badge missing');
   }],
+  ['Enter in a dose note field does not reload the page', async ({ page }) => {
+    const id = await page.evaluate(() => window.__pid);
+    await page.goto(URL_ + `#/patient/${id}/meds`);
+    await page.waitForSelector('.med-card form input[type=text]');
+    await page.evaluate(() => { window.__marker = 'alive'; });
+    await page.fill('.med-card:has-text("Piperacillin") form input[type=text]', 'hold reason');
+    await page.press('.med-card:has-text("Piperacillin") form input[type=text]', 'Enter');
+    await page.waitForTimeout(300);
+    check(await page.evaluate(() => window.__marker) === 'alive', 'page reloaded on Enter');
+    check(await page.locator('.med-card form [role="alert"]').count() === 0, 'unexpected error after Enter');
+    check(await page.inputValue('.med-card:has-text("Piperacillin") form input[type=text]') === 'hold reason', 'typed note lost');
+  }],
 ];
 
 async function main() {
