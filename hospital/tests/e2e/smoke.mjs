@@ -421,6 +421,15 @@ export const STEPS = [
     check(await cards.first().locator('input[name=concerns]').inputValue() === 'Watch lactate', 'concern not prefilled');
     check(/Saved by Nurse Brindle Fenn at \d\d:\d\d/.test(await cards.first().innerText()), 'saved-by line missing');
     check(await cards.nth(1).locator('input[name=concerns]').inputValue() === 'not yet saved', 'unsaved text on another card was lost');
+    // An unsaved edit to an already saved line stays in its input when another card is saved.
+    const first = cards.first().locator('input[name=concerns]');
+    await first.fill('Watch lactate, repeat at 14:00');
+    await cards.nth(2).locator('input[name=concerns]').fill('Third card line');
+    await cards.nth(2).locator('button:has-text("Save")').click();
+    await page.waitForSelector('article.handover-card:nth-of-type(3):has-text("Saved by")');
+    check(await first.inputValue() === 'Watch lactate, repeat at 14:00', `edit to a saved line lost: ${await first.inputValue()}`);
+    check(!(await cards.first().innerText()).includes('Not saved'), 'unchanged saved line treated as a conflict');
+    await first.fill('Watch lactate');
     // Saving a page rendered in the previous shift: nothing is filed and the typed text is kept.
     const saved = () => page.evaluate(() => window.__hospital.db.state.handoverNotes.length);
     const notes = await saved();
@@ -443,6 +452,15 @@ export const STEPS = [
     await page.waitForSelector('article.handover-card:has-text("Not saved: typed after the change")');
     check(await cards.first().locator('input[name=concerns]').inputValue() === 'Watch lactate', 'saved line hidden by typed text');
     check(await saved() === notes, 'stale shift save was filed');
+    // The "Not saved" text is its only copy: it outlives other saves and goes when its own card is saved.
+    for (let i = 0; i < 2; i++) {
+      await cards.nth(2).locator('button:has-text("Save")').click();
+      await page.waitForFunction(n => window.__hospital.db.state.handoverNotes.length === n, notes + i + 1);
+    }
+    check((await cards.first().innerText()).includes('Not saved: typed after the change'), 'Not saved text dropped by another save');
+    await cards.first().locator('button:has-text("Save")').click();
+    await page.waitForFunction(n => window.__hospital.db.state.handoverNotes.length === n, notes + 3);
+    check(!(await cards.first().innerText()).includes('Not saved'), 'Not saved text kept after saving its card');
     // Addenda are labelled, and do not replace this shift's note.
     await page.evaluate(async () => {
       const { addNote, addAddendum } = await import('/hospital/src/domain/notes.js');

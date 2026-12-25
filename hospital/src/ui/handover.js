@@ -105,16 +105,23 @@ function concernsForm(ctx, root, c, shift) {
   return form;
 }
 
-// Re-rendering rebuilds every card, so carry over what is typed but not yet saved (except in `savedInput`).
+// Re-rendering rebuilds every card, so carry over what has not been saved (except on `savedInput`'s card).
 function rerenderKeeping(ctx, root, savedInput) {
-  const unsaved = [...root.querySelectorAll('input[name=concerns]')]
-    .filter(i => i !== savedInput && i.value !== i.defaultValue).map(i => [i.id, i.value]);
+  const carried = [...root.querySelectorAll('input[name=concerns]')].filter(i => i !== savedInput).map(i => ({
+    id: i.id,
+    value: i.value,
+    was: i.defaultValue,
+    notSaved: [...i.form.querySelectorAll('[data-not-saved]')].map(p => p.dataset.notSaved),
+  }));
   ctx.rerender();
-  for (const [id, value] of unsaved) {
+  for (const { id, value, was, notSaved } of carried) {
     const node = document.getElementById(id);
     if (!node) continue;
-    // A line saved by someone else stays in view; the typed text is listed beside it, not over it.
-    if (node.defaultValue && node.defaultValue !== value) node.after(el('p', { cls: 'muted', text: `Not saved: ${value}` }));
-    else node.value = value;
+    if (value !== was) {
+      // A line someone else has since saved stays in view; the typed text is listed beside it, not over it.
+      if (node.defaultValue && node.defaultValue !== was && node.defaultValue !== value) notSaved.push(value);
+      else node.value = value;
+    }
+    node.after(...notSaved.map(text => el('p', { cls: 'muted', text: `Not saved: ${text}`, attrs: { 'data-not-saved': text } })));
   }
 }
