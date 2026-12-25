@@ -67,7 +67,7 @@ function header(db, p) {
     p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
 }
 
-const TRENDS = { up: ['↑', 'Score up'], down: ['↓', 'Score down'], same: ['→', 'Score unchanged'] };
+export const TRENDS = { up: ['↑', 'Score up'], down: ['↓', 'Score down'], same: ['→', 'Score unchanged'] };
 
 function news2Summary(latest, now) {
   if (!latest) return null;

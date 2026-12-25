@@ -101,3 +101,17 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .bar{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}
 .bar-fill{height:100%;background:var(--ok)}
 .unit-row{display:block}
+.handover-card h2{text-transform:none;letter-spacing:0;font-size:18px;color:var(--fg)}
+.handover-card ul{margin:2px 0;padding-left:20px}
+.handover-field p{margin:2px 0;overflow-wrap:anywhere}
+.handover-card .form{padding:12px 0 4px}
+.print-only{display:none}
+@media print{
+  :root{--bg:#fff;--fg:#000;--muted:#000;--card:#fff;--line:#999;--accent:#000;--warn-bg:#fff;--warn-fg:#000;--draft:#000;--ok:#000;--bad:#000;--bad-bg:#fff;--banner-bg:#fff;--banner-fg:#000}
+  body{padding-top:0;background:#fff;color:#000}
+  .banner{position:static;border-bottom:1px solid #000}
+  #topbar,button,.btn,.tabs,.form input{display:none}
+  .print-only{display:block}
+  article.handover-card{break-inside:avoid}
+  .handover-card a{color:#000;text-decoration:none}
+}

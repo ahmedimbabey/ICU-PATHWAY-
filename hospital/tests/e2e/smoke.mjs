@@ -403,6 +403,42 @@ export const STEPS = [
     await page.waitForSelector('#login-id');
     check(await page.locator('#app [role="alert"]:not(:empty)').count() === 0, 'error shown after reset');
   }],
+  ['nurse writes a handover concern and it shows on the handover page', async ({ page }) => {
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + '#/unit/icu');
+    await page.waitForSelector('table.board tbody tr');
+    const beds = await page.locator('table.board tbody tr').count();
+    await page.click('#topbar a:text-is("Handover")');
+    await page.waitForSelector('article.handover-card');
+    check(page.url().endsWith('#/handover/icu'), `expected ICU handover, got ${page.url()}`);
+    const cards = page.locator('article.handover-card');
+    check(await cards.count() === beds, `handover cards ${await cards.count()}, board rows ${beds}`);
+    check(/(Day|Night) shift (07:00–19:00|19:00–07:00)/.test(await page.locator('#app').innerText()), 'shift subheading missing');
+    await cards.nth(1).locator('input[name=concerns]').fill('not yet saved');
+    await cards.first().locator('input[name=concerns]').fill('Watch lactate');
+    await cards.first().locator('button:has-text("Save")').click();
+    await page.waitForSelector('article.handover-card:has-text("Saved by Nurse Brindle Fenn")');
+    check(await cards.first().locator('input[name=concerns]').inputValue() === 'Watch lactate', 'concern not prefilled');
+    check(/Saved by Nurse Brindle Fenn at \d\d:\d\d/.test(await cards.first().innerText()), 'saved-by line missing');
+    check(await cards.nth(1).locator('input[name=concerns]').inputValue() === 'not yet saved', 'unsaved text on another card was lost');
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+    check(!(await page.locator('#topbar').isVisible()), 'top bar printed');
+    check(await page.locator('#app button:visible, #app input:visible, #app .tabs:visible').count() === 0, 'controls printed');
+    check(await cards.first().locator('.print-only:text-is("Watch lactate")').isVisible(), 'concern text not printed');
+    check(await cards.first().locator('label:text-is("Concerns / plan")').isVisible(), 'concern label not printed');
+    check((await page.locator('#banner').innerText()).includes('not for clinical use'), 'banner text not printed');
+    check(await page.evaluate(() => getComputedStyle(document.body).color) === 'rgb(0, 0, 0)', 'print text not black');
+    await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
+    check(!(await cards.first().locator('.print-only').isVisible()), 'print-only text shown on screen');
+    await page.click('nav.tabs a:text-is("Ward")');
+    await page.waitForSelector('h1:text-is("Handover — Medical Ward")');
+    await signOut(page);
+    await signInAs(page, 'P3001');
+    check(await page.locator('#topbar a:text-is("Handover")').count() === 0, 'pharmacist has a Handover link');
+    await page.goto(URL_ + '#/handover/icu');
+    await page.waitForFunction(() => document.getElementById('app').innerText.includes('Not permitted'));
+    check(await page.locator('article.handover-card').count() === 0, 'pharmacist sees handover cards');
+  }],
 ];
 
 async function main() {

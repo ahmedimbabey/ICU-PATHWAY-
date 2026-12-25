@@ -36,6 +36,7 @@ const PERMISSIONS = {
   resultLab: ['lab'],
   reportImaging: ['radiology'],
   replyConsult: ['consultant'],
+  handover: ['nurse', 'doctor'],
   viewAudit: ['admin'],
   manageStaff: ['admin'],
 };

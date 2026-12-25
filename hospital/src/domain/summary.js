@@ -3,12 +3,12 @@ import { bundleStatus } from './bundles.js';
 import { latestNews2 } from './news2.js';
 import { EVENT_TYPES } from '../data/bundles.js';
 
-const OPEN = ['ordered', 'requested', 'pending'];
+export const OPEN = ['ordered', 'requested', 'pending'];
 const UNIT_NAMES = { er: 'ER', ward: 'Medical Ward', icu: 'ICU' };
 const pad = n => String(n).padStart(2, '0');
 const dateStr = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const dateTimeStr = t => `${dateStr(t)} ${pad(new Date(t).getHours())}:${pad(new Date(t).getMinutes())}`;
-const firstLine = text => String(text ?? '').split('\n').find(l => l.trim() !== '')?.trim() ?? '';
+export const firstLine = text => String(text ?? '').split('\n').find(l => l.trim() !== '')?.trim() ?? '';
 
 // Latest resulted lab order of each panel (later resultedAt wins; later position breaks ties).
 function latestLabs(db, patientId) {
@@ -22,6 +22,10 @@ function latestLabs(db, patientId) {
 }
 
 const flaggedValues = db => patientId => latestLabs(db, patientId).flatMap(o => o.result.values.filter(v => v.flag));
+
+// Flagged values of the latest result of each panel, as display text.
+export const abnormalLabs = (db, patientId) => flaggedValues(db)(patientId)
+  .map(v => `${v.name} ${v.value} ${v.unit} (${v.flag === 'H' ? 'high' : 'low'})`.replace('  ', ' '));
 
 export function patientAlerts(db, patient, now) {
   const allergies = patient.allergies.length;
@@ -43,7 +47,7 @@ export function buildDischargeSummary(db, patientId) {
   const days = Math.max(0, Math.floor((end - Date.parse(p.admittedAt)) / 86_400_000));
   const section = (heading, lines) => [heading, ...(lines.length ? lines : ['—']), ''];
 
-  const key = flaggedValues(db)(patientId).map(v => `${v.name} ${v.value} ${v.unit} (${v.flag === 'H' ? 'high' : 'low'})`.replace('  ', ' '));
+  const key = abnormalLabs(db, patientId);
   const imaging = orders.filter(o => o.type === 'imaging' && o.status === 'reported')
     .map(o => `${o.details.study}: ${firstLine(o.result.report)}`);
   const procedures = [
