@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeDb, DOC, NURSE, ADMIN, PHARM, LAB, RAD, CARDIO } from './helpers.js';
+import { admitPatient, dischargePatient, transferPatient } from '../src/domain/patients.js';
+import { createOrder, resultLab, reportImaging, replyConsult } from '../src/domain/orders.js';
+import { verifyMed, discontinueMed } from '../src/domain/pharmacy.js';
+import { patientAlerts, buildDischargeSummary } from '../src/domain/summary.js';
+
+const d = (day, h, m = 0) => new Date(2026, 11, day, h, m);
+const input = (over = {}) => ({
+  name: 'Test Patient', sex: 'F', dob: '1960-04-02', diagnosis: 'Pneumonia', attending: 'Dr. Aldous Quill',
+  unit: 'ward', bed: 'B1', allergies: ['Penicillin'], ...over,
+});
+const lab = (db, pid, panel) => createOrder(db, DOC, pid, { type: 'lab', details: { panel } });
+const med = (db, pid, drug) => createOrder(db, DOC, pid, { type: 'med', details: { drug, dose: '1 g', route: 'PO', frequency: 'QDS' } });
+
+test('patientAlerts counts flagged latest labs, overdue items, open orders', () => {
+  const { db, setNow } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input());
+  const old = lab(db, p.id, 'BMP');
+  resultLab(db, LAB, old.id, { na: 150, k: 6, cr: 80, urea: 5, glu: 5 }); // 2 flagged, superseded
+  setNow(d(20, 9));
+  const cur = lab(db, p.id, 'BMP');
+  resultLab(db, LAB, cur.id, { na: 150, k: 4, cr: 80, urea: 5, glu: 5 }); // 1 flagged
+  const crp = lab(db, p.id, 'CRP');
+  resultLab(db, LAB, crp.id, { crp: 3 });
+  lab(db, p.id, 'CBC'); // open
+  med(db, p.id, 'Paracetamol'); // open
+  const a = patientAlerts(db, p, d(21, 8)); // day window of 21st open; previous shifts untouched → overdue
+  assert.equal(a.abnormalLabs, 1);
+  assert.equal(a.pendingOrders, 2);
+  assert.equal(a.allergies, 1);
+  assert.ok(a.overdueBundles > 0);
+  assert.equal(patientAlerts(db, p, d(20, 10)).overdueBundles, 0);
+});
+
+test('patientAlerts for discharged patient: zeros except allergies', () => {
+  const { db } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input());
+  lab(db, p.id, 'CBC');
+  dischargePatient(db, DOC, p.id, 'Done');
+  const a = patientAlerts(db, db.state.patients[0], d(21, 8));
+  assert.deepEqual(a, { abnormalLabs: 0, overdueBundles: 0, pendingOrders: 0, allergies: 1 });
+});
+
+test('buildDischargeSummary lists verified active meds and excludes discontinued', () => {
+  const { db, setNow } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input({ unit: 'icu', bed: 'ICU2' }));
+  const m1 = med(db, p.id, 'Paracetamol'); verifyMed(db, PHARM, m1.id);
+  const m2 = med(db, p.id, 'Omeprazole'); verifyMed(db, PHARM, m2.id); discontinueMed(db, DOC, m2.id);
+  med(db, p.id, 'Aspirin'); // pending, not verified
+  const l = lab(db, p.id, 'BMP'); resultLab(db, LAB, l.id, { na: 140, k: 6.1, cr: 80, urea: 5, glu: 5 });
+  const im = createOrder(db, DOC, p.id, { type: 'imaging', details: { study: 'Chest X-ray', indication: 'cough' } });
+  reportImaging(db, RAD, im.id, 'Right lower lobe consolidation.\nNo effusion.');
+  const c = createOrder(db, DOC, p.id, { type: 'consult', details: { specialty: 'Cardiology', question: 'Murmur?' } });
+  replyConsult(db, CARDIO, c.id, 'Benign flow murmur.');
+  setNow(d(22, 14, 5));
+  const text = buildDischargeSummary(db, p.id);
+  const lines = text.split('\n');
+  const after = h => lines[lines.indexOf(h) + 1];
+  assert.equal(after('Diagnosis'), 'Pneumonia');
+  assert.equal(after('Admission'), 'Admitted 2026-12-20, length of stay 2 days');
+  assert.equal(after('Units'), 'ICU (bed ICU2) from 2026-12-20 08:00');
+  assert.equal(after('Key results'), 'Potassium 6.1 mmol/L (high)');
+  assert.equal(after('Imaging'), 'Chest X-ray: Right lower lobe consolidation.');
+  assert.equal(after('Consultations'), 'Cardiology: Benign flow murmur.');
+  assert.equal(after('Discharge medications'), 'Paracetamol 1 g PO QDS');
+  assert.ok(!text.includes('Omeprazole') && !text.includes('Aspirin'));
+  assert.equal(lines[lines.indexOf('Follow-up') + 1], '');
+});
+
+test('buildDischargeSummary uses — for empty sections', () => {
+  const { db } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input());
+  const lines = buildDischargeSummary(db, p.id).split('\n');
+  for (const h of ['Key results', 'Imaging', 'Consultations', 'Discharge medications']) assert.equal(lines[lines.indexOf(h) + 1], '—');
+});
