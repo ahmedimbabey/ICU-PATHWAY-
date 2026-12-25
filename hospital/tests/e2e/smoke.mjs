@@ -121,6 +121,22 @@ export const STEPS = [
     await page.waitForSelector('.note:has-text("Signed from draft")');
     check(await page.locator('.drafts').count() === 0, 'draft not removed after signing');
     check(await page.inputValue('#note-text') === '', 'form not cleared after signing');
+    // The row's Sign must take what is in the form when that draft is loaded, and must confirm first.
+    await page.fill('#note-text', 'Saved before list sign');
+    await page.click('button:has-text("Save draft")');
+    await page.click('.drafts button:has-text("Continue")');
+    await page.fill('#note-text', 'Edited before list sign');
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.dismiss(); });
+    await page.click('.drafts button:text-is("Sign")');
+    check(asked === 'Sign this note? A signed note cannot be changed.', `confirm text: ${asked}`);
+    check(await page.locator('.drafts').count() === 1, 'cancelled sign removed the draft');
+    check(await page.inputValue('#note-text') === 'Edited before list sign', 'cancelled sign lost the edit');
+    page.once('dialog', d => d.accept());
+    await page.click('.drafts button:text-is("Sign")');
+    await page.waitForSelector('.note:has-text("Edited before list sign")');
+    check(await page.locator('.note:has-text("Saved before list sign")').count() === 0, 'old draft text was signed');
+    check(await page.locator('.drafts').count() === 0, 'draft not removed after list sign');
   }],
   ['nurse records HR 130 and timeline shows entries', async ({ page }) => {
     const chartUrl = page.url().replace('doctor-notes', 'vitals');

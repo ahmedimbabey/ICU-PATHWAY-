@@ -75,11 +75,13 @@ function renderWriter(ctx, root, patient, kind) {
 
   if (flash) root.append(el('p', { cls: 'notice', text: flash, attrs: { role: 'status' } }));
   flash = null;
-  if (drafts.length) root.append(draftsCard(ctx, key, drafts));
+  const loaded = current && { id: current.id, values: () => ({ type: select.value, text: text.value }) };
+  if (drafts.length) root.append(draftsCard(ctx, key, drafts, loaded));
   root.append(form);
 }
 
-function draftsCard(ctx, key, drafts) {
+// `loaded` is the draft open in the form, whose current values are what its Sign button signs.
+function draftsCard(ctx, key, drafts, loaded) {
   const { db, actor } = ctx;
   const card = el('section', { cls: 'card drafts' }, el('h2', { text: 'My drafts' }));
   const forget = id => { if (editing.get(key) === id) editing.delete(key); };
@@ -91,7 +93,10 @@ function draftsCard(ctx, key, drafts) {
       el('p', { cls: 'byline muted', text: `Saved ${fmtDateTime(d.updatedAt)}` }),
       el('div', { cls: 'toolbar' },
         button('Continue', () => { editing.set(key, d.id); ctx.rerender(); }),
-        button('Sign', () => runAction(ctx, card, () => { signDraft(db, actor, d.id); forget(d.id); })),
+        button('Sign', () => {
+          if (!window.confirm('Sign this note? A signed note cannot be changed.')) return;
+          runAction(ctx, card, () => { signDraft(db, actor, d.id, loaded?.id === d.id ? loaded.values() : undefined); forget(d.id); });
+        }),
         button('Delete', () => {
           if (window.confirm('Delete this draft?')) runAction(ctx, card, () => { deleteDraft(db, actor, d.id); forget(d.id); });
         }))));

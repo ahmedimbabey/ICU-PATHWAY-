@@ -58,6 +58,9 @@ button,.btn{font:inherit;cursor:pointer}
 .card h2{margin-top:8px}
 .card h3{margin:6px 0 2px;font-size:16px}
 .note-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.draft-row{padding:8px 0;border-top:1px solid var(--line)}
+.draft-row .byline{margin:2px 0 6px}
+.draft-row .toolbar{margin:0;gap:8px}
 .byline{margin:0 0 6px;font-size:14px}
 .addendum{margin:8px 0 8px 16px;padding-left:12px;border-left:3px solid var(--line)}
 .form{display:grid;gap:6px;padding:12px 14px}
