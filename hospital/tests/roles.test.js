@@ -37,3 +37,10 @@ test('only admin may manage staff', () => {
   assert.equal(can('admin', 'manageStaff'), true);
   assert.equal(can('doctor', 'manageStaff'), false);
 });
+
+test('nurses and doctors may use the handover', () => {
+  assert.equal(can('nurse', 'handover'), true);
+  assert.equal(can('doctor', 'handover'), true);
+  assert.equal(can('pharmacist', 'handover'), false);
+  assert.equal(can('admin', 'handover'), false);
+});

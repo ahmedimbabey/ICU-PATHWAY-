@@ -36,8 +36,8 @@ The admin has a **Staff** page to add staff and reset passwords.
 
 | Role | What they do |
 |---|---|
-| Doctor | Admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events |
-| Nurse | Nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events |
+| Doctor | Admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; shift handover |
+| Nurse | Nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; shift handover |
 | Pharmacist | Pharmacy queue: verify or reject medication orders (allergy warnings shown) |
 | Lab | Lab queue: enter results |
 | Radiology | Radiology queue: write reports |
@@ -45,6 +45,33 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts |
 
 Everyone can read charts and the compliance page. The audit page is admin-only.
+
+## Draft notes
+
+On the Doctor notes and Nursing notes tabs, **Save draft** keeps a half-written note to finish later. Only its author sees it, in **My drafts** at the top of that tab, with **Continue**, **Sign** and **Delete**. A draft is not part of the record until signed: it is not in the note list, timeline, discharge summary or handover. A signed note is timed at signing and cannot be changed (use an addendum). Discharge discards the patient's drafts.
+
+## NEWS2
+
+The NEWS2 early warning score appears in the unit board column (with an alert chip for Medium and High), in the patient header (band, response, trend against the previous complete set) and in the Vitals tab for each set. The board, header and handover show when the score was taken, and warn **Newer incomplete set** with its time if a later partial set has been recorded, so an older score is not read as current. A patient with no vitals shows "No vitals".
+
+- Tick **On oxygen** on the vitals form if the patient is on oxygen; unticked means air. The box starts as it was in the patient's latest set.
+- Consciousness comes from GCS: 15 counts as Alert, below 15 as not alert.
+- A set missing respiratory rate, SpO₂, systolic BP, pulse, temperature or GCS scores "—" (Incomplete set).
+- SpO₂ Scale 1 only; there is no Scale 2 for hypercapnic patients.
+
+## Shift handover
+
+Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
+
+There is one card per active patient in bed order: bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
+
+The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. A page opened in one shift cannot save into the next: it reloads and asks you to check first. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page. Only saved concerns are printed; you are asked first if some are unsaved.
+
+**Show previous shift** opens the shift that just ended, read-only: its doses, notes and concerns, with the latest NEWS2, vitals, labs and orders. For the first hour of a shift the current page also shows a notice that the shift has changed, linking to it. Both cover the patients in the unit now.
+
+The top-bar **Handover** link opens the unit you are viewing, otherwise ICU.
+
+Loading this version replaces data saved by the previous version with fresh demo data.
 
 ## Reset demo data
 

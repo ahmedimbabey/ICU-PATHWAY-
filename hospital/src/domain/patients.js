@@ -112,6 +112,7 @@ export function dischargePatient(db, actor, patientId, summaryText) {
       o.cancelReason = 'Patient discharged';
     }
     for (const e of st.events) if (e.patientId === patientId && e.endedAt === null) e.endedAt = at;
+    st.drafts = st.drafts.filter(d => d.patientId !== patientId);
     st.notes.push({
       id: db.id('n'),
       patientId,

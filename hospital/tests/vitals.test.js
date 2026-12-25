@@ -66,3 +66,24 @@ test('recordVitals on discharged patient throws "Patient is discharged" and writ
   assert.equal(db.state.audit.length, before);
   assert.equal(db.state.vitals.length, 0);
 });
+
+test('recordVitals stores the oxygen flag', () => {
+  const { db } = makeDb();
+  const p = admitPatient(db, DOC, input);
+  assert.equal(recordVitals(db, NURSE, p.id, { hr: 80, o2: true }).o2, true);
+  assert.equal(recordVitals(db, NURSE, p.id, { hr: 80, o2: false }).o2, false);
+  assert.equal(recordVitals(db, NURSE, p.id, { hr: 80 }).o2, undefined);
+  const before = db.state.audit.length;
+  assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80, o2: 'yes' }), /On oxygen must be true or false/);
+  assert.throws(() => recordVitals(db, NURSE, p.id, { o2: true }), /Enter at least one valid vital sign/);
+  assert.equal(db.state.audit.length, before);
+});
+
+test('audit summary lists o2 only when the patient is on oxygen', () => {
+  const { db } = makeDb();
+  const p = admitPatient(db, DOC, input);
+  recordVitals(db, NURSE, p.id, { hr: 80, o2: false });
+  assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr');
+  recordVitals(db, NURSE, p.id, { hr: 80, o2: true });
+  assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr, o2');
+});

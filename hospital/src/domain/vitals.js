@@ -29,8 +29,11 @@ export function recordVitals(db, actor, patientId, v) {
     if (!isNum(v[field])) throw new Error('Enter at least one valid vital sign');
     clean[field] = v[field];
   }
+  const o2 = v?.o2 ?? undefined;
+  if (o2 !== undefined && typeof o2 !== 'boolean') throw new Error('On oxygen must be true or false');
   if (Object.keys(clean).length === 0) throw new Error('Enter at least one valid vital sign');
-  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).join(', ')}`, st => {
+  if (o2 !== undefined) clean.o2 = o2;
+  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => {
     const set = { id: db.id('v'), patientId, at: db.now().toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
     st.vitals.push(set);
     return set.id;

@@ -1,6 +1,7 @@
 // Patient chart: header, tab bar, overview, timeline. Tab bodies live in a small table (TABS).
-import { el, fmtDate, fmtDateTime, ageYears, dayNumber } from './dom.js';
-import { UNIT_LABELS } from './board.js';
+import { el, fmtDate, fmtDateTime, fmtShortTime, ageYears, dayNumber } from './dom.js';
+import { UNIT_LABELS, news2Chip } from './board.js';
+import { latestNews2, NEWS2_BANDS } from '../domain/news2.js';
 import { currentStay } from '../domain/patients.js';
 import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
 import { marFor } from '../domain/pharmacy.js';
@@ -62,7 +63,23 @@ function header(db, p) {
       el('span', { text: where }),
       el('span', { text: `Day ${dayNumber(p.admittedAt, p.dischargedAt ? new Date(p.dischargedAt) : now)}` }),
       allergy,
-      el('span', { text: `Code status: ${p.codeStatus}` })));
+      el('span', { text: `Code status: ${p.codeStatus}` })),
+    p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
+}
+
+export const TRENDS = { up: ['↑', 'Score up'], down: ['↓', 'Score down'], same: ['→', 'Score unchanged'] };
+
+function news2Summary(latest, now) {
+  if (!latest) return null;
+  const { label, response } = NEWS2_BANDS[latest.score.band];
+  const [arrow, meaning] = TRENDS[latest.trend] ?? [];
+  return el('div', { cls: 'news2-summary', attrs: { 'data-testid': 'news2' } },
+    news2Chip(latest.score, { prefix: 'NEWS2 ', withBand: false }),
+    el('strong', { text: label }),
+    arrow ? el('span', { text: arrow, attrs: { role: 'img', title: meaning, 'aria-label': meaning } }) : null,
+    el('span', { cls: 'muted', text: `Scored ${fmtShortTime(latest.at, now)}` }),
+    latest.newerIncompleteAt ? el('span', { cls: 'muted', text: `Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}` }) : null,
+    el('span', { text: response }));
 }
 
 function section(title, ...kids) {
@@ -109,7 +126,8 @@ function renderOverview(ctx, root, p) {
 }
 
 function renderTimeline(ctx, root, p) {
-  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id)
+  // Drafts are not part of the record: their audit entries stay on the admin Audit page only.
+  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id && !a.action.startsWith('draft'))
     .map((a, i) => ({ a, i })).sort((x, y) => Date.parse(y.a.at) - Date.parse(x.a.at) || y.i - x.i).map(x => x.a);
   if (!entries.length) { root.append(el('p', { cls: 'muted', text: 'No activity recorded.' })); return; }
   const tbody = el('tbody');

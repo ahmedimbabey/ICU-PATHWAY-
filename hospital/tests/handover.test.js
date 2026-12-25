@@ -1,0 +1,233 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeDb, DOC, NURSE, ADMIN, PHARM, LAB } from './helpers.js';
+import { admitPatient, transferPatient, dischargePatient } from '../src/domain/patients.js';
+import { recordVitals } from '../src/domain/vitals.js';
+import { createOrder, resultLab } from '../src/domain/orders.js';
+import { verifyMed, recordDose } from '../src/domain/pharmacy.js';
+import { addNote, addAddendum } from '../src/domain/notes.js';
+import { saveDraft } from '../src/domain/drafts.js';
+import { handoverFor, saveHandoverNote } from '../src/domain/handover.js';
+
+const at = (h, m = 0, day = 20) => new Date(2026, 11, day, h, m);
+
+function admit(db, bed, unit = 'icu', name = `Patient ${bed}`) {
+  return admitPatient(db, ADMIN, { name, sex: 'F', dob: '1970-01-01', diagnosis: 'Fever', attending: DOC.name, unit, bed }).id;
+}
+
+function verifiedMed(db, pid, drug = 'Paracetamol') {
+  const o = createOrder(db, DOC, pid, { type: 'med', details: { drug, dose: '1 g', route: 'IV', frequency: 'q6h' } });
+  verifyMed(db, PHARM, o.id);
+  return o.id;
+}
+
+const NONE = { note: null, addendum: null };
+const NO_NOTES = { doctor: NONE, nursing: NONE };
+
+const card = (db, unit, now, pid) => handoverFor(db, unit, now).patients.find(c => c.patient.id === pid);
+
+test("handover lists the unit's active patients in bed order with their shift data", () => {
+  const { db, setNow } = makeDb(at(8));
+  const second = admit(db, 'ICU2');
+  const first = admit(db, 'ICU1');
+  const gone = admit(db, 'ICU3');
+  admit(db, 'ER1', 'er');
+  dischargePatient(db, DOC, gone, 'Home');
+  const med = verifiedMed(db, first);
+  recordVitals(db, NURSE, first, { hr: 130, sbp: 120, rr: 16, spo2: 98, temp: 37, gcs: 15 });
+  const bmp = createOrder(db, DOC, first, { type: 'lab', details: { panel: 'BMP' } });
+  resultLab(db, LAB, bmp.id, { na: 140, k: 6.1, cr: 80, urea: 5, glu: 5 });
+  setNow(at(9));
+  recordDose(db, NURSE, med, { outcome: 'held', note: 'Nil by mouth' });
+  setNow(at(9, 30));
+  addNote(db, DOC, first, { kind: 'doctor', type: 'progress', text: '\nPlan: wean\nmore' });
+  setNow(at(10));
+  addNote(db, NURSE, first, { kind: 'nursing', type: 'shift', text: 'Settled morning\nsecond line' });
+  saveDraft(db, NURSE, first, { kind: 'nursing', type: 'shift', text: 'unsigned draft words' });
+  createOrder(db, DOC, first, { type: 'lab', urgency: 'stat', details: { panel: 'CBC' } });
+  createOrder(db, DOC, first, { type: 'consult', details: { specialty: 'Cardiology', question: 'AF?' } });
+
+  const h = handoverFor(db, 'icu', at(11));
+  assert.equal(h.shift.label, 'Day');
+  assert.deepEqual(h.shift.start, at(7));
+  assert.deepEqual(h.shift.end, at(19));
+  assert.deepEqual(h.patients.map(c => c.bed), ['ICU1', 'ICU2']);
+  assert.deepEqual(h.patients.map(c => c.patient.id), [first, second]);
+  const [a, b] = h.patients;
+  assert.deepEqual(a.doses, [{ drug: 'Paracetamol', outcome: 'held', note: 'Nil by mouth', at: at(9).toISOString() }]);
+  assert.deepEqual(a.lastNotes, { doctor: { note: 'Plan: wean', addendum: null }, nursing: { note: 'Settled morning', addendum: null } });
+  assert.deepEqual(a.pendingOrders, ['Lab: CBC (stat)', 'Consult: Cardiology (routine)']);
+  assert.deepEqual(a.abnormalVitals, [{ field: 'hr', value: 130, flag: 'H' }]);
+  assert.equal(a.vitalsAt, at(8).toISOString());
+  assert.deepEqual(a.abnormalLabs, ['Potassium 6.1 mmol/L (high)']);
+  assert.equal(a.news2.score.total, 2);
+  assert.ok(a.bundleItems.length > 0);
+  assert.ok(a.bundleItems.every(i => i.bundle && i.item && (i.state === 'due' || i.state === 'overdue')));
+  assert.equal(a.concerns, null);
+  assert.ok(!JSON.stringify(h).includes('unsigned draft words'));
+  assert.deepEqual([b.doses, b.pendingOrders, b.abnormalVitals, b.abnormalLabs, b.vitalsAt, b.news2], [[], [], [], [], null, null]);
+  assert.deepEqual(b.lastNotes, NO_NOTES);
+});
+
+test('abnormal vitals come from the newest set only, even one from an earlier shift', () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  recordVitals(db, NURSE, pid, { hr: 130 });
+  setNow(at(9));
+  recordVitals(db, NURSE, pid, { sbp: 80 });
+  const c = card(db, 'icu', at(20), pid);
+  assert.deepEqual(c.abnormalVitals, [{ field: 'sbp', value: 80, flag: 'L' }]);
+  assert.equal(c.vitalsAt, at(9).toISOString());
+});
+
+test('night shift spans midnight', () => {
+  const { db, setNow } = makeDb(at(8, 0, 19));
+  const pid = admit(db, 'ICU1');
+  const med = verifiedMed(db, pid);
+  const give = (when, note) => { setNow(when); recordDose(db, NURSE, med, { outcome: 'given', note }); };
+  give(at(18, 30, 19), 'evening');
+  setNow(at(18, 45, 19));
+  addNote(db, NURSE, pid, { kind: 'nursing', type: 'shift', text: 'Day note' });
+  assert.equal(card(db, 'icu', at(18, 50, 19), pid).lastNotes.nursing.note, 'Day note');
+  assert.deepEqual(card(db, 'icu', at(20, 0, 19), pid).lastNotes, NO_NOTES);
+  give(at(23, 0, 19), 'late');
+  addNote(db, DOC, pid, { kind: 'doctor', type: 'progress', text: 'Note at 23' });
+  give(at(2, 0, 20), 'small hours');
+  const note = addNote(db, NURSE, pid, { kind: 'nursing', type: 'shift', text: 'Note at 02' });
+
+  const h = handoverFor(db, 'icu', at(3, 0, 20));
+  assert.equal(h.shift.label, 'Night');
+  assert.deepEqual(h.patients[0].doses.map(d => d.note), ['late', 'small hours']);
+  assert.deepEqual(h.patients[0].lastNotes, { doctor: { note: 'Note at 23', addendum: null }, nursing: { note: 'Note at 02', addendum: null } });
+
+  setNow(at(2, 30, 20));
+  addAddendum(db, NURSE, note.id, 'Correction: not settled');
+  assert.deepEqual(card(db, 'icu', at(3, 0, 20), pid).lastNotes.nursing, { note: 'Note at 02', addendum: 'Correction: not settled' });
+  assert.deepEqual(card(db, 'icu', at(7, 0, 20), pid).lastNotes, NO_NOTES);
+});
+
+test("an addendum to an old note does not hide this shift's note", () => {
+  const { db, setNow } = makeDb(at(8, 0, 18));
+  const pid = admit(db, 'ICU1');
+  const old = addNote(db, NURSE, pid, { kind: 'nursing', type: 'shift', text: 'Two days ago' });
+  const oldDoc = addNote(db, DOC, pid, { kind: 'doctor', type: 'progress', text: 'Old round' });
+  setNow(at(8));
+  addAddendum(db, DOC, oldDoc.id, 'Addendum before the note');
+  setNow(at(9));
+  addNote(db, DOC, pid, { kind: 'doctor', type: 'progress', text: 'Round today' });
+  // Only an addendum this shift: shown as an addendum, with no note.
+  addAddendum(db, NURSE, old.id, 'First late entry');
+  assert.deepEqual(card(db, 'icu', at(9), pid).lastNotes.nursing, { note: null, addendum: 'First late entry' });
+  // An addendum signed before this shift's note is not repeated.
+  assert.deepEqual(card(db, 'icu', at(9), pid).lastNotes.doctor, { note: 'Round today', addendum: null });
+  setNow(at(10));
+  addNote(db, NURSE, pid, { kind: 'nursing', type: 'assessment', text: 'Assessment today' });
+  setNow(at(11));
+  addAddendum(db, NURSE, old.id, 'Second late entry');
+  setNow(at(12));
+  addAddendum(db, NURSE, old.id, 'Third late entry');
+  assert.deepEqual(card(db, 'icu', at(13), pid).lastNotes.nursing, { note: 'Assessment today', addendum: 'Third late entry' });
+});
+
+test("the previous-shift call just after handover time returns the day's doses, notes and concerns", () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  const med = verifiedMed(db, pid);
+  setNow(at(10));
+  recordDose(db, NURSE, med, { outcome: 'given' });
+  addNote(db, NURSE, pid, { kind: 'nursing', type: 'shift', text: 'Day nursing' });
+  addNote(db, DOC, pid, { kind: 'doctor', type: 'progress', text: 'Day round' });
+  saveHandoverNote(db, NURSE, pid, 'Day concern');
+  const current = handoverFor(db, 'icu', at(19, 30));
+  assert.equal(current.patients[0].concerns, null);
+  assert.deepEqual(current.patients[0].doses, []);
+  const previous = handoverFor(db, 'icu', new Date(current.shift.start.getTime() - 1));
+  assert.equal(previous.shift.label, 'Day');
+  assert.deepEqual(previous.shift.start, at(7));
+  const c = previous.patients[0];
+  assert.deepEqual(c.doses.map(d => d.outcome), ['given']);
+  assert.equal(c.lastNotes.nursing.note, 'Day nursing');
+  assert.equal(c.lastNotes.doctor.note, 'Day round');
+  assert.equal(c.concerns.text, 'Day concern');
+});
+
+test('concerns saved overnight reset at 07:00', () => {
+  const { db, setNow } = makeDb(at(8, 0, 19));
+  const pid = admit(db, 'ICU1');
+  setNow(at(3));
+  saveHandoverNote(db, NURSE, pid, 'night words');
+  assert.equal(card(db, 'icu', at(6, 59), pid).concerns.text, 'night words');
+  assert.equal(card(db, 'icu', at(7), pid).concerns, null);
+});
+
+test('saving against a shift that has ended is refused', () => {
+  const { db, setNow } = makeDb(at(18, 50));
+  const pid = admit(db, 'ICU1');
+  const rendered = handoverFor(db, 'icu', db.now()).shift.start;
+  saveHandoverNote(db, NURSE, pid, 'in time', rendered);
+  setNow(at(19, 5));
+  const audits = db.state.audit.length;
+  assert.throws(() => saveHandoverNote(db, NURSE, pid, 'day words', rendered),
+    { message: 'The shift has changed — check the concerns before saving.' });
+  assert.equal(db.state.handoverNotes.length, 1);
+  assert.equal(db.state.audit.length, audits);
+});
+
+test('concerns line is per shift', () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  setNow(at(18, 58));
+  const saved = saveHandoverNote(db, NURSE, pid, '  first words  ');
+  assert.equal(saved.text, 'first words');
+  assert.equal(saved.shiftStart, at(7).toISOString());
+  setNow(at(18, 59));
+  saveHandoverNote(db, DOC, pid, 'second words');
+  assert.deepEqual(card(db, 'icu', at(18, 59), pid).concerns, {
+    ...db.state.handoverNotes.at(-1), text: 'second words', author: { name: DOC.name, role: 'doctor' }, at: at(18, 59).toISOString(),
+  });
+  assert.equal(card(db, 'icu', at(19), pid).concerns, null);
+  saveHandoverNote(db, NURSE, pid, '   ');
+  assert.equal(card(db, 'icu', at(18, 59), pid).concerns.text, '');
+});
+
+test("transferred patient moves to the new unit's handover", () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  const med = verifiedMed(db, pid);
+  setNow(at(9));
+  recordDose(db, NURSE, med, { outcome: 'given' });
+  saveHandoverNote(db, NURSE, pid, 'Watch lactate');
+  setNow(at(12));
+  transferPatient(db, ADMIN, pid, { unit: 'ward', bed: 'W1' });
+  assert.equal(card(db, 'icu', at(13), pid), undefined);
+  const c = card(db, 'ward', at(13), pid);
+  assert.equal(c.bed, 'W1');
+  assert.equal(c.doses.length, 1);
+  assert.equal(c.concerns.text, 'Watch lactate');
+});
+
+test('saveHandoverNote permissions and audit', () => {
+  const { db } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  assert.throws(() => saveHandoverNote(db, PHARM, pid, 'x'), /Not permitted/);
+  assert.equal(db.state.handoverNotes.length, 0);
+  saveHandoverNote(db, NURSE, pid, 'secret concern words');
+  const entry = db.state.audit.at(-1);
+  assert.equal(entry.action, 'handoverNote');
+  assert.equal(entry.patientId, pid);
+  assert.equal(entry.summary, 'Handover concerns updated');
+  assert.ok(!JSON.stringify(db.state.audit).includes('secret concern words'));
+  dischargePatient(db, DOC, pid, 'Home');
+  assert.throws(() => saveHandoverNote(db, NURSE, pid, 'x'), /discharged/);
+});
+
+test('saved card data is a copy, not live state', () => {
+  const { db } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  saveHandoverNote(db, NURSE, pid, 'keep');
+  const c = card(db, 'icu', at(9), pid);
+  c.concerns.text = 'changed';
+  c.patient.name = 'changed';
+  assert.equal(card(db, 'icu', at(9), pid).concerns.text, 'keep');
+  assert.equal(card(db, 'icu', at(9), pid).patient.name, 'Patient ICU1');
+});

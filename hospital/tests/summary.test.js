@@ -5,6 +5,7 @@ import { admitPatient, dischargePatient, transferPatient } from '../src/domain/p
 import { createOrder, resultLab, reportImaging, replyConsult } from '../src/domain/orders.js';
 import { verifyMed, discontinueMed } from '../src/domain/pharmacy.js';
 import { patientAlerts, buildDischargeSummary } from '../src/domain/summary.js';
+import { recordVitals } from '../src/domain/vitals.js';
 
 const d = (day, h, m = 0) => new Date(2026, 11, day, h, m);
 const input = (over = {}) => ({
@@ -40,7 +41,7 @@ test('patientAlerts for discharged patient: zeros except allergies', () => {
   lab(db, p.id, 'CBC');
   dischargePatient(db, DOC, p.id, 'Done');
   const a = patientAlerts(db, db.state.patients[0], d(21, 8));
-  assert.deepEqual(a, { abnormalLabs: 0, overdueBundles: 0, pendingOrders: 0, allergies: 1 });
+  assert.deepEqual(a, { abnormalLabs: 0, overdueBundles: 0, pendingOrders: 0, allergies: 1, news2Band: null });
 });
 
 test('buildDischargeSummary lists verified active meds and excludes discontinued', () => {
@@ -97,4 +98,23 @@ test('discharge summary has a Procedures section (procedure notes + events)', as
   assert.doesNotMatch(sec.join('\n'), /Uncomplicated/);
   assert.match(sec[1], /09:00.*11:00/);
   assert.match(sec[2], /ongoing/);
+});
+
+test('patientAlerts news2Band is medium or high from the latest complete set, else null', () => {
+  const { db, setNow } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input());
+  const band = () => patientAlerts(db, db.state.patients[0], d(20, 12)).news2Band;
+  const base = { rr: 16, spo2: 98, sbp: 120, hr: 70, temp: 37, gcs: 15 };
+  let h = 8;
+  const record = over => { setNow(d(20, ++h)); recordVitals(db, NURSE, p.id, { ...base, ...over }); };
+  assert.equal(band(), null); // no vitals
+  record({ rr: 22, o2: true, hr: 120, temp: 38.5 }); // 7
+  assert.equal(band(), 'high');
+  record({ rr: 22, o2: true, hr: 100 }); // 5
+  assert.equal(band(), 'medium');
+  record({ rr: 8 }); // 3, lowMedium
+  assert.equal(band(), null);
+  record({ rr: 22, o2: true, hr: 120, temp: 38.5 });
+  dischargePatient(db, DOC, p.id, 'Done');
+  assert.equal(band(), null);
 });

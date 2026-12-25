@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDb, emptyState } from '../src/db.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [] });
+const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [] });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -125,6 +125,22 @@ test('reseeds when stored state has the right version but missing/invalid parts'
 
 test('load reseeds state without a staff array', () => {
   const old = JSON.stringify({ ...emptyState(), staff: undefined, seq: 7 });
+  let seeded = 0;
+  const db = createDb({ storage: fakeStorage(old), now, seed: () => { seeded += 1; return emptyState(); } });
+  assert.equal(seeded, 1);
+  assert.equal(db.state.seq, 0);
+});
+
+test('load reseeds state without a drafts array', () => {
+  const old = JSON.stringify({ ...emptyState(), drafts: undefined, seq: 7 });
+  let seeded = 0;
+  const db = createDb({ storage: fakeStorage(old), now, seed: () => { seeded += 1; return emptyState(); } });
+  assert.equal(seeded, 1);
+  assert.equal(db.state.seq, 0);
+});
+
+test('load reseeds state without a handoverNotes array', () => {
+  const old = JSON.stringify({ ...emptyState(), handoverNotes: undefined, seq: 7 });
   let seeded = 0;
   const db = createDb({ storage: fakeStorage(old), now, seed: () => { seeded += 1; return emptyState(); } });
   assert.equal(seeded, 1);
