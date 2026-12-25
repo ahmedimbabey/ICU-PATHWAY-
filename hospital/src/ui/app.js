@@ -1,16 +1,18 @@
-// Boot, router, top bar, role picker, reset.
+// Boot, router, top bar, sign-in, reset.
 // Routes: see ./routes.js. To add a screen later: import its view and call
 // registerRoute('/some/:param', view) in the "routes" block below (replacing the
 // placeholder entry of the same pattern). Views are (ctx, root, params) => void.
 import { createDb } from '../db.js';
 import { buildSeed } from '../seed.js';
 import { STAFF, can } from '../roles.js';
+import { signIn, signOut, findStaff } from '../domain/staff.js';
 import { el, clear, showError } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
 import { queueView } from './queues.js';
 import { admitView, complianceView, auditView } from './admin.js';
+import { staffView, roleLabel } from './staff.js';
 
 const ACTOR_KEY = 'hospital-prototype:actor';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
@@ -31,23 +33,42 @@ registerRoute('/queue/:dept', queueView);
 registerRoute('/admit', admitView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
+registerRoute('/staff', staffView);
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {
   if (location.hash === '#/') render(); else location.hash = '#/';
 }
 
-function pickerView(ctx, root) {
-  root.append(el('h1', { text: 'Who are you?' }), el('p', { cls: 'muted', text: 'Choose a staff member to work as (sample staff).' }));
-  const list = el('ul', { cls: 'picker' });
-  for (const s of STAFF) {
-    const roleLabel = s.specialty ? `Consultant — ${s.specialty}` : s.role[0].toUpperCase() + s.role.slice(1);
-    list.append(el('li', {}, el('button', {
-      cls: 'btn', attrs: { type: 'button', 'data-staff': s.id },
-      on: { click: () => { setActorId(s.id); goHome(); } },
-    }, el('span', { text: s.name }), el('span', { cls: 'role', text: roleLabel }))));
-  }
-  root.append(list);
+function signInView(ctx, root) {
+  const loginId = el('input', { attrs: { id: 'login-id', type: 'text', autocomplete: 'username', autocapitalize: 'characters' } });
+  const password = el('input', { attrs: { id: 'login-password', type: 'password', autocomplete: 'current-password' } });
+  const error = el('p', { cls: 'alert', attrs: { id: 'login-error', role: 'alert' } });
+  const form = el('form', { cls: 'card form', attrs: { 'aria-label': 'Sign in' } },
+    el('label', { text: 'Staff ID', attrs: { for: 'login-id' } }), loginId,
+    el('label', { text: 'Password', attrs: { for: 'login-password' } }), password,
+    el('button', { cls: 'btn', text: 'Sign in', attrs: { type: 'submit' } }),
+    error);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const person = signIn(ctx.db, loginId.value, password.value);
+    if (!person) {
+      error.textContent = 'Incorrect ID or password';
+      password.value = '';
+      banner();
+      return;
+    }
+    setActorId(person.id);
+    goHome();
+  });
+  const cell = (label, text) => el('td', { attrs: { 'data-label': label } }, el('div', { text }));
+  const accounts = el('table', { cls: 'board accounts' },
+    el('thead', {}, el('tr', {}, ...['Staff ID', 'Name', 'Role'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))),
+    el('tbody', {}, ...STAFF.map(s => el('tr', {}, cell('Staff ID', s.loginId), cell('Name', s.name), cell('Role', roleLabel(s))))));
+  root.append(el('h1', { text: 'Sign in' }), form,
+    el('p', { cls: 'notice', text: 'Demo sign-in only: this prototype has no server, so it cannot keep people out.' }),
+    el('h2', { text: 'Demo accounts' }), accounts,
+    el('p', { text: 'Password for all demo accounts: demo1234' }));
 }
 
 function defaultPath(actor) {
@@ -68,10 +89,11 @@ function topbar(path) {
   if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
   nav.append(link('/compliance', 'Compliance'));
   if (can(actor.role, 'viewAudit')) nav.append(link('/audit', 'Audit'));
+  if (can(actor.role, 'manageStaff')) nav.append(link('/staff', 'Staff'));
   const who = actor.specialty ? `${actor.name}, ${actor.specialty}` : `${actor.name}, ${actor.role}`;
   bar.append(nav, el('div', { cls: 'who' },
     el('span', { text: who }),
-    el('button', { cls: 'btn small', text: 'Switch role', attrs: { type: 'button' }, on: { click: () => { setActorId(null); goHome(); } } }),
+    el('button', { cls: 'btn small', text: 'Sign out', attrs: { type: 'button' }, on: { click: () => { signOut(ctx.db, ctx.actor); setActorId(null); goHome(); } } }),
     el('button', { cls: 'btn small', text: 'Reset demo data', attrs: { type: 'button' }, on: { click: () => {
       if (!window.confirm('Reset all demo data to the sample patients?')) return;
       clear(document.getElementById('app')).append(el('p', { text: 'Resetting…', attrs: { role: 'status' } }));
@@ -90,14 +112,15 @@ function banner() {
 
 function render() {
   const root = clear(document.getElementById('app'));
-  ctx.actor = STAFF.find(s => s.id === getActorId()) ?? null;
+  ctx.actor = findStaff(ctx.db, getActorId());
+  if (!ctx.actor) setActorId(null); // the stored account may be gone after a reset
   let path = location.hash.replace(/^#/, '') || '/';
   if (path === '/' && ctx.actor) { location.replace(`#${defaultPath(ctx.actor)}`); return; } // triggers hashchange → render
   if (path !== '/' && !ctx.actor) { location.replace('#/'); return; }
   topbar(path);
   banner();
   try {
-    if (path === '/') pickerView(ctx, root);
+    if (path === '/') signInView(ctx, root);
     else {
       const r = resolve(path);
       if (r) r.view(ctx, root, r.params);

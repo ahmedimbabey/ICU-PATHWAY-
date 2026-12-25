@@ -1,11 +1,12 @@
 // Admin views: admit form, transfer/discharge panels (used by the chart header), compliance, audit.
 import { el, clear, showError, runAction, fmtDate, fmtDateTime } from './dom.js';
-import { can, STAFF } from '../roles.js';
+import { can } from '../roles.js';
 import { UNIT_LABELS } from './board.js';
 import { BEDS, freeBeds } from './beds.js';
 import { admitPatient, transferPatient, dischargePatient, currentStay } from '../domain/patients.js';
 import { buildDischargeSummary } from '../domain/summary.js';
 import { compliance } from '../domain/compliance.js';
+import { listStaff } from '../domain/staff.js';
 
 const UNITS = Object.keys(BEDS);
 const CODE_STATUSES = ['Full code', 'DNACPR', 'Limited'];
@@ -44,7 +45,7 @@ export function admitView(ctx, root) {
     problems: el('input', { attrs: { id: 'a-problems', type: 'text', placeholder: 'comma-separated' } }),
     code: select('a-code', CODE_STATUSES),
     diagnosis: el('input', { attrs: { id: 'a-diagnosis', type: 'text', required: '' } }),
-    attending: select('a-attending', STAFF.filter(s => s.role === 'doctor').map(s => s.name)),
+    attending: select('a-attending', listStaff(db).filter(s => s.role === 'doctor').map(s => s.name)),
   };
   const picker = bedPicker(db, 'a-unit', 'a-bed');
   const { unit, bed } = picker;

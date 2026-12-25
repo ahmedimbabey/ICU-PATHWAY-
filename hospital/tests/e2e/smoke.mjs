@@ -22,17 +22,38 @@ function ping(anyStatus = false) {
 }
 function check(cond, msg) { if (!cond) throw new Error(msg); }
 
+async function signInAs(page, loginId, password = 'demo1234') {
+  if (!(await page.locator('#login-id').count())) await page.goto(URL_ + '#/');
+  await page.fill('#login-id', loginId);
+  await page.fill('#login-password', password);
+  await page.click('button:has-text("Sign in")');
+  await page.waitForSelector('#topbar button:has-text("Sign out")');
+}
+
+async function signOut(page) {
+  await page.click('#topbar button:has-text("Sign out")');
+  await page.waitForSelector('#login-id');
+}
+
 export const STEPS = [
   ['banner is shown', async ({ page }) => {
     const t = await page.locator('#banner').innerText();
     check(t.includes('Prototype — sample data only, not for clinical use'), `banner text missing: ${t}`);
   }],
-  ['role picker lists 9 staff', async ({ page }) => {
-    await page.waitForSelector('button[data-staff]');
-    check(await page.locator('button[data-staff]').count() === 9, 'expected 9 staff buttons');
+  ['sign-in page shows demo accounts and rejects a wrong password', async ({ page }) => {
+    await page.goto(URL_ + '#/');
+    await page.waitForSelector('#login-id');
+    check(await page.locator('table.accounts tbody tr').count() === 9, 'expected 9 demo accounts');
+    await page.fill('#login-id', 'D1001');
+    await page.fill('#login-password', 'wrong');
+    await page.click('button:has-text("Sign in")');
+    await page.waitForSelector('#login-error:has-text("Incorrect")');
+    check(await page.locator('#login-error').innerText() === 'Incorrect ID or password', 'wrong error text');
+    check(await page.inputValue('#login-password') === '', 'password field not cleared');
+    check(page.url().endsWith('#/'), `expected sign-in route, got ${page.url()}`);
   }],
   ['nurse sees ICU board with 4 rows', async ({ page }) => {
-    await page.click('button[data-staff="nur-1"]');
+    await signInAs(page, 'N2001');
     await page.waitForSelector('table.board tbody tr');
     check(page.url().endsWith('#/unit/icu'), `expected ICU route, got ${page.url()}`);
     const n = await page.locator('table.board tbody tr').count();
@@ -58,8 +79,8 @@ export const STEPS = [
     check(await page.evaluate(() => !window.__hospital.db.state.patients.some(p => p.name === 'Smoke Test')), 'extra patient still present');
   }],
   ['doctor adds a progress note and an addendum', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="doc-1"]');
+    await signOut(page);
+    await signInAs(page, 'D1001');
     await page.waitForSelector('table.board tbody tr');
     await page.locator('table.board tbody tr td.name a').first().click();
     await page.waitForSelector('[data-testid="chart-header"]');
@@ -77,8 +98,8 @@ export const STEPS = [
   }],
   ['nurse records HR 130 and timeline shows entries', async ({ page }) => {
     const chartUrl = page.url().replace('doctor-notes', 'vitals');
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="nur-1"]');
+    await signOut(page);
+    await signInAs(page, 'N2001');
     await page.waitForSelector('table.board tbody tr');
     await page.goto(chartUrl);
     await page.waitForSelector('#v-hr');
@@ -93,8 +114,8 @@ export const STEPS = [
     check(t.includes('Addendum to progress note') && t.includes('Vitals recorded: hr'), `timeline missing entries: ${t}`);
   }],
   ['doctor orders BMP and pip-tazo for the penicillin-allergic ICU patient; allergy warning shows', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="doc-1"]');
+    await signOut(page);
+    await signInAs(page, 'D1001');
     await page.waitForSelector('table.board tbody tr');
     const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => !p.dischargedAt && p.allergies.some(a => /penicillin/i.test(a))).id);
     await page.goto(URL_ + `#/patient/${id}/orders`);
@@ -115,8 +136,8 @@ export const STEPS = [
     await page.evaluate(i => { window.__pid = i; }, id);
   }],
   ['lab enters BMP with K 6.1 and the labs tab shows H', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="lab-1"]');
+    await signOut(page);
+    await signInAs(page, 'L4001');
     await page.waitForSelector('.queue-row');
     check(page.url().endsWith('#/queue/lab'), `expected lab queue, got ${page.url()}`);
     const id = await page.evaluate(() => window.__pid);
@@ -132,8 +153,8 @@ export const STEPS = [
     check((await page.locator('table.labs tr:has-text("Potassium")').first().innerText()).includes('6.1'), 'K 6.1 not shown');
   }],
   ['pharmacist sees the allergy warning and verifies the order', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="pha-1"]');
+    await signOut(page);
+    await signInAs(page, 'P3001');
     await page.waitForSelector('.queue-row');
     check(page.url().endsWith('#/queue/pharmacy'), `expected pharmacy queue, got ${page.url()}`);
     const id = await page.evaluate(() => window.__pid);
@@ -143,8 +164,8 @@ export const STEPS = [
     await page.waitForFunction(i => window.__hospital.db.state.orders.some(o => o.patientId === i && o.type === 'med' && o.status === 'verified' && /Piperacillin/.test(o.details.drug) && o.verifiedBy), id);
   }],
   ['nurse marks a dose Given and a bundle item done', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="nur-1"]');
+    await signOut(page);
+    await signInAs(page, 'N2001');
     await page.waitForSelector('table.board tbody tr');
     const id = await page.evaluate(() => window.__pid);
     await page.goto(URL_ + `#/patient/${id}/meds`);
@@ -175,8 +196,8 @@ export const STEPS = [
     check(await page.inputValue('.med-card:has-text("Piperacillin") form input[type=text]') === 'hold reason', 'typed note lost');
   }],
   ['admin admits a patient to ER6 via the form; appears on the ER board', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="adm-1"]');
+    await signOut(page);
+    await signInAs(page, 'A9001');
     await page.waitForSelector('table.board tbody tr, p.muted');
     await page.goto(URL_ + '#/admit');
     await page.waitForSelector('#a-name');
@@ -198,8 +219,8 @@ export const STEPS = [
     await page.evaluate(() => { window.__wid = window.__hospital.db.state.patients.find(p => p.name === 'Wanda Smoke').id; });
   }],
   ['doctor starts the sepsis event; bundle shows pathway link', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="doc-1"]');
+    await signOut(page);
+    await signInAs(page, 'D1001');
     await page.waitForSelector('table.board tbody tr');
     const id = await page.evaluate(() => window.__wid);
     await page.goto(URL_ + `#/patient/${id}/bundles`);
@@ -247,13 +268,13 @@ export const STEPS = [
     check(!bad.length, `unit/bundle mismatch rows: ${JSON.stringify(bad)}`);
   }],
   ['nurse sees Not permitted on the audit page; admin sees and filters it', async ({ page }) => {
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="nur-1"]');
+    await signOut(page);
+    await signInAs(page, 'N2001');
     await page.waitForSelector('table.board tbody tr');
     await page.goto(URL_ + '#/audit');
     await page.waitForFunction(() => document.getElementById('app').innerText.includes('Not permitted'));
-    await page.click('text=Switch role');
-    await page.click('button[data-staff="adm-1"]');
+    await signOut(page);
+    await signInAs(page, 'A9001');
     await page.waitForSelector('table.board tbody tr, p.muted');
     await page.goto(URL_ + '#/audit');
     await page.waitForSelector('table.audit tbody tr');
@@ -263,6 +284,26 @@ export const STEPS = [
     check(some > 0 && some < all, `name filter: ${some} of ${all}`);
     await page.selectOption('#f-action', 'discharge');
     check(await page.locator('table.audit tbody tr').count() === 1, 'action filter should leave one discharge row');
+  }],
+  ['admin adds a staff member who can sign in; reset returns to sign-in', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'A9001');
+    await page.click('#topbar a:text-is("Staff")');
+    const form = page.locator('form[aria-label="Add staff member"]');
+    await form.waitFor();
+    await page.fill('#s-name', 'Nurse Smoke Tester');
+    await page.selectOption('#s-role', 'nurse');
+    await page.fill('#s-login', 'N2999');
+    await page.fill('#s-password', 'smoke-pw');
+    await page.click('button:has-text("Add staff")');
+    await page.waitForSelector('table.staff tbody tr:has-text("Nurse Smoke Tester")');
+    await signOut(page);
+    await signInAs(page, 'N2999', 'smoke-pw');
+    await page.waitForFunction(() => location.hash === '#/unit/icu');
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForSelector('#login-id');
+    check(await page.locator('#app [role="alert"]:not(:empty)').count() === 0, 'error shown after reset');
   }],
 ];
 

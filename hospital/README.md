@@ -18,7 +18,21 @@ Then open <http://localhost:8000/hospital/>. (ES modules need http, not `file://
 
 ## Roles
 
-Pick a staff member on the first screen (use **Switch role** to change). Roles are not real logins.
+Sign in with a staff ID and password; what you can do depends on the account's role. Use **Sign out** in the top bar to change person. The demo accounts (also listed on the sign-in page) all use the password `demo1234`:
+
+| Staff ID | Name | Role |
+|---|---|---|
+| D1001 | Dr. Aldous Quill | Doctor |
+| N2001 | Nurse Brindle Fenn | Nurse |
+| P3001 | Pharm. Corva Lund | Pharmacist |
+| L4001 | Lab Tech Dorin Vale | Laboratory |
+| R5001 | Dr. Elara Moss (Radiology) | Radiology |
+| A9001 | Admin Fenwick Rook | Admin |
+| C6001 | Dr. Gideon Marsh | Consultant — Cardiology |
+| C6002 | Dr. Hester Wynn | Consultant — Nephrology |
+| C6003 | Dr. Ignatius Thorn | Consultant — Infectious Diseases |
+
+The admin has a **Staff** page to add staff and reset passwords.
 
 | Role | What they do |
 |---|---|
@@ -28,7 +42,7 @@ Pick a staff member on the first screen (use **Switch role** to change). Roles a
 | Lab | Lab queue: enter results |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
-| Admin | Admit and transfer patients; view the audit log |
+| Admin | Admit and transfer patients; view the audit log; manage staff accounts |
 
 Everyone can read charts and the compliance page. The audit page is admin-only.
 
@@ -64,6 +78,6 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 ## Known limits
 
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
-- No real logins or security; anyone can pick any role.
+- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 9 demo accounts and removes added ones.
 - Bundle contents are drafts and placeholders. Not for clinical use.
 - The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.
