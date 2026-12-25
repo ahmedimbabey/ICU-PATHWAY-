@@ -2,6 +2,7 @@ import { assertCan } from '../roles.js';
 import { onUnitChange, endAllBundles } from './bundles.js';
 
 const UNITS = ['er', 'ward', 'icu'];
+const OPEN = ['ordered', 'requested', 'pending'];
 const REQUIRED = ['name', 'sex', 'dob', 'diagnosis', 'attending', 'unit', 'bed'];
 
 const blank = v => v == null || String(v).trim() === '';
@@ -42,7 +43,7 @@ const bedKey = p => currentStay(p)?.bed ?? '';
 const byBed = (a, b) => bedKey(a).localeCompare(bedKey(b), undefined, { numeric: true });
 
 export function listUnit(db, unit) {
-  if (unit === 'discharged') return db.state.patients.filter(p => p.dischargedAt);
+  if (unit === 'discharged') return db.state.patients.filter(p => p.dischargedAt).sort((a, b) => Date.parse(b.dischargedAt) - Date.parse(a.dischargedAt));
   return db.state.patients.filter(p => currentStay(p)?.unit === unit).sort(byBed);
 }
 
@@ -103,6 +104,14 @@ export function dischargePatient(db, actor, patientId, summaryText) {
     currentStay(p).to = at;
     p.dischargedAt = at;
     endAllBundles(st, patientId, at);
+    for (const o of st.orders) {
+      if (o.patientId !== patientId || !OPEN.includes(o.status)) continue;
+      o.status = 'cancelled';
+      o.cancelledAt = at;
+      o.cancelledBy = { name: actor.name, role: actor.role };
+      o.cancelReason = 'Patient discharged';
+    }
+    for (const e of st.events) if (e.patientId === patientId && e.endedAt === null) e.endedAt = at;
     st.notes.push({
       id: db.id('n'),
       patientId,

@@ -18,7 +18,8 @@ function elapsedWindows(bundle, instance, now, days) {
   }
   const from = started > since ? started : since;
   const to = ended !== null && ended < now ? ended : now;
-  return windowsBetween(bundle.frequency === 'shift' ? 'shift' : 'daily', from, to);
+  // Lenient rule: a window the instance started part-way through is not counted.
+  return windowsBetween(bundle.frequency === 'shift' ? 'shift' : 'daily', from, to).filter(w => w.start >= started);
 }
 
 export function compliance(db, now, days = 7) {
@@ -30,7 +31,8 @@ export function compliance(db, now, days = 7) {
     if (!bundle || !patient) continue;
     const ticks = db.state.ticks.filter(t => t.instanceId === instance.id);
     for (const w of elapsedWindows(bundle, instance, now, days)) {
-      const unit = unitAt(patient, w.start) ?? unitAt(patient, new Date(instance.startedAt));
+      const at = w.start > new Date(instance.startedAt) ? w.start : new Date(instance.startedAt);
+      const unit = unitAt(patient, at);
       if (!unit) continue;
       const key = `${unit}|${bundle.id}`;
       if (!cells.has(key)) cells.set(key, { unit, bundleId: bundle.id, bundleName: bundle.name, done: 0, total: 0 });

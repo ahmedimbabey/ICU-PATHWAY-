@@ -75,3 +75,26 @@ test('buildDischargeSummary uses — for empty sections', () => {
   const lines = buildDischargeSummary(db, p.id).split('\n');
   for (const h of ['Key results', 'Imaging', 'Consultations', 'Discharge medications']) assert.equal(lines[lines.indexOf(h) + 1], '—');
 });
+
+test('discharge summary has a Procedures section (procedure notes + events)', async () => {
+  const { addNote } = await import('../src/domain/notes.js');
+  const { startEvent, endEvent } = await import('../src/domain/bundles.js');
+  const { db, setNow } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input({ unit: 'er', bed: 'E1' }));
+  assert.equal(buildDischargeSummary(db, p.id).split('\n')[buildDischargeSummary(db, p.id).split('\n').indexOf('Procedures') + 1], '—');
+  setNow(d(20, 9));
+  addNote(db, DOC, p.id, { kind: 'doctor', type: 'procedure', text: 'Central line right IJ\nUncomplicated' });
+  const ev = startEvent(db, NURSE, p.id, 'sepsis');
+  setNow(d(20, 11));
+  endEvent(db, NURSE, ev.id);
+  const ev2 = startEvent(db, NURSE, p.id, 'sepsis');
+  const lines = buildDischargeSummary(db, p.id).split('\n');
+  const i = lines.indexOf('Procedures');
+  assert.ok(i > lines.indexOf('Imaging') && i < lines.indexOf('Consultations'));
+  const sec = lines.slice(i + 1, lines.indexOf('', i));
+  assert.equal(sec.length, 3);
+  assert.match(sec[0], /^2026-12-20 .*Central line right IJ$/);
+  assert.doesNotMatch(sec.join('\n'), /Uncomplicated/);
+  assert.match(sec[1], /09:00.*11:00/);
+  assert.match(sec[2], /ongoing/);
+});

@@ -127,13 +127,13 @@ test('createOrder validation', () => {
   assert.throws(() => queue(db, 'bogus'), /Unknown queue bogus/);
 });
 
-test('discharged patient: no new orders, results still allowed, queue hides them', () => {
+test('discharged patient: no new orders, open orders cancelled, no results', () => {
   const { db, p } = setup();
   const o = lab(db, p.id);
   dischargePatient(db, DOC, p.id, 'Summary');
   assert.deepEqual(queue(db, 'lab'), []);
   assert.throws(() => lab(db, p.id), /Patient is discharged/);
-  assert.equal(resultLab(db, LAB, o.id, bmp).status, 'resulted');
+  assert.throws(() => resultLab(db, LAB, o.id, bmp), /already cancelled/);
 });
 
 test('ordersFor newest first with type filter; results are copies', () => {

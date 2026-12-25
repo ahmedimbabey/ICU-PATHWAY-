@@ -114,3 +114,11 @@ test('commit accepts a function for patientId, resolved from mutate result', () 
   db.commit(actor, 'admit', r => r, 'x', () => 'p-9');
   assert.equal(db.state.audit.at(-1).patientId, 'p-9');
 });
+
+test('reseeds when stored state has the right version but missing/invalid parts', () => {
+  for (const bad of ['{"version":1}', JSON.stringify({ ...seed(), patients: {} }), JSON.stringify({ ...seed(), seq: 'x' }),
+    JSON.stringify({ ...seed(), audit: undefined }), JSON.stringify({ ...seed(), seq: null })]) {
+    const db = createDb({ storage: fakeStorage(bad), now, seed });
+    assert.deepEqual(db.state, seed(), bad);
+  }
+});

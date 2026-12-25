@@ -14,7 +14,7 @@ const row = (c, unit, bundleId) => c.rows.find(r => r.unit === unit && r.bundleI
 const inst = (db, pid, bundleId) => db.state.bundleInstances.find(i => i.patientId === pid && i.bundleId === bundleId);
 
 test('compliance: 1 of 3 items ticked in a completed shift → 33%, byUnit totals', () => {
-  const { db, setNow } = makeDb(d(20, 8));
+  const { db, setNow } = makeDb(d(20, 7)); // admitted at the start of the day shift
   const p = admitPatient(db, ADMIN, input());
   setNow(d(20, 9));
   tickItem(db, NURSE, inst(db, p.id, 'falls').id, 'i1');
@@ -59,26 +59,43 @@ test('once-bundle late tick does not count as on time; open window ignored', () 
 });
 
 test('compliance attributes windows by unit at window start after a transfer', () => {
-  const { db, setNow } = makeDb(d(20, 8));
+  const { db, setNow } = makeDb(d(20, 7));
   const p = admitPatient(db, ADMIN, input({ unit: 'icu', bed: 'ICU1' }));
-  setNow(d(20, 20)); // night shift began 19:00 while in ICU
+  setNow(d(20, 20)); // night shift began 19:00 in ICU
   transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'B1' });
-  tickItem(db, NURSE, inst(db, p.id, 'falls').id, 'i1'); // ward bundle ticked in the night window that started in ICU
   const c = compliance(db, d(21, 20), 7);
-  // The night window (20th 19:00) is attributed to ICU; the ward instance only counts it by its start time.
-  assert.deepEqual([row(c, 'icu', 'falls').done, row(c, 'icu', 'falls').total], [1, 3]);
-  // The following day window (21st 07:00) started in the ward.
+  assert.equal(row(c, 'icu', 'falls'), undefined);
+  // The ward instance started mid night window (partial → skipped); only the 21st day window counts, in the ward.
   assert.equal(row(c, 'ward', 'falls').total, 3);
-  // ICU daily instance ended at transfer, before its window ended → not counted.
   assert.equal(row(c, 'icu', 'dvt-prophylaxis'), undefined);
 });
 
 test('discharged patients past instances count; ended before window end skipped', () => {
-  const { db, setNow } = makeDb(d(20, 8));
+  const { db, setNow } = makeDb(d(20, 7));
   const p = admitPatient(db, ADMIN, input());
   setNow(d(20, 21));
   dischargePatient(db, DOC, p.id, 'Done');
   const c = compliance(db, d(22, 8), 7);
   // falls: day window 07-19 counted; night window 19-07 ended by discharge at 21:00 → skipped
   assert.equal(row(c, 'ward', 'falls').total, 3);
+});
+
+test('after a mid-shift ICU→ward transfer the ICU gets no credit for ward bundles', () => {
+  const { db, setNow } = makeDb(d(20, 8));
+  const p = admitPatient(db, ADMIN, input({ unit: 'icu', bed: 'ICU1' }));
+  setNow(d(21, 3)); // night shift started 19:00 in ICU
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'B1' });
+  const c = compliance(db, d(23, 8), 7);
+  assert.equal(row(c, 'icu', 'falls'), undefined);
+  assert.equal(row(c, 'icu', 'pressure-injury'), undefined);
+  assert.ok(row(c, 'ward', 'falls'));
+});
+
+test('an instance started mid-window does not count that partial window', () => {
+  const { db } = makeDb(d(20, 10)); // day window 07-19 already open at admission
+  admitPatient(db, ADMIN, input());
+  const c = compliance(db, d(20, 20), 7);
+  assert.equal(row(c, 'ward', 'falls'), undefined); // day window partial → skipped, night still open
+  const c2 = compliance(db, d(21, 8), 7);
+  assert.equal(row(c2, 'ward', 'falls').total, 3); // only the full night window 19-07
 });

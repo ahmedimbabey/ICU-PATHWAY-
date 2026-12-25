@@ -136,3 +136,38 @@ test('transfer with blank bed or unit throws and writes nothing', () => {
   assert.equal(currentStay(getPatient(db, a.id)).bed, 'W1');
   assert.equal(db.state.audit.length, audits);
 });
+
+test('discharge cancels open orders and ends active events', async () => {
+  const { createOrder, resultLab, queue, ordersFor } = await import('../src/domain/orders.js');
+  const { startEvent } = await import('../src/domain/bundles.js');
+  const { LAB } = await import('./helpers.js');
+  const { db, setNow } = makeDb(new Date(2026, 11, 20, 8));
+  const p = admitPatient(db, ADMIN, input());
+  const lab = createOrder(db, DOC, p.id, { type: 'lab', details: { panel: 'CBC' } });
+  const med = createOrder(db, DOC, p.id, { type: 'med', details: { drug: 'Aspirin', dose: '75 mg', route: 'PO', frequency: 'OD' } });
+  const done = createOrder(db, DOC, p.id, { type: 'lab', details: { panel: 'CRP' } });
+  resultLab(db, LAB, done.id, { crp: 3 });
+  const ev = startEvent(db, NURSE, p.id, 'sepsis');
+  setNow(new Date(2026, 11, 21, 9));
+  dischargePatient(db, DOC, p.id, 'Done');
+  const os = Object.fromEntries(ordersFor(db, p.id).map(o => [o.id, o]));
+  for (const id of [lab.id, med.id]) {
+    assert.equal(os[id].status, 'cancelled');
+    assert.equal(os[id].cancelledAt, new Date(2026, 11, 21, 9).toISOString());
+    assert.deepEqual(os[id].cancelledBy, { name: DOC.name, role: 'doctor' });
+    assert.equal(os[id].cancelReason, 'Patient discharged');
+  }
+  assert.equal(os[done.id].status, 'resulted');
+  assert.equal(queue(db, 'lab').length, 0);
+  assert.throws(() => resultLab(db, LAB, lab.id, { wbc: 1, hb: 1, plt: 1 }), /already cancelled/);
+  assert.equal(db.state.events.find(e => e.id === ev.id).endedAt, new Date(2026, 11, 21, 9).toISOString());
+});
+
+test('listUnit discharged sorts newest discharge first', () => {
+  const { db, setNow } = makeDb(new Date(2026, 11, 20, 8));
+  const a = admitPatient(db, ADMIN, input({ name: 'A', bed: 'W1' }));
+  const b = admitPatient(db, ADMIN, input({ name: 'B', bed: 'W2' }));
+  setNow(new Date(2026, 11, 21, 8)); dischargePatient(db, DOC, b.id, 'x');
+  setNow(new Date(2026, 11, 22, 8)); dischargePatient(db, DOC, a.id, 'x');
+  assert.deepEqual(listUnit(db, 'discharged').map(p => p.name), ['A', 'B']);
+});

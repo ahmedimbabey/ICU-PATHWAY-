@@ -1,5 +1,6 @@
 import { getPatient } from './patients.js';
 import { bundleStatus } from './bundles.js';
+import { EVENT_TYPES } from '../data/bundles.js';
 
 const OPEN = ['ordered', 'requested', 'pending'];
 const UNIT_NAMES = { er: 'ER', ward: 'Medical Ward', icu: 'ICU' };
@@ -42,6 +43,12 @@ export function buildDischargeSummary(db, patientId) {
   const key = flaggedValues(db)(patientId).map(v => `${v.name} ${v.value} ${v.unit} (${v.flag === 'H' ? 'high' : 'low'})`.replace('  ', ' '));
   const imaging = orders.filter(o => o.type === 'imaging' && o.status === 'reported')
     .map(o => `${o.details.study}: ${firstLine(o.result.report)}`);
+  const procedures = [
+    ...db.state.notes.filter(n => n.patientId === patientId && n.kind === 'doctor' && n.type === 'procedure')
+      .map(n => `${dateStr(n.signedAt)} ${firstLine(n.text)}`),
+    ...db.state.events.filter(e => e.patientId === patientId).map(e =>
+      `${EVENT_TYPES.find(t => t.id === e.type)?.label ?? e.type}: ${dateTimeStr(e.at)} – ${e.endedAt ? dateTimeStr(e.endedAt) : 'ongoing'}`),
+  ];
   const consults = orders.filter(o => o.type === 'consult').map(o =>
     `${o.details.specialty}: ${o.status === 'replied' ? firstLine(o.result.reply) : '(no reply)'}`);
   const meds = orders.filter(o => o.type === 'med' && o.status === 'verified')
@@ -53,6 +60,7 @@ export function buildDischargeSummary(db, patientId) {
     ...section('Units', p.stays.map(s => `${UNIT_NAMES[s.unit] ?? s.unit} (bed ${s.bed}) from ${dateTimeStr(s.from)}`)),
     ...section('Key results', key),
     ...section('Imaging', imaging),
+    ...section('Procedures', procedures),
     ...section('Consultations', consults),
     ...section('Discharge medications', meds),
     'Follow-up',

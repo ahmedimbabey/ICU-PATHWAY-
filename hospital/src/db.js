@@ -2,6 +2,9 @@ const STORAGE_KEY = 'hospital-prototype:v1';
 
 export const emptyState = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [] });
 
+const isValid = s => Object.entries(emptyState()).every(([k, v]) =>
+  Array.isArray(v) ? Array.isArray(s[k]) : k !== 'seq' || (typeof s.seq === 'number' && Number.isFinite(s.seq)));
+
 export function createDb({ storage, now, seed }) {
   let state;
   let saveError = null;
@@ -22,7 +25,7 @@ export function createDb({ storage, now, seed }) {
       const raw = storage.getItem(STORAGE_KEY);
       if (raw == null) return null;
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version === 1) return parsed;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version === 1 && isValid(parsed)) return parsed;
     } catch (e) {
       if (!(e instanceof SyntaxError)) saveError = `Could not read storage: ${e?.message}`;
     }
