@@ -29,10 +29,10 @@ const con = (m, sp, q, rep, o) => ({ t: 'con', m, sp, q, rep, ...o });
 const med = (m, drug, dose, route, freq, ind, o) => ({ t: 'med', m, drug, dose, route, freq, ind, ...o });
 
 // stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
-// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]. ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]]].
+// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]; o2 = vitals are taken on oxygen. ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]]].
 const ROWS = [
   { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
-    v: [118, 86, 50, 24, 93, 38.9, 15, 3, null],
+    v: [118, 86, 50, 24, 93, 38.9, 15, 3, null], o2: true,
     adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
     prog: 'Responding partially to fluids. Awaiting lactate trend and ID advice on antibiotics.', nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
     ev: [['sepsis', 10, [[0, 15], [1, 30], [2, 50], [3, 75]]]],
@@ -48,7 +48,7 @@ const ROWS = [
       med(8, 'Aspirin', '300 mg', 'PO', 'once', 'ACS', { n: 1 }), med(0, 'Atorvastatin', '80 mg', 'PO', 'nightly', 'ACS', { f: 'pending', ago: 20 }),
       con(0, 'Cardiology', 'Troponin rise with ST depression: timing of angiography?', null, { ago: 40, u: 'urgent' })] },
   { name: 'Ines Marlowe', sex: 'F', age: 25, ago: 70, stays: ['er ER3'], dx: 'Acute severe asthma', pr: ['Asthma'], al: ['Latex'],
-    v: [112, 128, 78, 26, 92, 37.2, 15, 2, null],
+    v: [112, 128, 78, 26, 92, 37.2, 15, 2, null], o2: true,
     adm: 'Wheeze and breathlessness for 6 hours, unable to finish sentences. Known asthma. Nebulisers started.',
     prog: 'Peak flow improving after nebulisers. Gas results reviewed.', nn: 'Nebulised salbutamol given. Speaking in short sentences. Peak flow recorded.',
     ord: [lab(10, 'ABG', { ph: 7.36, pco2: 5.5, po2: 9.5, hco3: 24 }, { u: 'urgent' }), med(10, 'Salbutamol', '5 mg', 'neb', 'q1h', 'Asthma', { n: 1 }),
@@ -84,7 +84,7 @@ const ROWS = [
       con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
       med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
   { name: 'Orin Vexley', sex: 'M', age: 67, h: 30, stays: ['er ER4', 'icu ICU1 3'], dx: 'Septic shock, pneumonia', pr: ['COPD', 'Ex-smoker'], al: [],
-    v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18],
+    v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18], o2: true,
     adm: 'Severe pneumonia with septic shock. Intubated for respiratory failure, central line and noradrenaline started. Transferred from ER.',
     prog: 'Remains on noradrenaline, lactate improving. Lung protective ventilation. Meropenem continued.', nn: 'Sedation score checked. Oral care and eye care done. Pressure areas intact.',
     ev: [['intubated', 200], ['central_line', 210]],
@@ -92,7 +92,7 @@ const ROWS = [
       img(240, 'CT chest', 'Pneumonia, ARDS', 'Dense bilateral consolidation with air bronchograms. No pneumothorax.'),
       med(200, 'Noradrenaline', '0.1 mcg/kg/min', 'IV', 'infusion', 'Septic shock', { n: 4, ev: 12 }), med(200, 'Meropenem', '1 g', 'IV', 'q8h', 'Septic shock', { n: 8, ev: 8 })] },
   { name: 'Maribel Tashe', sex: 'F', age: 58, h: 44, stays: ['icu ICU2'], dx: 'Severe sepsis, intra-abdominal source', pr: ['Diverticular disease'], al: ['Penicillin'],
-    v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28],
+    v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28], o2: true,
     adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line placed. Surgical plan agreed.',
     prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
     ev: [['central_line', 30]],
@@ -102,7 +102,7 @@ const ROWS = [
       med(60, 'Hydrocortisone', '50 mg', 'IV', 'q6h', 'Vasopressor-dependent shock', { n: 8, ev: 6 }),
       med(0, 'Piperacillin-tazobactam', '4.5 g', 'IV', 'q8h', 'Intra-abdominal sepsis', { f: 'pending', ago: 40, u: 'urgent' })] },
   { name: 'Tobias Ancrum', sex: 'M', age: 79, h: 60, stays: ['icu ICU3'], dx: 'Acute respiratory distress syndrome after surgery', pr: ['Hypertension', 'Hip replacement'], al: [],
-    v: [98, 104, 62, 22, 91, 37.9, 9, 0, 35],
+    v: [98, 104, 62, 22, 91, 37.9, 9, 0, 35], o2: true,
     adm: 'Post-operative ARDS after bowel resection. Intubated and ventilated, central line in place.',
     prog: 'Prone positioning tolerated. Oxygenation improved. Plan to reduce sedation tomorrow.', nn: 'Turned two-hourly, cuff pressure checked. Sedation holiday not yet possible.',
     ev: [['intubated', 20], ['central_line', 40]],
@@ -173,7 +173,7 @@ export function buildSeed(now) {
     sched(when(15), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
     sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
-    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, vitalsAt(s.v, n)));
+    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, { ...vitalsAt(s.v, n), ...(s.o2 && { o2: true }) }));
 
     // Bundle content is user-editable: skip events/ticks that no longer exist instead of failing.
     const eventInstance = type => db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null

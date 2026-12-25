@@ -9,6 +9,7 @@ import { bundleStatus } from '../src/domain/bundles.js';
 import { compliance } from '../src/domain/compliance.js';
 import { BUNDLES, EVENT_TYPES } from '../src/data/bundles.js';
 import { allergyMatch } from '../src/domain/pharmacy.js';
+import { latestNews2 } from '../src/domain/news2.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -107,4 +108,14 @@ test('seed: 9 demo accounts that can sign in', () => {
     ['adm-1', 'A9001'], ['con-card', 'C6001'], ['con-neph', 'C6002'], ['con-id', 'C6003'],
   ]);
   assert.equal(signIn(db, 'A9001', 'demo1234')?.id, 'adm-1');
+});
+
+test('seed: NEWS2 shows a high and an amber patient, and some patients are on oxygen', () => {
+  for (const now of NOWS) {
+    const db = dbAt(now);
+    const bands = db.state.patients.filter(p => !p.dischargedAt).map(p => latestNews2(db, p.id)?.score.band);
+    assert.ok(bands.includes('high'), bands.join());
+    assert.ok(bands.includes('medium') || bands.includes('lowMedium'), bands.join());
+    assert.ok(db.state.vitals.some(v => v.o2 === true));
+  }
 });
