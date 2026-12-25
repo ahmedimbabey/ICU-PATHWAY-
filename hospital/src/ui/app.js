@@ -9,6 +9,7 @@ import { el, clear, showError } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
+import { queueView } from './queues.js';
 
 const ACTOR_KEY = 'hospital-prototype:actor';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
@@ -30,7 +31,8 @@ placeholder.placeholder = true;
 registerRoute('/unit/:unit', boardView);
 registerRoute('/patient/:id/:tab', chartView);
 registerRoute('/patient/:id', chartView);
-for (const p of ['/queue/:dept', '/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
+registerRoute('/queue/:dept', queueView);
+for (const p of ['/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {

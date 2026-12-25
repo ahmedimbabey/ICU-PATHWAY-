@@ -1,0 +1,86 @@
+// Bundles tab: active bundles with item states, events panel, manual start.
+import { el, showError, fmtDateTime } from './dom.js';
+import { can } from '../roles.js';
+import { bundleStatus, tickItem, endBundle, startEvent, endEvent, startBundle } from '../domain/bundles.js';
+import { currentStay } from '../domain/patients.js';
+import { BUNDLES, EVENT_TYPES } from '../data/bundles.js';
+import { shiftWindow } from '../time.js';
+
+const two = n => String(n).padStart(2, '0');
+const hhmm = d => `${two(d.getHours())}:${two(d.getMinutes())}`;
+
+export function windowLabel(bundle, window) {
+  if (bundle.frequency === 'once') return `Due by ${hhmm(window.end)}`;
+  const range = `${hhmm(window.start)}–${hhmm(window.end)}`;
+  return bundle.frequency === 'shift' ? `${shiftWindow(window.start).label} shift ${range}` : `Day ${range}`;
+}
+
+// Run a domain action; show its error in `box`, otherwise re-render.
+const act = (ctx, box, fn) => { try { fn(); } catch (err) { showError(box, err); return; } ctx.rerender(); };
+
+export function renderBundles(ctx, root, patient) {
+  const { db, actor } = ctx;
+  const live = !patient.dischargedAt;
+  const statuses = live ? bundleStatus(db, patient.id, db.now()) : [];
+  if (!statuses.length) root.append(el('p', { cls: 'muted', text: live ? 'No active bundles.' : 'No active bundles (patient discharged).' }));
+  for (const s of statuses) root.append(bundleCard(ctx, s));
+  if (live && can(actor.role, 'bundleEvent')) root.append(eventsPanel(ctx, patient, statuses));
+}
+
+function bundleCard(ctx, { instance, bundle, window, items }) {
+  const { actor } = ctx;
+  const card = el('article', { cls: 'card bundle-card' },
+    el('h3', {}, bundle.name, ' ', el('span', { cls: 'badge draft', text: 'Draft' })),
+    el('p', { cls: 'muted', text: windowLabel(bundle, window) }));
+  const list = el('ul', { cls: 'bundle-items' });
+  for (const { item, done, state } of items) {
+    const li = el('li', { cls: 'bundle-item' }, el('span', { text: `${item.text} ` }),
+      el('span', { cls: `chip state-${state}`, text: state === 'done' ? `done — ${done.by.name}, ${fmtDateTime(done.at)}` : state }));
+    if (state !== 'done' && can(actor.role, 'tickBundle')) {
+      const btn = el('button', { cls: 'btn small', text: 'Mark done', attrs: { type: 'button', 'aria-label': `Mark done: ${item.text}` } });
+      btn.addEventListener('click', () => act(ctx, card, () => tickItem(ctx.db, actor, instance.id, item.id)));
+      li.append(' ', btn);
+    }
+    list.append(li);
+  }
+  card.append(list);
+  const links = el('div', { cls: 'chips' });
+  if (bundle.pathway) links.append(el('a', { cls: 'btn small', text: 'Open pathway', attrs: { href: `../#/p/${bundle.pathway}` } }));
+  if (can(actor.role, 'bundleEvent')) {
+    const end = el('button', { cls: 'btn small', text: 'End bundle', attrs: { type: 'button' } });
+    end.addEventListener('click', () => act(ctx, card, () => endBundle(ctx.db, actor, instance.id)));
+    links.append(end);
+  }
+  card.append(links);
+  return card;
+}
+
+function eventsPanel(ctx, patient, statuses) {
+  const { db, actor } = ctx;
+  const panel = el('section', { cls: 'card', attrs: { 'aria-label': 'Events' } }, el('h2', { text: 'Events' }));
+  const active = db.state.events.filter(e => e.patientId === patient.id && e.endedAt === null);
+  if (!active.length) panel.append(el('p', { cls: 'muted', text: 'No active events.' }));
+  for (const e of active) {
+    const end = el('button', { cls: 'btn small', text: 'End', attrs: { type: 'button', 'aria-label': `End event: ${label(e.type)}` } });
+    end.addEventListener('click', () => act(ctx, panel, () => endEvent(db, actor, e.id)));
+    panel.append(el('p', {}, `${label(e.type)} since ${fmtDateTime(e.at)} `, end));
+  }
+
+  const free = EVENT_TYPES.filter(t => !active.some(e => e.type === t.id));
+  if (free.length) panel.append(pickRow('Start event', 'event-select', free.map(t => [t.id, t.label]), 'Start', v => startEvent(db, actor, patient.id, v), ctx, panel));
+
+  const unit = currentStay(patient).unit;
+  const running = new Set(statuses.map(s => s.bundle.id));
+  const manual = BUNDLES.filter(b => b.units.includes(unit) && !running.has(b.id));
+  if (manual.length) panel.append(pickRow('Start bundle manually', 'bundle-select', manual.map(b => [b.id, b.name]), 'Start bundle', v => startBundle(db, actor, patient.id, v), ctx, panel));
+  return panel;
+}
+
+const label = type => EVENT_TYPES.find(t => t.id === type)?.label ?? type;
+
+function pickRow(title, id, options, buttonText, run, ctx, box) {
+  const sel = el('select', { attrs: { id } }, ...options.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));
+  const btn = el('button', { cls: 'btn small', text: buttonText, attrs: { type: 'button' } });
+  btn.addEventListener('click', () => act(ctx, box, () => run(sel.value)));
+  return el('div', { cls: 'form' }, el('label', { attrs: { for: id }, text: title }), sel, btn);
+}

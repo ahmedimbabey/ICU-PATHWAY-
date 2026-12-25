@@ -82,3 +82,10 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .vital-list .flag-H,.vital-list .flag-L{color:var(--bad);font-weight:700}
 .linklike{background:none;border:0;color:var(--accent);text-decoration:underline;min-height:48px;padding:0 12px;text-align:left}
 .board.vitals td,.board.timeline td,.board.labs td{padding:8px 12px}
+.warn{background:var(--bad-bg);color:var(--bad);padding:8px 12px;border-radius:8px;margin:6px 0;font-weight:600}
+.warn[hidden]{display:none}
+.chip.state-done{color:var(--ok)}
+.chip.state-due{color:var(--draft)}
+.chip.state-overdue{color:var(--bad)}
+.bundle-items{list-style:none;padding:0}
+.bundle-item{padding:6px 0;border-bottom:1px solid var(--line)}

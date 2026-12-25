@@ -92,6 +92,76 @@ export const STEPS = [
     const t = await page.locator('table.timeline').innerText();
     check(t.includes('Addendum to progress note') && t.includes('Vitals recorded: hr'), `timeline missing entries: ${t}`);
   }],
+  ['doctor orders BMP and pip-tazo for the penicillin-allergic ICU patient; allergy warning shows', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="doc-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => !p.dischargedAt && p.allergies.some(a => /penicillin/i.test(a))).id);
+    await page.goto(URL_ + `#/patient/${id}/orders`);
+    await page.waitForSelector('#order-type');
+    await page.selectOption('#order-type', 'lab');
+    await page.selectOption('#order-panel', 'BMP');
+    await page.click('button:has-text("Place order")');
+    await page.waitForSelector('.order-row:has-text("BMP")');
+    await page.selectOption('#order-type', 'med');
+    await page.fill('#order-drug', 'Piperacillin-tazobactam');
+    const warn = await page.locator('.warn').innerText();
+    check(warn.includes('Allergy warning: patient is allergic to Penicillin'), `warning text: ${warn}`);
+    await page.fill('#order-dose', '4.5 g');
+    await page.fill('#order-route', 'IV');
+    await page.fill('#order-frequency', 'q8h');
+    await page.click('button:has-text("Place order")');
+    await page.waitForSelector('.order-row:has-text("Piperacillin-tazobactam")');
+    await page.evaluate(i => { window.__pid = i; }, id);
+  }],
+  ['lab enters BMP with K 6.1 and the labs tab shows H', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="lab-1"]');
+    await page.waitForSelector('.queue-row');
+    check(page.url().endsWith('#/queue/lab'), `expected lab queue, got ${page.url()}`);
+    const id = await page.evaluate(() => window.__pid);
+    const row = page.locator(`.queue-row:has(a[href="#/patient/${id}/overview"]):has-text("BMP")`).first();
+    const vals = { na: 140, k: 6.1, cr: 80, urea: 5, glu: 5 };
+    for (const [c, v] of Object.entries(vals)) await row.locator(`input[name="${c}"]`).fill(String(v));
+    await row.locator('button:has-text("Submit")').click();
+    await page.waitForFunction(i => window.__hospital.db.state.orders.some(o => o.patientId === i && o.type === 'lab' && o.status === 'resulted' && o.details.panel === 'BMP'), id);
+    await page.goto(URL_ + `#/patient/${id}/labs`);
+    await page.waitForSelector('table.labs');
+    const k = await page.locator('table.labs tr:has-text("Potassium") td.flag-H').first().innerText();
+    check(k.includes('6.1') || k.trim() === 'H', `Potassium not flagged H: ${k}`);
+    check((await page.locator('table.labs tr:has-text("Potassium")').first().innerText()).includes('6.1'), 'K 6.1 not shown');
+  }],
+  ['pharmacist sees the allergy warning and verifies the order', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="pha-1"]');
+    await page.waitForSelector('.queue-row');
+    check(page.url().endsWith('#/queue/pharmacy'), `expected pharmacy queue, got ${page.url()}`);
+    const id = await page.evaluate(() => window.__pid);
+    const row = page.locator(`.queue-row:has(a[href="#/patient/${id}/overview"]):has-text("Piperacillin")`).first();
+    check((await row.locator('.warn').innerText()).includes('Allergy warning'), 'pharmacy row lacks allergy warning');
+    await row.locator('button:has-text("Verify")').click();
+    await page.waitForFunction(i => window.__hospital.db.state.orders.some(o => o.patientId === i && o.type === 'med' && o.status === 'verified' && /Piperacillin/.test(o.details.drug) && o.verifiedBy), id);
+  }],
+  ['nurse marks a dose Given and a bundle item done', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="nur-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    const id = await page.evaluate(() => window.__pid);
+    await page.goto(URL_ + `#/patient/${id}/meds`);
+    const med = page.locator('.med-card:has-text("Piperacillin")').first();
+    await med.locator('button:has-text("Given")').click();
+    await page.waitForSelector('.med-card:has-text("Piperacillin") .dose-row:has-text("given")');
+    check((await page.locator('.med-card:has-text("Piperacillin") .dose-row').first().innerText()).includes('Nurse Brindle Fenn'), 'dose lacks nurse name');
+    await page.goto(URL_ + `#/patient/${id}/bundles`);
+    await page.waitForSelector('.bundle-card');
+    const item = page.locator('.bundle-item:has(button:has-text("Mark done"))').first();
+    const text = await item.innerText();
+    await item.locator('button:has-text("Mark done")').click();
+    await page.waitForSelector('.bundle-item .state-done');
+    const done = await page.locator('.bundle-item:has(.state-done)').first().innerText();
+    check(done.includes('Nurse Brindle Fenn'), `done item lacks nurse name: ${done} (was ${text})`);
+    check((await page.locator('.bundle-card .badge.draft').count()) > 0, 'Draft badge missing');
+  }],
 ];
 
 async function main() {

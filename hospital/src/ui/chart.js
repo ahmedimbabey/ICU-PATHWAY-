@@ -6,12 +6,11 @@ import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
 import { marFor } from '../domain/pharmacy.js';
 import { ordersFor } from '../domain/orders.js';
 import { bundleStatus } from '../domain/bundles.js';
+import { renderOrders, renderMeds } from './chart-meds.js';
+import { renderBundles } from './chart-bundles.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
-const comingNext = (ctx, root) => root.append(el('p', { cls: 'muted', text: 'Coming next' }));
-
-// Task 11 replaces meds/orders/bundles bodies here.
 export const TABS = {
   overview: { label: 'Overview', render: renderOverview },
   'doctor-notes': { label: 'Doctor notes', render: renderDoctorNotes },
@@ -20,9 +19,9 @@ export const TABS = {
   labs: { label: 'Labs', render: renderLabs },
   radiology: { label: 'Radiology', render: renderRadiology },
   consults: { label: 'Consultations', render: renderConsults },
-  meds: { label: 'Medications', render: comingNext },
-  orders: { label: 'Orders', render: comingNext },
-  bundles: { label: 'Bundles', render: comingNext },
+  meds: { label: 'Medications', render: renderMeds },
+  orders: { label: 'Orders', render: renderOrders },
+  bundles: { label: 'Bundles', render: renderBundles },
   timeline: { label: 'Timeline', render: renderTimeline },
 };
 
