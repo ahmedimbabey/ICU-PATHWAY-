@@ -10,6 +10,7 @@ import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
 import { queueView } from './queues.js';
+import { admitView, complianceView, auditView } from './admin.js';
 
 const ACTOR_KEY = 'hospital-prototype:actor';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
@@ -22,17 +23,14 @@ const safe = fn => { try { return fn(); } catch { return null; } };
 const getActorId = () => safe(() => sessionStorage.getItem(ACTOR_KEY));
 const setActorId = id => safe(() => (id ? sessionStorage.setItem(ACTOR_KEY, id) : sessionStorage.removeItem(ACTOR_KEY)));
 
-function placeholder(ctx, root) {
-  root.append(el('h1', { text: 'Coming next' }), el('p', { cls: 'muted', text: 'This screen is built in a later step of the prototype.' }));
-}
-placeholder.placeholder = true;
-
 // ---- routes ----
 registerRoute('/unit/:unit', boardView);
 registerRoute('/patient/:id/:tab', chartView);
 registerRoute('/patient/:id', chartView);
 registerRoute('/queue/:dept', queueView);
-for (const p of ['/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
+registerRoute('/admit', admitView);
+registerRoute('/compliance', complianceView);
+registerRoute('/audit', auditView);
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {

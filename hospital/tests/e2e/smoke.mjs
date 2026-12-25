@@ -174,6 +174,83 @@ export const STEPS = [
     check(await page.locator('.med-card form [role="alert"]').count() === 0, 'unexpected error after Enter');
     check(await page.inputValue('.med-card:has-text("Piperacillin") form input[type=text]') === 'hold reason', 'typed note lost');
   }],
+  ['admin admits a patient to ER6 via the form; appears on the ER board', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="adm-1"]');
+    await page.waitForSelector('table.board tbody tr, p.muted');
+    await page.goto(URL_ + '#/admit');
+    await page.waitForSelector('#a-name');
+    await page.fill('#a-name', 'Wanda Smoke');
+    await page.selectOption('#a-sex', 'Female');
+    await page.fill('#a-dob', '1975-05-05');
+    await page.fill('#a-allergies', ' latex , ,iodine');
+    await page.fill('#a-diagnosis', 'Fever');
+    await page.selectOption('#a-unit', 'er');
+    const beds = await page.locator('#a-bed option').allInnerTexts();
+    check(beds.join(',') === 'ER4,ER5,ER6', `expected free beds ER4-ER6 only, got ${beds}`);
+    await page.selectOption('#a-bed', 'ER6');
+    await page.click('button:has-text("Admit")');
+    await page.waitForSelector('[data-testid="chart-header"]');
+    check((await page.locator('[data-testid="chart-header"]').innerText()).includes('Wanda Smoke'), 'new chart not shown');
+    await page.goto(URL_ + '#/unit/er');
+    await page.waitForSelector('table.board tbody tr');
+    check((await page.locator('table.board tbody tr:has-text("Wanda Smoke") ').innerText()).includes('ER6'), 'not on ER board in ER6');
+    await page.evaluate(() => { window.__wid = window.__hospital.db.state.patients.find(p => p.name === 'Wanda Smoke').id; });
+  }],
+  ['doctor starts the sepsis event; bundle shows pathway link', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="doc-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    const id = await page.evaluate(() => window.__wid);
+    await page.goto(URL_ + `#/patient/${id}/bundles`);
+    await page.waitForSelector('.tab-body');
+    await page.selectOption('#event-select', 'sepsis');
+    await page.locator('button:text-is("Start")').click();
+    await page.waitForSelector('.bundle-card:has-text("Sepsis hour-1 bundle")');
+    const href = await page.locator('.bundle-card:has-text("Sepsis hour-1 bundle") a[href*="septic-shock-resuscitation"]').first().getAttribute('href');
+    check(href.endsWith('#/p/septic-shock-resuscitation'), `pathway href: ${href}`);
+  }],
+  ['doctor transfers to ICU; ICU bundles shown', async ({ page }) => {
+    const id = await page.evaluate(() => window.__wid);
+    await page.click('button:has-text("Transfer")');
+    await page.selectOption('#t-unit', 'icu');
+    await page.click('button:has-text("Confirm transfer")');
+    await page.waitForFunction(i => window.__hospital.db.state.patients.find(p => p.id === i).stays.at(-1).unit === 'icu', id);
+    await page.waitForSelector('.bundle-card:has-text("DVT prophylaxis")');
+    check((await page.locator('.bundle-card:has-text("Sepsis hour-1 bundle")').count()) === 0, 'ER bundle still shown after transfer');
+  }],
+  ['doctor discharges; patient is in the Discharged list', async ({ page }) => {
+    await page.click('button:has-text("Discharge")');
+    const text = await page.inputValue('#d-summary');
+    check(text.includes('Fever'), `discharge summary not prefilled: ${text.slice(0, 80)}`);
+    await page.click('button:has-text("Sign and discharge")');
+    await page.waitForFunction(() => location.hash === '#/unit/discharged');
+    await page.waitForSelector('table.board tbody tr:has-text("Wanda Smoke")');
+  }],
+  ['compliance page shows three unit rows', async ({ page }) => {
+    await page.goto(URL_ + '#/compliance');
+    await page.waitForSelector('.unit-row');
+    check(await page.locator('.unit-row').count() === 3, 'expected 3 unit rows');
+    check((await page.locator('main, #app').first().innerText()).includes('Bundles are drafts; figures use sample data.'), 'note missing');
+  }],
+  ['nurse sees Not permitted on the audit page; admin sees and filters it', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="nur-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    await page.goto(URL_ + '#/audit');
+    await page.waitForFunction(() => document.getElementById('app').innerText.includes('Not permitted'));
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="adm-1"]');
+    await page.waitForSelector('table.board tbody tr, p.muted');
+    await page.goto(URL_ + '#/audit');
+    await page.waitForSelector('table.audit tbody tr');
+    const all = await page.locator('table.audit tbody tr').count();
+    await page.fill('#f-patient', 'wanda');
+    const some = await page.locator('table.audit tbody tr').count();
+    check(some > 0 && some < all, `name filter: ${some} of ${all}`);
+    await page.selectOption('#f-action', 'discharge');
+    check(await page.locator('table.audit tbody tr').count() === 1, 'action filter should leave one discharge row');
+  }],
 ];
 
 async function main() {

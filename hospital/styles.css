@@ -89,3 +89,7 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .chip.state-overdue{color:var(--bad)}
 .bundle-items{list-style:none;padding:0}
 .bundle-item{padding:6px 0;border-bottom:1px solid var(--line)}
+.header-actions .toolbar{margin:4px 0}
+.bar{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}
+.bar-fill{height:100%;background:var(--ok)}
+.unit-row{display:block}

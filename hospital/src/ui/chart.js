@@ -6,6 +6,7 @@ import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
 import { marFor } from '../domain/pharmacy.js';
 import { ordersFor } from '../domain/orders.js';
 import { bundleStatus } from '../domain/bundles.js';
+import { headerActions } from './admin.js';
 import { renderOrders, renderMeds } from './chart-meds.js';
 import { renderBundles } from './chart-bundles.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
@@ -33,7 +34,7 @@ export function chartView(ctx, root, { id, tab }) {
     return;
   }
   const key = Object.hasOwn(TABS, tab) ? tab : 'overview';
-  root.append(header(db, patient));
+  root.append(header(db, patient), headerActions(ctx, patient));
   const nav = el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Patient chart sections' } });
   for (const [k, t] of Object.entries(TABS)) {
     nav.append(el('a', { cls: 'tab', text: t.label, attrs: { href: `#/patient/${encodeURIComponent(id)}/${k}`, ...(k === key ? { 'aria-current': 'page' } : {}) } }));
