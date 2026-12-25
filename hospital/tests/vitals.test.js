@@ -78,3 +78,12 @@ test('recordVitals stores the oxygen flag', () => {
   assert.throws(() => recordVitals(db, NURSE, p.id, { o2: true }), /Enter at least one valid vital sign/);
   assert.equal(db.state.audit.length, before);
 });
+
+test('audit summary lists o2 only when the patient is on oxygen', () => {
+  const { db } = makeDb();
+  const p = admitPatient(db, DOC, input);
+  recordVitals(db, NURSE, p.id, { hr: 80, o2: false });
+  assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr');
+  recordVitals(db, NURSE, p.id, { hr: 80, o2: true });
+  assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr, o2');
+});

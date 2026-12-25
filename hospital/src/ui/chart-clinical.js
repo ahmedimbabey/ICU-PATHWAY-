@@ -5,6 +5,8 @@ import { vitalsFor, recordVitals, flagVitals, VITAL_RANGES } from '../domain/vit
 import { ordersFor } from '../domain/orders.js';
 import { LAB_PANELS } from '../domain/catalog.js';
 import { lineChart } from './svgchart.js';
+import { news2 } from '../domain/news2.js';
+import { news2Chip } from './board.js';
 
 export const VITAL_LABELS = { hr: 'HR', sbp: 'SBP', dbp: 'DBP', rr: 'RR', spo2: 'SpO₂', temp: 'Temp', gcs: 'GCS', pain: 'Pain', uo: 'UO (mL/h)' };
 const CHARTED = ['hr', 'sbp', 'rr', 'spo2'];
@@ -19,12 +21,13 @@ export function renderVitals(ctx, root, patient) {
       inputs[f] = el('input', { attrs: { id: `v-${f}`, type: 'number', step: 'any', inputmode: 'decimal' } });
       grid.append(el('div', {}, el('label', { attrs: { for: `v-${f}` }, text: VITAL_LABELS[f] }), inputs[f]));
     }
-    form.append(grid, el('button', { cls: 'btn', text: 'Record vitals', attrs: { type: 'submit' } }));
+    const o2 = el('input', { attrs: { id: 'v-o2', type: 'checkbox' } });
+    form.append(grid, el('label', { cls: 'check', attrs: { for: 'v-o2' } }, o2, 'On oxygen'), el('button', { cls: 'btn', text: 'Record vitals', attrs: { type: 'submit' } }));
     form.addEventListener('submit', e => {
       e.preventDefault();
       const v = {};
       for (const [f, i] of Object.entries(inputs)) if (i.value.trim() !== '') v[f] = Number(i.value);
-      try { recordVitals(db, actor, patient.id, v); } catch (err) { showError(form, err); return; }
+      try { recordVitals(db, actor, patient.id, { ...v, o2: o2.checked }); } catch (err) { showError(form, err); return; }
       ctx.rerender();
     });
     root.append(form);
@@ -50,11 +53,13 @@ export function renderVitals(ctx, root, patient) {
       const has = typeof s[f] === 'number';
       tr.append(el('td', { cls: flags[f] ? `flag-${flags[f]}` : '', attrs: { 'data-label': VITAL_LABELS[f] }, text: has ? `${s[f]}${flags[f] ? ` ${flags[f]}` : ''}` : '—' }));
     }
-    tr.append(el('td', { attrs: { 'data-label': 'By' }, text: s.by.name }));
+    tr.append(el('td', { attrs: { 'data-label': 'O₂' }, text: s.o2 ? 'Yes' : '—' }),
+      el('td', { attrs: { 'data-label': 'NEWS2' } }, news2Chip(news2(s))),
+      el('td', { attrs: { 'data-label': 'By' }, text: s.by.name }));
     tbody.append(tr);
   }
   root.append(el('table', { cls: 'board vitals' },
-    el('thead', {}, el('tr', {}, ...['Time', ...fields.map(f => VITAL_LABELS[f]), 'By'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
+    el('thead', {}, el('tr', {}, ...['Time', ...fields.map(f => VITAL_LABELS[f]), 'O₂', 'NEWS2', 'By'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
 }
 
 export function renderLabs(ctx, root, patient) {

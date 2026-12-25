@@ -36,6 +36,9 @@ button,.btn{font:inherit;cursor:pointer}
 .chip.allergy,.chip.overdue{color:var(--bad)}
 .chip.lab{color:var(--draft)}
 .chip.pending{color:var(--accent)}
+.chip.news2-green{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--card))}
+.chip.news2-amber{color:var(--warn-fg);background:var(--warn-bg)}
+.chip.news2-red{color:var(--bad);background:var(--bad-bg)}
 .badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid currentColor;letter-spacing:.03em}
 .badge.draft{color:var(--draft)}
 @media (max-width:699px){
@@ -50,6 +53,7 @@ button,.btn{font:inherit;cursor:pointer}
 .chart-header{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;margin:8px 0}
 .chart-header h1{margin:0 0 4px}
 .chart-header .facts{display:flex;flex-wrap:wrap;gap:4px 16px}
+.news2-summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:6px}
 .allergy-text{color:var(--bad);font-weight:700}
 .tabs{display:flex;flex-wrap:wrap;gap:0 2px;border-bottom:1px solid var(--line);margin-bottom:12px}
 .tab{min-height:48px;display:inline-flex;align-items:center;padding:0 12px;color:var(--fg);text-decoration:none;border-bottom:3px solid transparent}
@@ -67,6 +71,8 @@ button,.btn{font:inherit;cursor:pointer}
 .form label{font-weight:600;font-size:14px}
 .form input,.form select,.form textarea{font:inherit;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%}
 .form textarea{min-height:90px}
+.form label.check{display:flex;align-items:center;gap:8px;min-height:48px}
+.form label.check input{width:22px;height:22px;min-height:0}
 .field-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
 .charts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .linechart{max-width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}

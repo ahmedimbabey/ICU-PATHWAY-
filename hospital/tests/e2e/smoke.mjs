@@ -328,6 +328,44 @@ export const STEPS = [
     await page.selectOption('#f-action', 'discharge');
     check(await page.locator('table.audit tbody tr').count() === 1, 'action filter should leave one discharge row');
   }],
+  ['NEWS2 shows on the board, header and vitals tab', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + '#/unit/icu');
+    await page.waitForSelector('table.board tbody tr');
+    check(await page.locator('table.board th:text-is("NEWS2")').count() === 1, 'board has no NEWS2 column');
+    const red = page.locator('table.board tbody tr:has(td[data-label="NEWS2"] .news2-red)');
+    check(await red.count() > 0, 'no red NEWS2 cell on the ICU board');
+    check((await red.first().locator('td[data-label="Alerts"]').innerText()).includes('— High'), 'no NEWS2 alert chip');
+    await red.first().locator('td.name a').click();
+    const head = page.locator('[data-testid="news2"]');
+    await head.waitFor();
+    const text = await head.innerText();
+    check(text.includes('High') && text.includes('Emergency assessment by the critical care team; continuous monitoring.'), `header NEWS2: ${text}`);
+    await page.click('a.tab:text-is("Vitals")');
+    await page.waitForSelector('#v-o2');
+    const rows = page.locator('table.vitals tbody tr');
+    const before = await rows.count();
+    for (const [f, v] of Object.entries({ hr: 135, sbp: 85, rr: 26, spo2: 90, temp: 39.5, gcs: 13 })) await page.fill(`#v-${f}`, String(v));
+    await page.getByLabel('On oxygen').check();
+    await page.click('button:has-text("Record vitals")');
+    await page.waitForFunction(n => document.querySelectorAll('table.vitals tbody tr').length === n + 1, before);
+    const cell = rows.first().locator('td[data-label="NEWS2"]');
+    check(await cell.innerText() === '19', `NEWS2 cell: ${await cell.innerText()}`);
+    check(await rows.first().locator('td[data-label="O₂"]').innerText() === 'Yes', 'O₂ cell is not Yes');
+    check((await head.innerText()).includes('NEWS2 19'), 'header not updated to 19');
+    await page.fill('#v-hr', '80');
+    await page.click('button:has-text("Record vitals")');
+    await page.waitForFunction(n => document.querySelectorAll('table.vitals tbody tr').length === n + 2, before);
+    check(await cell.innerText() === '—', `incomplete NEWS2 cell: ${await cell.innerText()}`);
+    check(await cell.locator('[title="Incomplete set"]').count() === 1, 'incomplete title missing');
+    await page.goto(URL_ + '#/unit/discharged');
+    await page.waitForSelector('table.board tbody tr');
+    check(await page.locator('table.board th:text-is("NEWS2")').count() === 0, 'discharged list has a NEWS2 column');
+    await page.locator('table.board tbody tr td.name a').first().click();
+    await page.waitForSelector('[data-testid="chart-header"]');
+    check(await page.locator('[data-testid="news2"]').count() === 0, 'NEWS2 shown for a discharged patient');
+  }],
   ['admin adds a staff member who can sign in; reset returns to sign-in', async ({ page }) => {
     await signOut(page);
     await signInAs(page, 'A9001');
