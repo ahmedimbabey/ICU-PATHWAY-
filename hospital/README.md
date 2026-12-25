@@ -43,7 +43,7 @@ Bundles are defined in `src/data/bundles.js`; no other code needs to change. Eac
 - `id` — unique short id (used in stored data and compliance).
 - `name` — shown in the UI.
 - `units` — where it applies: any of `'er'`, `'ward'`, `'icu'`.
-- `trigger` — `'admission'` (starts when the patient arrives in one of its units) or `{ event: '<id>' }` (starts when a doctor starts that event; ids come from `EVENT_TYPES`).
+- `trigger` — `'admission'` (starts when the patient arrives in one of its units) or `{ event: '<id>' }` (starts when a doctor or nurse starts that event; ids come from `EVENT_TYPES`).
 - `frequency` — `'shift'` (07:00–19:00 and 19:00–07:00, local time), `'daily'` (07:00–07:00) or `'once'`.
 - `dueMinutes` — for `'once'` bundles: minutes after start by which the items are due.
 - `pathway` — optional pathway id; the bundle then links to `../#/p/<pathway>` in the main app.
@@ -66,3 +66,4 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
 - No real logins or security; anyone can pick any role.
 - Bundle contents are drafts and placeholders. Not for clinical use.
+- The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.

@@ -57,3 +57,6 @@ export function orderSummary(o) {
   if (o.type === 'consult') return `${d.specialty}: ${d.question}`;
   return `${d.drug} ${d.dose} ${d.route} ${d.frequency}${d.indication ? ` (${d.indication})` : ''}`;
 }
+
+// Order status for display; cancelled orders say why.
+export const orderStatusLabel = o => (o.status === 'cancelled' ? `Cancelled (${String(o.cancelReason ?? 'cancelled').toLowerCase()})` : o.status);

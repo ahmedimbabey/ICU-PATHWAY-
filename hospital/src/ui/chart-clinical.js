@@ -1,5 +1,5 @@
 // Vitals (+ trend charts), labs, radiology, consultations tabs.
-import { el, showError, fmtDateTime } from './dom.js';
+import { el, showError, fmtDateTime, orderStatusLabel } from './dom.js';
 import { can } from '../roles.js';
 import { vitalsFor, recordVitals, flagVitals, VITAL_RANGES } from '../domain/vitals.js';
 import { ordersFor } from '../domain/orders.js';
@@ -60,9 +60,11 @@ export function renderVitals(ctx, root, patient) {
 export function renderLabs(ctx, root, patient) {
   const labs = ordersFor(ctx.db, patient.id, 'lab');
   const resulted = labs.filter(o => o.status === 'resulted');
-  const pending = labs.filter(o => o.status !== 'resulted');
+  const pending = labs.filter(o => o.status === 'ordered');
+  const cancelled = labs.filter(o => o.status === 'cancelled');
   root.append(el('p', { cls: 'muted', text: 'Sample reference ranges (prototype only).' }));
   if (pending.length) root.append(el('p', { text: `Awaiting result: ${pending.map(o => o.details.panel).join(', ')}` }));
+  if (cancelled.length) root.append(el('p', { cls: 'muted', text: `${cancelled.map(o => o.details.panel).join(', ')}: ${orderStatusLabel(cancelled[0])}` }));
   if (!resulted.length) { root.append(el('p', { cls: 'muted', text: 'No lab results yet.' })); return; }
   for (const panel of Object.keys(LAB_PANELS)) {
     const orders = resulted.filter(o => o.details.panel === panel); // newest first
@@ -73,7 +75,10 @@ export function renderLabs(ctx, root, patient) {
     for (const r of latest.result.values) {
       const link = el('button', { cls: 'linklike', text: r.name, attrs: { type: 'button' } });
       link.addEventListener('click', () => {
-        const pts = [...orders].reverse().map(o => ({ t: new Date(o.resultedAt), v: o.result.values.find(x => x.code === r.code).value }));
+        const pts = [...orders].reverse().flatMap(o => {
+          const m = o.result.values.find(x => x.code === r.code);
+          return m ? [{ t: new Date(o.resultedAt), v: m.value }] : [];
+        });
         trend.replaceChildren(lineChart(pts, { label: `${r.name}${r.unit ? ` (${r.unit})` : ''}`, low: r.low, high: r.high }));
       });
       const cell = (label, content, cls) => el('td', { cls, attrs: { 'data-label': label } }, content);
@@ -94,12 +99,12 @@ function orderList(root, orders, empty, titleOf, askOf, answerOf, whoLabel) {
   if (!orders.length) { root.append(el('p', { cls: 'muted', text: empty })); return; }
   for (const o of orders) {
     const card = el('article', { cls: 'card order' },
-      el('h3', { text: titleOf(o) }), el('p', { cls: 'muted', text: `Status: ${o.status} · ordered ${fmtDateTime(o.orderedAt)} by ${o.orderedBy.name}` }),
+      el('h3', { text: titleOf(o) }), el('p', { cls: 'muted', text: `Status: ${orderStatusLabel(o)} · ordered ${fmtDateTime(o.orderedAt)} by ${o.orderedBy.name}` }),
       el('p', {}, el('strong', { text: askOf[0] }), ` ${askOf[1](o)}`));
     if (o.result) {
       card.append(el('div', { cls: 'note-text', text: answerOf(o) }),
         el('p', { cls: 'byline muted', text: `${whoLabel} ${o.resultedBy.name} (${o.resultedBy.role}) · ${fmtDateTime(o.resultedAt)}` }));
-    } else card.append(el('p', { cls: 'muted', text: 'Awaiting response.' }));
+    } else card.append(el('p', { cls: 'muted', text: o.status === 'cancelled' ? orderStatusLabel(o) : 'Awaiting response.' }));
     root.append(card);
   }
 }

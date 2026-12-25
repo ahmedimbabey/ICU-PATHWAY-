@@ -51,7 +51,7 @@ export const STEPS = [
     check(await count() === before + 1, 'admit did not add a patient');
     page.once('dialog', d => d.accept());
     await page.click('text=Reset demo data');
-    check(await count() === before, 'reset did not remove the admitted patient');
+    await page.waitForFunction(b => window.__hospital.db.state.patients.length === b, before);
     await page.waitForSelector('table.board tbody tr');
     const rows = await page.locator('table.board tbody tr').count();
     check(rows === 4, `expected 4 ICU rows after reset, got ${rows}`);
@@ -232,6 +232,19 @@ export const STEPS = [
     await page.waitForSelector('.unit-row');
     check(await page.locator('.unit-row').count() === 3, 'expected 3 unit rows');
     check((await page.locator('main, #app').first().innerText()).includes('Bundles are drafts; figures use sample data.'), 'note missing');
+    // No row may pair a unit with a bundle that is not used in that unit.
+    const pairs = await page.evaluate(async () => {
+      const { BUNDLES } = await import('./src/data/bundles.js');
+      const names = { ER: 'er', 'Medical Ward': 'ward', ICU: 'icu' };
+      return [...document.querySelectorAll('table.compliance tbody tr')].map(tr => {
+        const [u, b] = [...tr.querySelectorAll('td')].map(td => td.textContent);
+        const bundle = BUNDLES.find(x => x.name === b);
+        return { u, b, ok: !!bundle && bundle.units.includes(names[u]) };
+      });
+    });
+    check(pairs.length > 0, 'compliance table has no rows');
+    const bad = pairs.filter(x => !x.ok);
+    check(!bad.length, `unit/bundle mismatch rows: ${JSON.stringify(bad)}`);
   }],
   ['nurse sees Not permitted on the audit page; admin sees and filters it', async ({ page }) => {
     await page.click('text=Switch role');

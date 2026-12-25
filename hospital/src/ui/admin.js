@@ -16,9 +16,9 @@ const splitList = s => s.split(',').map(x => x.trim()).filter(Boolean);
 
 // A unit select + bed select that lists only free beds of the chosen unit.
 // `submit` (set later via picker.submit) is disabled while the chosen unit has no free bed.
-function bedPicker(db, unitId, bedId, excludeUnit = null) {
+function bedPicker(db, unitId, bedId, defaultUnit = null) {
   const unit = unitSelect(unitId);
-  if (excludeUnit) [...unit.options].find(o => o.value === excludeUnit)?.remove();
+  if (defaultUnit) unit.value = UNITS.find(u => u !== defaultUnit);
   const bed = el('select', { attrs: { id: bedId } });
   const picker = { unit, bed, submit: null };
   const fill = () => {

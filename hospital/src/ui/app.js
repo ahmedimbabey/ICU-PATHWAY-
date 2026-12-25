@@ -74,8 +74,8 @@ function topbar(path) {
     el('button', { cls: 'btn small', text: 'Switch role', attrs: { type: 'button' }, on: { click: () => { setActorId(null); goHome(); } } }),
     el('button', { cls: 'btn small', text: 'Reset demo data', attrs: { type: 'button' }, on: { click: () => {
       if (!window.confirm('Reset all demo data to the sample patients?')) return;
-      ctx.db.reset();
-      render();
+      clear(document.getElementById('app')).append(el('p', { text: 'Resetting…', attrs: { role: 'status' } }));
+      setTimeout(() => { ctx.db.reset(); render(); }, 0); // let the message paint before the ~0.4 s reseed
     } } }),
   ));
 }

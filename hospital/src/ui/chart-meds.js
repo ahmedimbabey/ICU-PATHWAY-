@@ -1,5 +1,5 @@
 // Orders tab (doctor order forms + all orders) and Medications tab (MAR).
-import { el, fmtDateTime, orderSummary, runAction } from './dom.js';
+import { el, fmtDateTime, orderSummary, orderStatusLabel, runAction } from './dom.js';
 import { can } from '../roles.js';
 import { createOrder, ordersFor } from '../domain/orders.js';
 import { allergyMatch, marFor, discontinueMed, recordDose } from '../domain/pharmacy.js';
@@ -79,7 +79,7 @@ export function renderOrders(ctx, root, patient) {
   for (const o of orders) {
     const card = el('article', { cls: 'card order order-row' },
       el('h3', { text: `${TYPE_LABELS[o.type]}: ${orderSummary(o)}` }),
-      el('p', { cls: 'muted', text: `Urgency: ${o.urgency} · Status: ${o.status} · ordered ${fmtDateTime(o.orderedAt)} by ${o.orderedBy.name}` }));
+      el('p', { cls: 'muted', text: `Urgency: ${o.urgency} · Status: ${orderStatusLabel(o)} · ordered ${fmtDateTime(o.orderedAt)} by ${o.orderedBy.name}` }));
     if (o.status === 'rejected') card.append(el('p', { cls: 'alert', text: `Rejected: ${o.rejectReason}` }));
     if (o.type === 'med' && o.status === 'verified' && canOrder) card.append(discontinueButton(ctx, o));
     root.append(card);
@@ -104,7 +104,7 @@ export function renderMeds(ctx, root, patient) {
   for (const { order: o, doses } of mar) {
     const card = el('article', { cls: 'card med-card' },
       el('h3', { text: `${o.details.drug} ${o.details.dose} ${o.details.route} ${o.details.frequency}` }),
-      el('p', { cls: 'muted', text: `Status: ${o.status}${o.details.indication ? ` · ${o.details.indication}` : ''}` }));
+      el('p', { cls: 'muted', text: `Status: ${orderStatusLabel(o)}${o.details.indication ? ` · ${o.details.indication}` : ''}` }));
     if (live && o.status === 'verified') {
       if (can(actor.role, 'giveDose')) card.append(doseForm(ctx, o));
       if (can(actor.role, 'order')) card.append(discontinueButton(ctx, o));
