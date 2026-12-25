@@ -5,12 +5,13 @@
 import { createDb } from '../db.js';
 import { buildSeed } from '../seed.js';
 import { STAFF, can } from '../roles.js';
-import { el, clear } from './dom.js';
+import { el, clear, showError } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 
 const ACTOR_KEY = 'hospital-prototype:actor';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
+const UNIT_SHORT = { er: 'ER', ward: 'Ward', icu: 'ICU', discharged: 'Discharged' };
 const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults' };
 
 const ctx = { db: null, actor: null };
@@ -28,6 +29,11 @@ placeholder.placeholder = true;
 registerRoute('/unit/:unit', boardView);
 for (const p of ['/patient/:id/:tab', '/patient/:id', '/queue/:dept', '/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
 
+// Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
+function goHome() {
+  if (location.hash === '#/') render(); else location.hash = '#/';
+}
+
 function pickerView(ctx, root) {
   root.append(el('h1', { text: 'Who are you?' }), el('p', { cls: 'muted', text: 'Choose a staff member to work as (sample staff).' }));
   const list = el('ul', { cls: 'picker' });
@@ -35,7 +41,7 @@ function pickerView(ctx, root) {
     const roleLabel = s.specialty ? `Consultant — ${s.specialty}` : s.role[0].toUpperCase() + s.role.slice(1);
     list.append(el('li', {}, el('button', {
       cls: 'btn', attrs: { type: 'button', 'data-staff': s.id },
-      on: { click: () => { setActorId(s.id); location.hash = '#/'; render(); } },
+      on: { click: () => { setActorId(s.id); goHome(); } },
     }, el('span', { text: s.name }), el('span', { cls: 'role', text: roleLabel }))));
   }
   root.append(list);
@@ -54,7 +60,7 @@ function topbar(path) {
   if (!actor) return;
   const link = (href, text) => el('a', { cls: 'navlink', text, attrs: { href: `#${href}`, ...(path === href ? { 'aria-current': 'page' } : {}) } });
   const nav = el('nav', { attrs: { 'aria-label': 'Main' } });
-  for (const u of Object.keys(UNIT_LABELS)) nav.append(link(`/unit/${u}`, UNIT_LABELS[u] === 'Medical Ward' ? 'Ward' : UNIT_LABELS[u]));
+  for (const u of Object.keys(UNIT_LABELS)) nav.append(link(`/unit/${u}`, UNIT_SHORT[u]));
   const q = QUEUE_BY_ROLE[actor.role];
   if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
   nav.append(link('/compliance', 'Compliance'));
@@ -62,7 +68,7 @@ function topbar(path) {
   const who = actor.specialty ? `${actor.name}, ${actor.specialty}` : `${actor.name}, ${actor.role}`;
   bar.append(nav, el('div', { cls: 'who' },
     el('span', { text: who }),
-    el('button', { cls: 'btn small', text: 'Switch role', attrs: { type: 'button' }, on: { click: () => { setActorId(null); location.hash = '#/'; render(); } } }),
+    el('button', { cls: 'btn small', text: 'Switch role', attrs: { type: 'button' }, on: { click: () => { setActorId(null); goHome(); } } }),
     el('button', { cls: 'btn small', text: 'Reset demo data', attrs: { type: 'button' }, on: { click: () => {
       if (!window.confirm('Reset all demo data to the sample patients?')) return;
       ctx.db.reset();
@@ -95,7 +101,7 @@ function render() {
       else root.append(el('h1', { text: 'Not found' }), el('a', { text: 'Back to start', attrs: { href: '#/' } }));
     }
   } catch (e) {
-    clear(root).append(el('p', { cls: 'alert', text: e?.message || String(e), attrs: { role: 'alert' } }));
+    showError(clear(root), e);
   }
   banner();
 }
@@ -103,10 +109,11 @@ function render() {
 async function boot() {
   const storage = safe(() => window.localStorage);
   // Let the "Loading…" text paint before the (synchronous) first seed build.
-  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  await new Promise(r => setTimeout(r, 30));
   ctx.db = createDb({ storage, now: () => new Date(), seed: buildSeed });
   window.__hospital = { db: ctx.db };
   window.addEventListener('hashchange', render);
+  window.addEventListener('resize', banner);
   render();
 }
 

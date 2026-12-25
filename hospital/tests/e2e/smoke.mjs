@@ -14,9 +14,9 @@ const PORT = 8765;
 const URL_ = `http://127.0.0.1:${PORT}/hospital/`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-function ping() {
+function ping(anyStatus = false) {
   return new Promise(res => {
-    const req = http.get(URL_, r => { r.resume(); res(r.statusCode === 200); });
+    const req = http.get(URL_, r => { r.resume(); res(anyStatus || r.statusCode === 200); });
     req.on('error', () => res(false));
   });
 }
@@ -52,33 +52,47 @@ export const STEPS = [
     page.once('dialog', d => d.accept());
     await page.click('text=Reset demo data');
     check(await count() === before, 'reset did not remove the admitted patient');
+    await page.waitForSelector('table.board tbody tr');
+    const rows = await page.locator('table.board tbody tr').count();
+    check(rows === 4, `expected 4 ICU rows after reset, got ${rows}`);
     check(await page.evaluate(() => !window.__hospital.db.state.patients.some(p => p.name === 'Smoke Test')), 'extra patient still present');
   }],
 ];
 
 async function main() {
+  check(!(await ping(true)), `port ${PORT} already answers — a stale server is running; stop it and retry`);
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
+  let spawnError = null;
+  server.on('error', e => { spawnError = e; });
+  const killServer = () => { try { server.kill(); } catch {} };
+  process.on('exit', killServer);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killServer(); process.exit(130); });
   let browser;
   let failed = false;
   try {
-    for (let i = 0; i < 50 && !(await ping()); i++) await sleep(100);
+    for (let i = 0; i < 50 && !spawnError && !(await ping()); i++) await sleep(100);
+    check(!spawnError, `could not start python3: ${spawnError?.message}`);
     check(await ping(), 'http server did not start');
     browser = await chromium.launch();
     const page = await browser.newPage();
-    page.on('pageerror', e => { throw e; });
+    const pageErrors = [];
+    page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(URL_);
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
     await page.reload();
     for (const [name, fn] of STEPS) {
-      try { await fn({ page, check }); console.log(`ok   ${name}`); }
-      catch (e) { failed = true; console.error(`FAIL ${name}: ${e.message}`); break; }
+      try {
+        await fn({ page, check });
+        check(!pageErrors.length, `page error: ${pageErrors.join('; ')}`);
+        console.log(`ok   ${name}`);
+      } catch (e) { failed = true; console.error(`FAIL ${name}: ${e.message}`); break; }
     }
   } catch (e) {
     failed = true;
     console.error(`FAIL setup: ${e.message}`);
   } finally {
     await browser?.close();
-    server.kill();
+    killServer();
   }
   process.exit(failed ? 1 : 0);
 }
