@@ -41,4 +41,3 @@ export function dayNumber(admittedAt, now) {
   return Math.round((today - start) / 86_400_000) + 1;
 }
 
-export const fmtTime = t => fmtDateTime(t).slice(11);
