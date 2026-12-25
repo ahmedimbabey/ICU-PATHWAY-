@@ -297,6 +297,7 @@ export const STEPS = [
     await page.fill('#s-password', 'smoke-pw');
     await page.click('button:has-text("Add staff")');
     await page.waitForSelector('table.staff tbody tr:has-text("Nurse Smoke Tester")');
+    check(await page.locator('#app [role="status"]').innerText() === 'Added Nurse Smoke Tester, ID N2999', 'add status missing');
     await signOut(page);
     await signInAs(page, 'N2999', 'smoke-pw');
     await page.waitForFunction(() => location.hash === '#/unit/icu');

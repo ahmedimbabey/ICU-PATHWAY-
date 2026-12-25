@@ -14,7 +14,7 @@ import { queueView } from './queues.js';
 import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
 
-const ACTOR_KEY = 'hospital-prototype:actor';
+const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
 const UNIT_SHORT = { er: 'ER', ward: 'Ward', icu: 'ICU', discharged: 'Discharged' };
 const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults' };
@@ -41,8 +41,8 @@ function goHome() {
 }
 
 function signInView(ctx, root) {
-  const loginId = el('input', { attrs: { id: 'login-id', type: 'text', autocomplete: 'username', autocapitalize: 'characters' } });
-  const password = el('input', { attrs: { id: 'login-password', type: 'password', autocomplete: 'current-password' } });
+  const loginId = el('input', { attrs: { id: 'login-id', type: 'text', autocomplete: 'username', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', required: '' } });
+  const password = el('input', { attrs: { id: 'login-password', type: 'password', autocomplete: 'current-password', required: '' } });
   const error = el('p', { cls: 'alert', attrs: { id: 'login-error', role: 'alert' } });
   const form = el('form', { cls: 'card form', attrs: { 'aria-label': 'Sign in' } },
     el('label', { text: 'Staff ID', attrs: { for: 'login-id' } }), loginId,
@@ -55,6 +55,7 @@ function signInView(ctx, root) {
     if (!person) {
       error.textContent = 'Incorrect ID or password';
       password.value = '';
+      password.focus();
       banner();
       return;
     }
@@ -68,7 +69,7 @@ function signInView(ctx, root) {
   root.append(el('h1', { text: 'Sign in' }), form,
     el('p', { cls: 'notice', text: 'Demo sign-in only: this prototype has no server, so it cannot keep people out.' }),
     el('h2', { text: 'Demo accounts' }), accounts,
-    el('p', { text: 'Password for all demo accounts: demo1234' }));
+    el('p', { text: 'Demo accounts start with the password demo1234 (Reset demo data restores it).' }));
 }
 
 function defaultPath(actor) {

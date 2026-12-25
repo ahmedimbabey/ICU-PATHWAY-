@@ -6,7 +6,7 @@ import { listStaff, addStaff, resetPassword } from '../domain/staff.js';
 
 export const roleLabel = s => (s.specialty ? `Consultant — ${s.specialty}` : ROLES.find(r => r.id === s.role)?.label ?? s.role);
 
-// Status line to show on the next render (a successful reset re-renders the page).
+// Status line to show on the next render (a successful add or reset re-renders the page).
 let flash = null;
 
 const field = (label, id, control) => [el('label', { attrs: { for: id }, text: label }), control];
@@ -61,9 +61,12 @@ function addForm(ctx) {
     el('button', { cls: 'btn', text: 'Add staff', attrs: { type: 'submit' } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
-    runAction(ctx, form, () => addStaff(ctx.db, ctx.actor, {
-      name: name.value, role: role.value, specialty: specialty.value, loginId: loginId.value, password: password.value,
-    }));
+    runAction(ctx, form, () => {
+      const added = addStaff(ctx.db, ctx.actor, {
+        name: name.value, role: role.value, specialty: specialty.value, loginId: loginId.value, password: password.value,
+      });
+      flash = `Added ${added.name}, ID ${added.loginId}`;
+    });
   });
   return form;
 }

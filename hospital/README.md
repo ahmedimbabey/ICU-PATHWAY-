@@ -18,7 +18,7 @@ Then open <http://localhost:8000/hospital/>. (ES modules need http, not `file://
 
 ## Roles
 
-Sign in with a staff ID and password; what you can do depends on the account's role. Use **Sign out** in the top bar to change person. The demo accounts (also listed on the sign-in page) all use the password `demo1234`:
+Sign in with a staff ID and password; what you can do depends on the account's role. Use **Sign out** in the top bar to change person. Demo accounts (also listed on the sign-in page) start with the password `demo1234` (Reset demo data restores it):
 
 | Staff ID | Name | Role |
 |---|---|---|
