@@ -1,11 +1,14 @@
 // Service worker: offline support for ICU Pathways.
 // IMPORTANT: bump CACHE_VERSION whenever any app file listed below changes,
 // otherwise returning users keep the old cached copies.
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_PREFIX = 'icu-pathways-app-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 // Pathway files live in a separate, unversioned cache so bumping CACHE_VERSION never wipes them.
 const DATA_CACHE = 'icu-pathways-data';
+// Lung ultrasound clips, saved by lung-ultrasound/src/offline.js. Also unversioned:
+// give a changed clip a new file name.
+const CLIP_CACHE = 'icu-pathways-clips';
 const NETWORK_TIMEOUT_MS = 4000;
 const APP_FILES = [
   './',
@@ -21,6 +24,11 @@ const APP_FILES = [
   'src/engine.js',
   'src/validate.js',
   'src/strings.js',
+  'lung-ultrasound/index.html',
+  'lung-ultrasound/styles.css',
+  'lung-ultrasound/src/app.js',
+  'lung-ultrasound/src/clips.js',
+  'lung-ultrasound/src/offline.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -110,23 +118,51 @@ function networkFirst(event, request) {
     async () => (await cache).match(request, { ignoreSearch: true }), offlineCopy);
 }
 
-function isAppPage(url) {
+// Cache keys for a page this worker saves, or null for any other page (such as hospital/).
+function pageKeys(url) {
   const scope = new URL(self.registration.scope);
-  return url.origin === scope.origin &&
-    (url.pathname === scope.pathname || url.pathname === scope.pathname + 'index.html');
+  if (url.origin !== scope.origin) return null;
+  const at = (path) => url.pathname === scope.pathname + path;
+  if (at('') || at('index.html')) return ['index.html', './'];
+  if (at('lung-ultrasound/') || at('lung-ultrasound/index.html')) return ['lung-ultrasound/index.html'];
+  return null;
 }
 
-// Page loads: same time limit as pathways, falling back to the saved index.html.
+// Page loads: same time limit as pathways, falling back to the saved page (index.html for other pages).
 function navigate(event, request) {
   const cache = caches.open(CACHE_NAME);
+  const keys = pageKeys(new URL(request.url));
   const network = fetch(request).then(async (res) => {
-    if (res && res.ok && !res.redirected && isAppPage(new URL(request.url))) {
+    if (res && res.ok && !res.redirected && keys) {
       const c = await cache;
-      await Promise.all([c.put('index.html', res.clone()), c.put('./', res.clone())]);
+      await Promise.all(keys.map((k) => c.put(k, res.clone())));
     }
     return res;
   });
-  return withFallback(event, network, async () => (await cache).match('index.html'), (hit) => hit);
+  return withFallback(event, network,
+    async () => (await cache).match(keys ? keys[0] : 'index.html'), (hit) => hit);
+}
+
+// Saved clip if there is one, otherwise the network. Video players ask for byte ranges,
+// and Safari refuses a video that is not answered with 206, so cut the range from the saved file.
+async function clip(request) {
+  const hit = await (await caches.open(CLIP_CACHE)).match(request.url, { ignoreSearch: true });
+  if (!hit) return fetch(request);
+  const m = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('range') || '');
+  if (!m) return hit;
+  const body = await hit.blob();
+  const start = Number(m[1]);
+  const end = m[2] ? Math.min(Number(m[2]), body.size - 1) : body.size - 1;
+  if (start > end) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${body.size}` } });
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': String(end - start + 1),
+      'Content-Range': `bytes ${start}-${end}/${body.size}`,
+      'Accept-Ranges': 'bytes',
+    },
+  });
 }
 
 self.addEventListener('fetch', (event) => {
@@ -137,6 +173,11 @@ self.addEventListener('fetch', (event) => {
 
   if (inPathways(url)) {
     event.respondWith(networkFirst(event, req));
+    return;
+  }
+
+  if (url.href.startsWith(new URL('lung-ultrasound/clips/', self.registration.scope).href) && url.pathname.endsWith('.mp4')) {
+    event.respondWith(clip(req));
     return;
   }
 

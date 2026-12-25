@@ -29,4 +29,7 @@ export const S = {
   result: 'Result',
   offlineCopy: 'Showing saved offline copy; may be out of date.',
   refresh: 'Refresh',
+  tools: 'Learning tools',
+  lungSim: 'Lung ultrasound simulator',
+  lungSimNote: 'Simulated and real clips, BLUE protocol cases, quiz',
 };
