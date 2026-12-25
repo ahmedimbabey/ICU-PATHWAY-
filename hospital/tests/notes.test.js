@@ -99,7 +99,7 @@ test('clinical writes on discharged patient are refused, nothing written', () =>
 });
 
 test('notes module exports no update or delete', () => {
-  assert.deepEqual(Object.keys(notes).sort(), ['addAddendum', 'addNote', 'notesFor']);
+  assert.deepEqual(Object.keys(notes).sort(), ['addAddendum', 'addNote', 'buildNote', 'checkNote', 'notesFor']);
 });
 
 test('unknown patient and admin role', () => {

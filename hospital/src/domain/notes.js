@@ -10,23 +10,33 @@ const TYPES = {
 
 const copy = n => ({ ...n, author: { ...n.author } });
 
-export function addNote(db, actor, patientId, { kind, type, text }) {
+// Throws unless `actor` may write this note (or a draft of it) for this patient now.
+export function checkNote(db, actor, patientId, { kind, type, text }) {
   if (!Object.hasOwn(KIND_ACTION, kind)) throw new Error(`Invalid note kind ${kind}`);
   assertCan(actor, KIND_ACTION[kind]);
   guardActive(getPatient(db, patientId));
   if (!TYPES[kind].includes(type)) throw new Error(`Invalid note type ${type}`);
   if (text == null || String(text).trim() === '') throw new Error('Note text is required');
+}
+
+// A validated, signed-now note. Call inside a db.commit mutate; the caller pushes it.
+export function buildNote(db, actor, patientId, { kind, type, text }) {
+  checkNote(db, actor, patientId, { kind, type, text });
+  return {
+    id: db.id('n'),
+    patientId,
+    kind,
+    type,
+    text: String(text),
+    author: { name: actor.name, role: actor.role },
+    signedAt: db.now().toISOString(),
+    parentId: null,
+  };
+}
+
+export function addNote(db, actor, patientId, { kind, type, text }) {
   const id = db.commit(actor, 'note', patientId, `${kind} ${type} note signed`, st => {
-    const note = {
-      id: db.id('n'),
-      patientId,
-      kind,
-      type,
-      text: String(text),
-      author: { name: actor.name, role: actor.role },
-      signedAt: db.now().toISOString(),
-      parentId: null,
-    };
+    const note = buildNote(db, actor, patientId, { kind, type, text });
     st.notes.push(note);
     return note.id;
   });

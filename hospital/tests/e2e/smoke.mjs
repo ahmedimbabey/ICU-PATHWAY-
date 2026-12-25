@@ -96,6 +96,32 @@ export const STEPS = [
     await note.locator('button:has-text("Sign addendum")').click();
     await page.waitForSelector('.note .addendum:has-text("Smoke addendum text")');
   }],
+  ['doctor saves a draft, it is private, then signs it', async ({ page }) => {
+    const chartUrl = page.url();
+    await page.fill('#note-text', 'Draft smoke text');
+    await page.click('button:has-text("Save draft")');
+    await page.waitForSelector('.drafts:has-text("Draft smoke text")');
+    check(await page.locator('#app [role="status"]').innerText() === 'Draft saved', 'save status missing');
+    check(await page.locator('.note:has-text("Draft smoke text")').count() === 0, 'draft shown as a note');
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.waitForSelector('table.board tbody tr');
+    await page.goto(chartUrl);
+    await page.waitForSelector('.note:has-text("Smoke progress note")');
+    check(await page.locator('.drafts').count() === 0, 'nurse can see the doctor draft');
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    await page.waitForSelector('table.board tbody tr');
+    await page.goto(chartUrl);
+    await page.click('.drafts button:has-text("Continue")');
+    await page.waitForSelector('form:has-text("Editing draft saved")');
+    check(await page.inputValue('#note-text') === 'Draft smoke text', 'draft not loaded into the form');
+    await page.fill('#note-text', 'Signed from draft');
+    await page.click('button:has-text("Sign note")');
+    await page.waitForSelector('.note:has-text("Signed from draft")');
+    check(await page.locator('.drafts').count() === 0, 'draft not removed after signing');
+    check(await page.inputValue('#note-text') === '', 'form not cleared after signing');
+  }],
   ['nurse records HR 130 and timeline shows entries', async ({ page }) => {
     const chartUrl = page.url().replace('doctor-notes', 'vitals');
     await signOut(page);
@@ -112,6 +138,7 @@ export const STEPS = [
     await page.waitForSelector('table.timeline tbody tr');
     const t = await page.locator('table.timeline').innerText();
     check(t.includes('Addendum to progress note') && t.includes('Vitals recorded: hr'), `timeline missing entries: ${t}`);
+    check(!t.includes('Draft '), `timeline shows draft activity: ${t}`);
   }],
   ['doctor orders BMP and pip-tazo for the penicillin-allergic ICU patient; allergy warning shows', async ({ page }) => {
     await signOut(page);

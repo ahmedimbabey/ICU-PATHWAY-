@@ -1,13 +1,18 @@
-// Doctor and nursing notes tabs: signed notes, nested addenda, new-note form.
-import { el, showError, fmtDateTime } from './dom.js';
+// Doctor and nursing notes tabs: private drafts, signed notes, nested addenda, new-note form.
+import { el, showError, runAction, fmtDateTime } from './dom.js';
 import { can } from '../roles.js';
 import { notesFor, addNote, addAddendum } from '../domain/notes.js';
+import { saveDraft, draftsFor, deleteDraft, signDraft } from '../domain/drafts.js';
 
 const KINDS = {
   doctor: { action: 'doctorNote', types: ['admission', 'progress', 'procedure'], title: 'Doctor notes' },
   nursing: { action: 'nursingNote', types: ['shift', 'assessment'], title: 'Nursing notes' },
 };
 const cap = s => s[0].toUpperCase() + s.slice(1);
+
+// The draft loaded into each form, by `patientId|kind`; kept here so it survives ctx.rerender().
+const editing = new Map();
+let flash = null; // status line for the next render
 
 export const renderDoctorNotes = (ctx, root, p) => renderNotes(ctx, root, p, 'doctor');
 export const renderNursingNotes = (ctx, root, p) => renderNotes(ctx, root, p, 'nursing');
@@ -18,19 +23,7 @@ function renderNotes(ctx, root, patient, kind) {
   const writable = !patient.dischargedAt && can(actor.role, cfg.action);
 
   if (writable) {
-    const form = el('form', { cls: 'card form', attrs: { 'aria-label': `New ${kind} note` } });
-    const select = el('select', { attrs: { id: 'note-type' } }, ...cfg.types.map(t => el('option', { text: cap(t), attrs: { value: t } })));
-    const text = el('textarea', { attrs: { id: 'note-text', rows: '5', required: '' } });
-    form.append(
-      el('label', { attrs: { for: 'note-type' }, text: 'Note type' }), select,
-      el('label', { attrs: { for: 'note-text' }, text: 'Note' }), text,
-      el('button', { cls: 'btn', text: 'Sign note', attrs: { type: 'submit' } }));
-    form.addEventListener('submit', e => {
-      e.preventDefault();
-      try { addNote(db, actor, patient.id, { kind, type: select.value, text: text.value }); } catch (err) { showError(form, err); return; }
-      ctx.rerender();
-    });
-    root.append(form);
+    renderWriter(ctx, root, patient, kind);
   } else if (!patient.dischargedAt) {
     root.append(el('p', { cls: 'muted', text: `Your role cannot write ${kind} notes.` }));
   }
@@ -38,6 +31,72 @@ function renderNotes(ctx, root, patient, kind) {
   const notes = notesFor(db, patient.id, kind);
   if (!notes.length) { root.append(el('p', { cls: 'muted', text: 'No notes yet.' })); return; }
   for (const n of notes) root.append(noteCard(ctx, n, writable));
+}
+
+// "My drafts" card (own drafts only) and the new-note form.
+function renderWriter(ctx, root, patient, kind) {
+  const { db, actor } = ctx;
+  const key = `${patient.id}|${kind}`;
+  const drafts = draftsFor(db, actor, patient.id, kind);
+  const current = drafts.find(d => d.id === editing.get(key));
+
+  const form = el('form', { cls: 'card form', attrs: { 'aria-label': `New ${kind} note` } });
+  const select = el('select', { attrs: { id: 'note-type' } }, ...KINDS[kind].types.map(t => el('option', { text: cap(t), attrs: { value: t } })));
+  const text = el('textarea', { attrs: { id: 'note-text', rows: '5', required: '' } });
+  if (current) {
+    select.value = current.type;
+    text.value = current.text;
+    form.append(el('p', { cls: 'muted' }, `Editing draft saved ${fmtDateTime(current.updatedAt)} `,
+      el('button', { cls: 'linklike', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => { editing.delete(key); ctx.rerender(); } } })));
+  }
+  const save = el('button', { cls: 'btn', text: 'Save draft', attrs: { type: 'button' } });
+  save.addEventListener('click', () => {
+    let draft;
+    try { draft = saveDraft(db, actor, patient.id, { id: current?.id, kind, type: select.value, text: text.value }); } catch (err) { showError(form, err); return; }
+    editing.set(key, draft.id);
+    flash = 'Draft saved';
+    ctx.rerender();
+  });
+  form.append(
+    el('label', { attrs: { for: 'note-type' }, text: 'Note type' }), select,
+    el('label', { attrs: { for: 'note-text' }, text: 'Note' }), text,
+    el('button', { cls: 'btn', text: 'Sign note', attrs: { type: 'submit' } }),
+    save);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const values = { type: select.value, text: text.value };
+    try {
+      if (current) signDraft(db, actor, current.id, values);
+      else addNote(db, actor, patient.id, { kind, ...values });
+    } catch (err) { showError(form, err); return; }
+    editing.delete(key);
+    ctx.rerender();
+  });
+
+  if (flash) root.append(el('p', { cls: 'notice', text: flash, attrs: { role: 'status' } }));
+  flash = null;
+  if (drafts.length) root.append(draftsCard(ctx, key, drafts));
+  root.append(form);
+}
+
+function draftsCard(ctx, key, drafts) {
+  const { db, actor } = ctx;
+  const card = el('section', { cls: 'card drafts' }, el('h2', { text: 'My drafts' }));
+  const forget = id => { if (editing.get(key) === id) editing.delete(key); };
+  const button = (label, click) => el('button', { cls: 'btn small', text: label, attrs: { type: 'button' }, on: { click } });
+  for (const d of drafts) {
+    card.append(el('div', { cls: 'draft-row' },
+      el('strong', { text: cap(d.type) }),
+      el('div', { cls: 'note-text', text: d.text.trim().split('\n')[0] }),
+      el('p', { cls: 'byline muted', text: `Saved ${fmtDateTime(d.updatedAt)}` }),
+      el('div', { cls: 'toolbar' },
+        button('Continue', () => { editing.set(key, d.id); ctx.rerender(); }),
+        button('Sign', () => runAction(ctx, card, () => { signDraft(db, actor, d.id); forget(d.id); })),
+        button('Delete', () => {
+          if (window.confirm('Delete this draft?')) runAction(ctx, card, () => { deleteDraft(db, actor, d.id); forget(d.id); });
+        }))));
+  }
+  return card;
 }
 
 const byline = n => el('p', { cls: 'byline muted', text: `${n.author.name} (${n.author.role}) · ${fmtDateTime(n.signedAt)}` });

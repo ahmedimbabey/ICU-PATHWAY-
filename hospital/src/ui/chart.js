@@ -109,7 +109,8 @@ function renderOverview(ctx, root, p) {
 }
 
 function renderTimeline(ctx, root, p) {
-  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id)
+  // Drafts are not part of the record: their audit entries stay on the admin Audit page only.
+  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id && !a.action.startsWith('draft'))
     .map((a, i) => ({ a, i })).sort((x, y) => Date.parse(y.a.at) - Date.parse(x.a.at) || y.i - x.i).map(x => x.a);
   if (!entries.length) { root.append(el('p', { cls: 'muted', text: 'No activity recorded.' })); return; }
   const tbody = el('tbody');
