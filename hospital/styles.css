@@ -112,6 +112,7 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
   .banner{position:static;border-bottom:1px solid #000}
   #topbar,button,.btn,.tabs,.form input{display:none}
   .print-only{display:block}
+  .screen-only,[data-not-saved]{display:none}
   article.handover-card{break-inside:avoid}
   .handover-card a{color:#000;text-decoration:none}
 }

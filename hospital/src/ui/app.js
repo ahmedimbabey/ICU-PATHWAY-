@@ -10,7 +10,7 @@ import { el, clear, showError } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
-import { handoverView } from './handover.js';
+import { handoverView, handoverPreviousView } from './handover.js';
 import { queueView } from './queues.js';
 import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
@@ -32,6 +32,7 @@ registerRoute('/patient/:id/:tab', chartView);
 registerRoute('/patient/:id', chartView);
 registerRoute('/queue/:dept', queueView);
 registerRoute('/handover/:unit', handoverView);
+registerRoute('/handover/:unit/previous', handoverPreviousView);
 registerRoute('/admit', admitView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
@@ -91,7 +92,8 @@ function topbar(path) {
   const q = QUEUE_BY_ROLE[actor.role];
   if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
   if (can(actor.role, 'handover')) {
-    const handover = link('/handover/icu', 'Handover');
+    const viewed = path.match(/^\/(?:unit|handover)\/(er|ward|icu)(?:\/|$)/)?.[1] ?? 'icu';
+    const handover = link(`/handover/${viewed}`, 'Handover');
     if (path.startsWith('/handover/')) handover.setAttribute('aria-current', 'page');
     nav.append(handover);
   }

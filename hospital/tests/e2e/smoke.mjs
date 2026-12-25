@@ -121,6 +121,39 @@ export const STEPS = [
     await page.waitForSelector('.note:has-text("Signed from draft")');
     check(await page.locator('.drafts').count() === 0, 'draft not removed after signing');
     check(await page.inputValue('#note-text') === '', 'form not cleared after signing');
+    // Leaving typed text for a draft, or cancelling an edited draft, needs a yes.
+    const answer = async (selector, accept) => {
+      let asked = '';
+      page.once('dialog', d => { asked = d.message(); accept ? d.accept() : d.dismiss(); });
+      await page.click(selector);
+      check(asked === 'Discard unsaved changes to the note?', `${selector} asked: ${asked}`);
+    };
+    await page.fill('#note-text', 'Parked draft');
+    await page.click('button:has-text("Save draft")');
+    await page.waitForSelector('.drafts:has-text("Parked draft")');
+    await page.fill('#note-text', 'Parked draft, edited');
+    await answer('.drafts button:has-text("Continue")', false);
+    check(await page.inputValue('#note-text') === 'Parked draft, edited', 'refused Continue lost the edit');
+    await answer('button:text-is("Cancel")', false);
+    check(await page.inputValue('#note-text') === 'Parked draft, edited', 'refused Cancel lost the edit');
+    await answer('button:text-is("Cancel")', true);
+    check(await page.inputValue('#note-text') === '', 'Cancel did not clear the form');
+    await page.fill('#note-text', 'Brand new text');
+    for (const b of ['Continue', 'Sign', 'Delete']) {
+      // Sign and Delete ask their own question first.
+      const asked = [];
+      const reply = d => { asked.push(d.message()); d.message().startsWith('Discard') ? d.dismiss() : d.accept(); };
+      page.on('dialog', reply);
+      await page.click(`.drafts button:text-is("${b}")`);
+      page.off('dialog', reply);
+      check(asked.at(-1) === 'Discard unsaved changes to the note?', `${b} asked: ${asked}`);
+      check(await page.inputValue('#note-text') === 'Brand new text', `refused ${b} lost the text`);
+      check(await page.locator('.drafts .draft-row').count() === 1, `refused ${b} changed the drafts`);
+    }
+    await page.fill('#note-text', '');
+    page.once('dialog', d => d.accept());
+    await page.click('.drafts button:text-is("Delete")');
+    await page.waitForSelector('.drafts', { state: 'detached' });
     // The row's Sign must take what is in the form when that draft is loaded, and must confirm first.
     await page.fill('#note-text', 'Saved before list sign');
     await page.click('button:has-text("Save draft")');
@@ -259,6 +292,9 @@ export const STEPS = [
     await page.goto(URL_ + '#/unit/er');
     await page.waitForSelector('table.board tbody tr');
     check((await page.locator('table.board tbody tr:has-text("Wanda Smoke") ').innerText()).includes('ER6'), 'not on ER board in ER6');
+    const news = await page.locator('table.board tbody tr:has-text("Wanda Smoke") td[data-label="NEWS2"]').innerText();
+    check(news.trim() === 'No vitals', `NEWS2 cell without vitals: ${news}`);
+    await page.click('#topbar a:text-is("ER")');
     await page.evaluate(() => { window.__wid = window.__hospital.db.state.patients.find(p => p.name === 'Wanda Smoke').id; });
   }],
   ['doctor starts the sepsis event; bundle shows pathway link', async ({ page }) => {
@@ -353,8 +389,10 @@ export const STEPS = [
     const cell = rows.first().locator('td[data-label="NEWS2"]');
     check(await cell.innerText() === '19 · High', `NEWS2 cell: ${await cell.innerText()}`);
     check(await rows.first().locator('td[data-label="O₂"]').innerText() === 'Yes', 'O₂ cell is not Yes');
+    check(await page.locator('#v-o2').isChecked(), 'On oxygen not carried from the latest set');
     check((await head.innerText()).includes('NEWS2 19'), 'header not updated to 19');
     // A second complete set, one point from RR: Low, and lower than the 19 before it.
+    await page.locator('#v-o2').uncheck();
     for (const [f, v] of Object.entries({ hr: 80, sbp: 120, rr: 10, spo2: 98, temp: 37, gcs: 15 })) await page.fill(`#v-${f}`, String(v));
     await page.click('button:has-text("Record vitals")');
     await page.waitForFunction(n => document.querySelectorAll('table.vitals tbody tr').length === n + 2, before);
@@ -429,6 +467,17 @@ export const STEPS = [
     await page.waitForSelector('article.handover-card:nth-of-type(3):has-text("Saved by")');
     check(await first.inputValue() === 'Watch lactate, repeat at 14:00', `edit to a saved line lost: ${await first.inputValue()}`);
     check(!(await cards.first().innerText()).includes('Not saved'), 'unchanged saved line treated as a conflict');
+    const print = async accept => {
+      let asked = '';
+      page.once('dialog', d => { asked = d.message(); accept ? d.accept() : d.dismiss(); });
+      await page.click('button:has-text("Print")');
+      check(asked === 'Some concerns are not saved and will not print. Print anyway?', `Print asked: ${asked}`);
+    };
+    await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints += 1; }; });
+    await print(false);
+    check(await page.evaluate(() => window.__prints) === 0, 'printed after refusing');
+    await print(true);
+    check(await page.evaluate(() => window.__prints) === 1, 'did not print after accepting');
     await first.fill('Watch lactate');
     // Saving a page rendered in the previous shift: nothing is filed and the typed text is kept.
     const saved = () => page.evaluate(() => window.__hospital.db.state.handoverNotes.length);
@@ -458,6 +507,9 @@ export const STEPS = [
       await page.waitForFunction(n => window.__hospital.db.state.handoverNotes.length === n, notes + i + 1);
     }
     check((await cards.first().innerText()).includes('Not saved: typed after the change'), 'Not saved text dropped by another save');
+    await page.emulateMedia({ media: 'print' });
+    check(!(await cards.first().locator('[data-not-saved]').isVisible()), 'Not saved text printed');
+    await page.emulateMedia({ media: 'screen' });
     await cards.first().locator('button:has-text("Save")').click();
     await page.waitForFunction(n => window.__hospital.db.state.handoverNotes.length === n, notes + 3);
     check(!(await cards.first().innerText()).includes('Not saved'), 'Not saved text kept after saving its card');
@@ -484,7 +536,49 @@ export const STEPS = [
     check(await page.evaluate(() => getComputedStyle(document.body).color) === 'rgb(0, 0, 0)', 'print text not black');
     await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
     check(!(await cards.first().locator('.print-only').isVisible()), 'print-only text shown on screen');
+    // Just after the shift changes: a notice, and the ended shift's page with its concerns as text.
+    const setClock = minutes => page.evaluate(async m => {
+      const { shiftWindow } = await import('/hospital/src/time.js');
+      const { db } = window.__hospital;
+      window.__now ??= db.now;
+      const t = new Date(shiftWindow(window.__now()).end.getTime() + m * 60_000);
+      db.now = () => t;
+    }, minutes);
+    const redraw = async () => {
+      await page.click('nav.tabs a:text-is("Ward")');
+      await page.waitForSelector('h1:text-is("Handover — Medical Ward")');
+      await page.click('nav.tabs a:text-is("ICU")');
+      await page.waitForSelector('h1:text-is("Handover — ICU")');
+    };
+    const notice = page.locator('#app .notice:has-text("The shift changed at")');
+    await setClock(90);
+    await redraw();
+    check(await notice.count() === 0, 'shift-change notice shown after the first hour');
+    await setClock(10);
+    await redraw();
+    check(/^The shift changed at (07|19):00 — view the (Day|Night) shift handover\.$/.test(await notice.innerText()), `notice: ${await notice.innerText()}`);
+    check(await page.locator('#app a', { hasText: /^Show previous shift \((Day|Night) \d\d:00–\d\d:00\)$/ }).count() === 1, 'previous shift link missing');
+    await notice.locator('a').click();
+    await page.waitForSelector('h1:text-is("Handover — ICU (previous shift)")');
+    check(page.url().endsWith('#/handover/icu/previous'), `previous route: ${page.url()}`);
+    check(await cards.count() === beds, 'previous view card count');
+    check((await cards.first().innerText()).includes('Watch lactate'), 'ended shift concern missing');
+    check((await cards.first().innerText()).includes('Saved by Nurse Brindle Fenn'), 'ended shift author missing');
+    check(await page.locator('#app input, #app form').count() === 0, 'previous view has a form');
+    check(await page.locator('#app button:has-text("Print")').count() === 1, 'previous view cannot print');
     await page.click('nav.tabs a:text-is("Ward")');
+    await page.waitForSelector('h1:text-is("Handover — Medical Ward (previous shift)")');
+    await page.click('a:text-is("Back to current shift")');
+    await page.waitForSelector('h1:text-is("Handover — Medical Ward")');
+    await page.evaluate(() => { window.__hospital.db.now = window.__now; });
+    // The top-bar link follows the unit being viewed.
+    const target = () => page.locator('#topbar a:text-is("Handover")').getAttribute('href');
+    check(await target() === '#/handover/ward', `link on the ward handover: ${await target()}`);
+    for (const [from, to] of [['#/unit/er', '#/handover/er'], ['#/unit/discharged', '#/handover/icu'], ['#/compliance', '#/handover/icu'], ['#/unit/ward', '#/handover/ward']]) {
+      await page.goto(URL_ + from);
+      await page.waitForSelector(`#topbar a:text-is("Handover")[href="${to}"]`);
+    }
+    await page.click('#topbar a:text-is("Handover")');
     await page.waitForSelector('h1:text-is("Handover — Medical Ward")');
     await signOut(page);
     await signInAs(page, 'P3001');

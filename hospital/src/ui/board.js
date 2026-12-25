@@ -3,6 +3,7 @@ import { can } from '../roles.js';
 import { listUnit, currentStay } from '../domain/patients.js';
 import { patientAlerts } from '../domain/summary.js';
 import { latestNews2, NEWS2_BANDS } from '../domain/news2.js';
+import { vitalsFor } from '../domain/vitals.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -22,8 +23,8 @@ export function news2Chip(score, { prefix = '', withBand = true } = {}) {
 }
 
 // Board cell: score, when it was taken, and a warning if a newer partial set was recorded since.
-function news2Cell(latest, now) {
-  if (!latest) return el('div', {}, news2Chip(null));
+function news2Cell(latest, hasVitals, now) {
+  if (!latest) return el('div', {}, hasVitals ? news2Chip(null) : el('span', { cls: 'muted', text: 'No vitals' }));
   const line = text => el('span', { cls: 'news2-when muted', text });
   return el('div', {}, news2Chip(latest.score),
     line(fmtShortTime(latest.at, now)),
@@ -74,7 +75,7 @@ export function boardView(ctx, root, { unit }) {
       cell('MRN', plain(p.mrn)),
       cell('Diagnosis', plain(p.diagnosis)),
       cell(discharged ? 'Discharged' : 'Day', plain(discharged ? fmtDate(p.dischargedAt) : String(dayNumber(p.admittedAt, now)))),
-      discharged ? null : cell('NEWS2', news2Cell(latest, now)),
+      discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
       cell('Attending', plain(p.attending)),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
     ));

@@ -43,11 +43,18 @@ function renderWriter(ctx, root, patient, kind) {
   const form = el('form', { cls: 'card form', attrs: { 'aria-label': `New ${kind} note` } });
   const select = el('select', { attrs: { id: 'note-type' } }, ...KINDS[kind].types.map(t => el('option', { text: cap(t), attrs: { value: t } })));
   const text = el('textarea', { attrs: { id: 'note-text', rows: '5', required: '' } });
+  // Asked before anything re-renders the form over typed text; `loaded` is what the form was filled with.
+  let loaded = null;
+  const keepEdits = () => {
+    const dirty = loaded ? select.value !== loaded.type || text.value !== loaded.text : text.value.trim() !== '';
+    return dirty && !window.confirm('Discard unsaved changes to the note?');
+  };
   if (current) {
     select.value = current.type;
     text.value = current.text;
+    loaded = { type: select.value, text: text.value };
     form.append(el('p', { cls: 'muted' }, `Editing draft saved ${fmtDateTime(current.updatedAt)} `,
-      el('button', { cls: 'linklike', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => { editing.delete(key); ctx.rerender(); } } })));
+      el('button', { cls: 'linklike', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => { if (keepEdits()) return; editing.delete(key); ctx.rerender(); } } })));
   }
   const save = el('button', { cls: 'btn', text: 'Save draft', attrs: { type: 'button' } });
   save.addEventListener('click', () => {
@@ -75,13 +82,14 @@ function renderWriter(ctx, root, patient, kind) {
 
   if (flash) root.append(el('p', { cls: 'notice', text: flash, attrs: { role: 'status' } }));
   flash = null;
-  const loaded = current && { id: current.id, values: () => ({ type: select.value, text: text.value }) };
-  if (drafts.length) root.append(draftsCard(ctx, key, drafts, loaded));
+  const open = current && { id: current.id, values: () => ({ type: select.value, text: text.value }) };
+  if (drafts.length) root.append(draftsCard(ctx, key, drafts, open, keepEdits));
   root.append(form);
 }
 
-// `loaded` is the draft open in the form, whose current values are what its Sign button signs.
-function draftsCard(ctx, key, drafts, loaded) {
+// `open` is the draft in the form, whose current values are what its Sign button signs.
+// `keepEdits` is true when the user chooses not to lose what is typed in the form.
+function draftsCard(ctx, key, drafts, open, keepEdits) {
   const { db, actor } = ctx;
   const card = el('section', { cls: 'card drafts' }, el('h2', { text: 'My drafts' }));
   const forget = id => { if (editing.get(key) === id) editing.delete(key); };
@@ -92,13 +100,16 @@ function draftsCard(ctx, key, drafts, loaded) {
       el('div', { cls: 'note-text', text: d.text.trim().split('\n')[0] }),
       el('p', { cls: 'byline muted', text: `Saved ${fmtDateTime(d.updatedAt)}` }),
       el('div', { cls: 'toolbar' },
-        button('Continue', () => { editing.set(key, d.id); ctx.rerender(); }),
+        button('Continue', () => { if (keepEdits()) return; editing.set(key, d.id); ctx.rerender(); }),
         button('Sign', () => {
           if (!window.confirm('Sign this note? A signed note cannot be changed.')) return;
-          runAction(ctx, card, () => { signDraft(db, actor, d.id, loaded?.id === d.id ? loaded.values() : undefined); forget(d.id); });
+          if (open?.id !== d.id && keepEdits()) return; // signing the open draft signs the edits, so nothing is lost
+          runAction(ctx, card, () => { signDraft(db, actor, d.id, open?.id === d.id ? open.values() : undefined); forget(d.id); });
         }),
         button('Delete', () => {
-          if (window.confirm('Delete this draft?')) runAction(ctx, card, () => { deleteDraft(db, actor, d.id); forget(d.id); });
+          if (!window.confirm('Delete this draft?')) return;
+          if (open?.id !== d.id && keepEdits()) return; // deleting the open draft was already confirmed
+          runAction(ctx, card, () => { deleteDraft(db, actor, d.id); forget(d.id); });
         }))));
   }
   return card;

@@ -129,6 +129,28 @@ test("an addendum to an old note does not hide this shift's note", () => {
   assert.deepEqual(card(db, 'icu', at(13), pid).lastNotes.nursing, { note: 'Assessment today', addendum: 'Third late entry' });
 });
 
+test("the previous-shift call just after handover time returns the day's doses, notes and concerns", () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  const med = verifiedMed(db, pid);
+  setNow(at(10));
+  recordDose(db, NURSE, med, { outcome: 'given' });
+  addNote(db, NURSE, pid, { kind: 'nursing', type: 'shift', text: 'Day nursing' });
+  addNote(db, DOC, pid, { kind: 'doctor', type: 'progress', text: 'Day round' });
+  saveHandoverNote(db, NURSE, pid, 'Day concern');
+  const current = handoverFor(db, 'icu', at(19, 30));
+  assert.equal(current.patients[0].concerns, null);
+  assert.deepEqual(current.patients[0].doses, []);
+  const previous = handoverFor(db, 'icu', new Date(current.shift.start.getTime() - 1));
+  assert.equal(previous.shift.label, 'Day');
+  assert.deepEqual(previous.shift.start, at(7));
+  const c = previous.patients[0];
+  assert.deepEqual(c.doses.map(d => d.outcome), ['given']);
+  assert.equal(c.lastNotes.nursing.note, 'Day nursing');
+  assert.equal(c.lastNotes.doctor.note, 'Day round');
+  assert.equal(c.concerns.text, 'Day concern');
+});
+
 test('concerns saved overnight reset at 07:00', () => {
   const { db, setNow } = makeDb(at(8, 0, 19));
   const pid = admit(db, 'ICU1');

@@ -22,6 +22,7 @@ export function renderVitals(ctx, root, patient) {
       grid.append(el('div', {}, el('label', { attrs: { for: `v-${f}` }, text: VITAL_LABELS[f] }), inputs[f]));
     }
     const o2 = el('input', { attrs: { id: 'v-o2', type: 'checkbox' } });
+    o2.checked = !!vitalsFor(db, patient.id).at(-1)?.o2; // oxygen usually continues between sets
     form.append(grid, el('label', { cls: 'check', attrs: { for: 'v-o2' } }, o2, 'On oxygen'), el('button', { cls: 'btn', text: 'Record vitals', attrs: { type: 'submit' } }));
     form.addEventListener('submit', e => {
       e.preventDefault();
