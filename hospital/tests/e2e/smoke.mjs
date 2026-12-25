@@ -57,6 +57,41 @@ export const STEPS = [
     check(rows === 4, `expected 4 ICU rows after reset, got ${rows}`);
     check(await page.evaluate(() => !window.__hospital.db.state.patients.some(p => p.name === 'Smoke Test')), 'extra patient still present');
   }],
+  ['doctor adds a progress note and an addendum', async ({ page }) => {
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="doc-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    await page.locator('table.board tbody tr td.name a').first().click();
+    await page.waitForSelector('[data-testid="chart-header"]');
+    await page.click('a:has-text("Doctor notes")');
+    await page.selectOption('#note-type', 'progress');
+    await page.fill('#note-text', 'Smoke progress note\nsecond line');
+    await page.click('button:has-text("Sign note")');
+    await page.waitForSelector('.note:has-text("Smoke progress note")');
+    const note = page.locator('.note:has-text("Smoke progress note")').first();
+    check((await note.innerText()).includes('Dr. Aldous Quill'), 'author missing on note');
+    await note.locator('button:has-text("Add addendum")').click();
+    await note.locator('textarea').fill('Smoke addendum text');
+    await note.locator('button:has-text("Sign addendum")').click();
+    await page.waitForSelector('.note .addendum:has-text("Smoke addendum text")');
+  }],
+  ['nurse records HR 130 and timeline shows entries', async ({ page }) => {
+    const chartUrl = page.url().replace('doctor-notes', 'vitals');
+    await page.click('text=Switch role');
+    await page.click('button[data-staff="nur-1"]');
+    await page.waitForSelector('table.board tbody tr');
+    await page.goto(chartUrl);
+    await page.waitForSelector('#v-hr');
+    await page.fill('#v-hr', '130');
+    await page.click('button:has-text("Record vitals")');
+    await page.waitForSelector('table.vitals tbody tr:first-child td.flag-H');
+    const cell = await page.locator('table.vitals tbody tr:first-child td.flag-H').first().innerText();
+    check(cell.includes('130') && cell.includes('H'), `HR cell not flagged: ${cell}`);
+    await page.click('a:has-text("Timeline")');
+    await page.waitForSelector('table.timeline tbody tr');
+    const t = await page.locator('table.timeline').innerText();
+    check(t.includes('Addendum to progress note') && t.includes('Vitals recorded: hr'), `timeline missing entries: ${t}`);
+  }],
 ];
 
 async function main() {

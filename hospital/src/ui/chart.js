@@ -1,0 +1,122 @@
+// Patient chart: header, tab bar, overview, timeline. Tab bodies live in a small table (TABS).
+import { el, fmtDate, fmtDateTime, ageYears, dayNumber } from './dom.js';
+import { UNIT_LABELS } from './board.js';
+import { currentStay } from '../domain/patients.js';
+import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
+import { marFor } from '../domain/pharmacy.js';
+import { ordersFor } from '../domain/orders.js';
+import { bundleStatus } from '../domain/bundles.js';
+import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
+import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
+
+const comingNext = (ctx, root) => root.append(el('p', { cls: 'muted', text: 'Coming next' }));
+
+// Task 11 replaces meds/orders/bundles bodies here.
+export const TABS = {
+  overview: { label: 'Overview', render: renderOverview },
+  'doctor-notes': { label: 'Doctor notes', render: renderDoctorNotes },
+  'nursing-notes': { label: 'Nursing notes', render: renderNursingNotes },
+  vitals: { label: 'Vitals', render: renderVitals },
+  labs: { label: 'Labs', render: renderLabs },
+  radiology: { label: 'Radiology', render: renderRadiology },
+  consults: { label: 'Consultations', render: renderConsults },
+  meds: { label: 'Medications', render: comingNext },
+  orders: { label: 'Orders', render: comingNext },
+  bundles: { label: 'Bundles', render: comingNext },
+  timeline: { label: 'Timeline', render: renderTimeline },
+};
+
+export function chartView(ctx, root, { id, tab }) {
+  const { db } = ctx;
+  const patient = db.state.patients.find(p => p.id === id);
+  if (!patient) {
+    root.append(el('h1', { text: 'Patient not found' }), el('a', { text: 'Back to start', attrs: { href: '#/' } }));
+    return;
+  }
+  const key = Object.hasOwn(TABS, tab) ? tab : 'overview';
+  root.append(header(db, patient));
+  const nav = el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Patient chart sections' } });
+  for (const [k, t] of Object.entries(TABS)) {
+    nav.append(el('a', { cls: 'tab', text: t.label, attrs: { href: `#/patient/${encodeURIComponent(id)}/${k}`, ...(k === key ? { 'aria-current': 'page' } : {}) } }));
+  }
+  const body = el('section', { cls: 'tab-body', attrs: { 'aria-label': TABS[key].label } });
+  root.append(nav, body);
+  if (patient.dischargedAt && key !== 'timeline') {
+    body.append(el('p', { cls: 'notice', text: `Discharged ${fmtDate(patient.dischargedAt)} — chart is read-only.` }));
+  }
+  TABS[key].render(ctx, body, patient);
+}
+
+function header(db, p) {
+  const now = db.now();
+  const stay = currentStay(p);
+  const where = p.dischargedAt ? `Discharged ${fmtDate(p.dischargedAt)}` : `${UNIT_LABELS[stay.unit]} · bed ${stay.bed}`;
+  const allergy = p.allergies.length
+    ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
+    : el('span', { cls: 'muted', text: 'No known allergies' });
+  return el('header', { cls: 'chart-header', attrs: { 'data-testid': 'chart-header' } },
+    el('h1', { text: p.name }),
+    el('div', { cls: 'facts' },
+      el('span', { text: `${ageYears(p.dob, now)} y, ${p.sex}` }),
+      el('span', { text: p.mrn }),
+      el('span', { text: where }),
+      el('span', { text: `Day ${dayNumber(p.admittedAt, p.dischargedAt ? new Date(p.dischargedAt) : now)}` }),
+      allergy,
+      el('span', { text: `Code status: ${p.codeStatus}` })));
+}
+
+function section(title, ...kids) {
+  return el('section', { cls: 'card' }, el('h2', { text: title }), ...kids);
+}
+
+function renderOverview(ctx, root, p) {
+  const { db } = ctx;
+  const now = db.now();
+  const problems = p.problems.length
+    ? el('ul', {}, ...p.problems.map(x => el('li', { text: x })))
+    : el('p', { cls: 'muted', text: 'None recorded' });
+  root.append(el('p', {}, el('strong', { text: 'Diagnosis: ' }), p.diagnosis, ` · Attending: ${p.attending}`), section('Problems', problems));
+
+  const last = vitalsFor(db, p.id).at(-1);
+  const vit = el('div', {});
+  if (!last) vit.append(el('p', { cls: 'muted', text: 'No vitals recorded' }));
+  else {
+    const flags = flagVitals(last);
+    const list = el('ul', { cls: 'vital-list' });
+    for (const f of Object.keys(VITAL_RANGES)) {
+      if (last[f] === undefined) continue;
+      list.append(el('li', { cls: flags[f] ? `flag-${flags[f]}` : '', text: `${VITAL_LABELS[f]} ${last[f]}${flags[f] ? ` ${flags[f]}` : ''}` }));
+    }
+    vit.append(el('p', { cls: 'muted', text: fmtDateTime(last.at) }), list);
+  }
+  root.append(section('Latest vitals', vit));
+
+  const meds = marFor(db, p.id).filter(m => m.order.status === 'verified');
+  root.append(section('Active medications', meds.length
+    ? el('ul', {}, ...meds.map(({ order: o }) => el('li', { text: `${o.details.drug} ${o.details.dose} ${o.details.route} ${o.details.frequency}` })))
+    : el('p', { cls: 'muted', text: 'None' })));
+
+  const open = ordersFor(db, p.id).filter(o => ['ordered', 'requested', 'pending'].includes(o.status));
+  const counts = {};
+  for (const o of open) counts[o.type] = (counts[o.type] || 0) + 1;
+  root.append(section('Pending orders', open.length
+    ? el('ul', {}, ...Object.entries(counts).map(([t, n]) => el('li', { text: `${t}: ${n}` })))
+    : el('p', { cls: 'muted', text: 'None' })));
+
+  const tally = { done: 0, due: 0, overdue: 0 };
+  if (!p.dischargedAt) for (const b of bundleStatus(db, p.id, now)) for (const i of b.items) tally[i.state] += 1;
+  root.append(section('Bundles', el('p', { text: `${tally.done} done · ${tally.due} due · ${tally.overdue} overdue` })));
+}
+
+function renderTimeline(ctx, root, p) {
+  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id)
+    .map((a, i) => ({ a, i })).sort((x, y) => Date.parse(y.a.at) - Date.parse(x.a.at) || y.i - x.i).map(x => x.a);
+  if (!entries.length) { root.append(el('p', { cls: 'muted', text: 'No activity recorded.' })); return; }
+  const tbody = el('tbody');
+  for (const a of entries) {
+    const cell = (label, text) => el('td', { attrs: { 'data-label': label }, text });
+    tbody.append(el('tr', {}, cell('Time', fmtDateTime(a.at)), cell('Staff', `${a.actor.name} (${a.actor.role})`), cell('Action', a.action), cell('Summary', a.summary)));
+  }
+  root.append(el('table', { cls: 'board timeline' },
+    el('thead', {}, el('tr', {}, ...['Time', 'Staff', 'Action', 'Summary'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
+}

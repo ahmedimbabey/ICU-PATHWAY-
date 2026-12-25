@@ -1,4 +1,4 @@
-import { el, fmtDate } from './dom.js';
+import { el, fmtDate, ageYears, dayNumber } from './dom.js';
 import { can } from '../roles.js';
 import { listUnit, currentStay } from '../domain/patients.js';
 import { patientAlerts } from '../domain/summary.js';
@@ -6,21 +6,6 @@ import { patientAlerts } from '../domain/summary.js';
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-export function ageYears(dob, now) {
-  const [y, m, d] = String(dob).slice(0, 10).split('-').map(Number);
-  let age = now.getFullYear() - y;
-  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
-  return age;
-}
-
-// Day 1 = admission calendar date (local time).
-export function dayNumber(admittedAt, now) {
-  const a = new Date(admittedAt);
-  const start = new Date(a.getFullYear(), a.getMonth(), a.getDate());
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((today - start) / 86_400_000) + 1;
-}
 
 export function alertChips(a) {
   const chips = [];

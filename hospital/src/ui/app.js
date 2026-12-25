@@ -8,13 +8,14 @@ import { STAFF, can } from '../roles.js';
 import { el, clear, showError } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
+import { chartView } from './chart.js';
 
 const ACTOR_KEY = 'hospital-prototype:actor';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
 const UNIT_SHORT = { er: 'ER', ward: 'Ward', icu: 'ICU', discharged: 'Discharged' };
 const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults' };
 
-const ctx = { db: null, actor: null };
+const ctx = { db: null, actor: null, rerender: () => render() };
 
 const safe = fn => { try { return fn(); } catch { return null; } };
 const getActorId = () => safe(() => sessionStorage.getItem(ACTOR_KEY));
@@ -27,7 +28,9 @@ placeholder.placeholder = true;
 
 // ---- routes ----
 registerRoute('/unit/:unit', boardView);
-for (const p of ['/patient/:id/:tab', '/patient/:id', '/queue/:dept', '/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
+registerRoute('/patient/:id/:tab', chartView);
+registerRoute('/patient/:id', chartView);
+for (const p of ['/queue/:dept', '/admit', '/compliance', '/audit']) registerRoute(p, placeholder);
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {

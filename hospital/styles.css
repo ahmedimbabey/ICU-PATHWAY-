@@ -51,3 +51,34 @@ button,.btn{font:inherit;cursor:pointer}
   .board td[data-label]::before{content:attr(data-label);display:block;padding:6px 12px 0;font-size:12px;text-transform:uppercase;color:var(--muted)}
   .board td>a,.board td>div{min-height:0;padding:2px 12px 6px}
 }
+.chart-header{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;margin:8px 0}
+.chart-header h1{margin:0 0 4px}
+.chart-header .facts{display:flex;flex-wrap:wrap;gap:4px 16px}
+.allergy-text{color:var(--bad);font-weight:700}
+.tabs{display:flex;flex-wrap:wrap;gap:0 2px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.tab{min-height:48px;display:inline-flex;align-items:center;padding:0 12px;color:var(--fg);text-decoration:none;border-bottom:3px solid transparent}
+.tab[aria-current=page]{border-bottom-color:var(--accent);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;margin:0 0 12px}
+.card h2{margin-top:8px}
+.card h3{margin:6px 0 2px;font-size:16px}
+.note-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.byline{margin:0 0 6px;font-size:14px}
+.addendum{margin:8px 0 8px 16px;padding-left:12px;border-left:3px solid var(--line)}
+.form{display:grid;gap:6px;padding:12px 14px}
+.form label{font-weight:600;font-size:14px}
+.form input,.form select,.form textarea{font:inherit;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%}
+.form textarea{min-height:90px}
+.field-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+.charts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.linechart{max-width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.linechart .band{fill:var(--ok);opacity:.15}
+.linechart .line{stroke:var(--accent);stroke-width:2}
+.linechart .pt{fill:var(--accent)}
+.linechart .pt.out{fill:var(--bad);stroke:var(--fg);stroke-width:1.5}
+.linechart text{fill:var(--muted);font-size:10px}
+.linechart .chart-label{fill:var(--fg);font-weight:700;font-size:11px}
+td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
+.vital-list{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:4px 16px}
+.vital-list .flag-H,.vital-list .flag-L{color:var(--bad);font-weight:700}
+.linklike{background:none;border:0;color:var(--accent);text-decoration:underline;min-height:48px;padding:0 12px;text-align:left}
+.board.vitals td,.board.timeline td,.board.labs td{padding:8px 12px}
