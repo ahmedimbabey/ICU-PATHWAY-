@@ -1,6 +1,6 @@
-import { createDb } from '../src/db.js';
+import { createDb, emptyState } from '../src/db.js';
 
-export const emptyState = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [] });
+export { emptyState };
 
 export function makeDb(startDate = new Date(2026, 11, 20, 8, 0)) {
   let clock = startDate;

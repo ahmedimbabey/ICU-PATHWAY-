@@ -1,5 +1,7 @@
 const STORAGE_KEY = 'hospital-prototype:v1';
 
+export const emptyState = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [] });
+
 export function createDb({ storage, now, seed }) {
   let state;
   let saveError = null;

@@ -1,0 +1,238 @@
+// Deterministic sample data. Everything is built by running domain functions against an
+// in-memory db whose clock is moved forward from 4 days before `now`, so audit, timeline
+// and bundle ticks are consistent. All names are invented. No randomness, no real clock.
+import { createDb, emptyState } from './db.js';
+import { STAFF } from './roles.js';
+import { BUNDLES } from './data/bundles.js';
+import { admitPatient, transferPatient, dischargePatient } from './domain/patients.js';
+import { addNote } from './domain/notes.js';
+import { recordVitals } from './domain/vitals.js';
+import { createOrder, resultLab, reportImaging, replyConsult } from './domain/orders.js';
+import { verifyMed, rejectMed, recordDose } from './domain/pharmacy.js';
+import { startEvent, endEvent, tickItem, windowFor } from './domain/bundles.js';
+import { buildDischargeSummary } from './domain/summary.js';
+
+const H = 3_600_000;
+const MIN = 60_000;
+const staff = id => STAFF.find(s => s.id === id);
+const [DOC, NURSE, PHARM, LAB, RAD, ADMIN] = ['doc-1', 'nur-1', 'pha-1', 'lab-1', 'rad-1', 'adm-1'].map(staff);
+const CONSULTANT = Object.fromEntries(STAFF.filter(s => s.specialty).map(s => [s.specialty, s]));
+const ENDS_ON_MOVE = ['sepsis', 'chest_pain', 'stroke', 'intubated'];
+const FORCED_GAPS = ['falls', 'vap']; // first item of these is missed in the previous and current window
+const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest X-ray in 6 weeks.';
+
+// Order specs. m = minutes after admission (or ago = minutes before now); o = extra fields.
+const lab = (m, panel, v, o) => ({ t: 'lab', m, panel, v, ...o });
+const img = (m, study, ind, rep, o) => ({ t: 'img', m, study, ind, rep, ...o });
+const con = (m, sp, q, rep, o) => ({ t: 'con', m, sp, q, rep, ...o });
+// o: f 'verify' | 'reject' | 'pending'; n doses; ev hours between doses; held (note for the 2nd dose); why (reject reason)
+const med = (m, drug, dose, route, freq, ind, o) => ({ t: 'med', m, drug, dose, route, freq, ind, ...o });
+
+// stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
+// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]. ev = [eventType, minutes after admission, ER tick plan [[item, minutes after event]]].
+const ROWS = [
+  { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
+    v: [118, 86, 50, 24, 93, 38.9, 15, 3, null],
+    adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
+    prog: 'Responding partially to fluids. Awaiting lactate trend and ID advice on antibiotics.', nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
+    ev: [['sepsis', 10, [['lactate', 15], ['cultures', 30], ['antibiotics', 50], ['fluids', 75]]]],
+    ord: [lab(8, 'LACTATE', { lac: 4.1 }, { u: 'stat' }), lab(8, 'CBC', { hb: 11.2, wbc: 18.2, plt: 210 }), lab(8, 'BMP', { na: 133, k: 4.6, cr: 148, urea: 11.2, glu: 12.4 }),
+      med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Sepsis', { n: 1, ev: 24 }),
+      con(0, 'Infectious Diseases', 'Antibiotic choice in sepsis with diabetes?', null, { ago: 60, u: 'urgent' })] },
+  { name: 'Dmitri Valcourt', sex: 'M', age: 59, ago: 150, stays: ['er ER2'], dx: 'Chest pain, rule out acute coronary syndrome', pr: ['Hypertension', 'Smoker'], al: [],
+    v: [96, 150, 92, 18, 96, 36.8, 15, 7, null],
+    adm: 'Central chest pressure radiating to the left arm for 1 hour. ECG shows lateral ST depression. Chest pain pathway started.',
+    prog: 'Pain eased after aspirin. Troponin elevated, cardiology advice requested.', nn: 'ECG done within 10 minutes. Pain score 7 reducing to 3. Remains on monitor.',
+    ev: [['chest_pain', 5, [['i1', 3], ['i2', 8]]]],
+    ord: [lab(6, 'TROPONIN', { trop: 48 }, { u: 'stat' }), img(10, 'Chest X-ray', 'Chest pain', 'No consolidation. Heart size at the upper limit of normal.', { u: 'urgent' }),
+      med(8, 'Aspirin', '300 mg', 'PO', 'once', 'ACS', { n: 1 }), med(0, 'Atorvastatin', '80 mg', 'PO', 'nightly', 'ACS', { f: 'pending', ago: 20 }),
+      con(0, 'Cardiology', 'Troponin rise with ST depression: timing of angiography?', null, { ago: 40, u: 'urgent' })] },
+  { name: 'Ines Marlowe', sex: 'F', age: 25, ago: 70, stays: ['er ER3'], dx: 'Acute severe asthma', pr: ['Asthma'], al: ['Latex'],
+    v: [112, 128, 78, 26, 92, 37.2, 15, 2, null],
+    adm: 'Wheeze and breathlessness for 6 hours, unable to finish sentences. Known asthma. Nebulisers started.',
+    prog: 'Peak flow improving after nebulisers. Gas results reviewed.', nn: 'Nebulised salbutamol given. Speaking in short sentences. Peak flow recorded.',
+    ord: [lab(10, 'ABG', { ph: 7.36, pco2: 5.5, po2: 9.5, hco3: 24 }, { u: 'urgent' }), med(10, 'Salbutamol', '5 mg', 'neb', 'q1h', 'Asthma', { n: 1 }),
+      img(0, 'Chest X-ray', 'Severe asthma, exclude pneumothorax', null, { ago: 20, u: 'urgent' })] },
+  { name: 'Hollis Brandt', sex: 'M', age: 72, h: 26, stays: ['er ER5', 'ward W1 2'], dx: 'Acute decompensated heart failure', pr: ['Heart failure', 'Hypertension', 'Type 2 diabetes'], al: [],
+    v: [92, 128, 76, 22, 92, 36.9, 15, 2, 45],
+    adm: 'Three days of worsening breathlessness and leg swelling. Crackles to the mid zones. Admitted via ER for diuresis.',
+    prog: 'Net negative 1.5 L overnight. Weight down 2 kg. Continue IV furosemide.', nn: 'Urinary catheter in situ for strict fluid balance. Sat out of bed with help.',
+    ev: [['urinary_catheter', 300]],
+    ord: [lab(30, 'BMP', { na: 136, k: 4.1, cr: 118, urea: 9.4, glu: 8.2 }), lab(30, 'CBC', { hb: 12.5, wbc: 8.8, plt: 240 }),
+      img(60, 'Chest X-ray', 'Heart failure', 'Cardiomegaly with upper lobe diversion and small bilateral effusions.'),
+      con(90, 'Cardiology', 'Optimisation of heart failure therapy?', 'Agree with IV diuresis. Start low-dose ACE inhibitor once creatinine is stable. Echocardiogram before discharge.'),
+      med(120, 'Furosemide', '40 mg', 'IV', 'q12h', 'Heart failure', { n: 6, ev: 12, held: 'Systolic BP 88, discussed with doctor' }),
+      med(120, 'Enoxaparin', '40 mg', 'SC', 'daily', 'VTE prophylaxis', { f: 'reject', why: 'Duplicate: prophylactic anticoagulant already on the chart' })] },
+  { name: 'Perdita Wexcombe', sex: 'F', age: 85, h: 50, stays: ['ward W2'], dx: 'Community-acquired pneumonia', pr: ['COPD', 'Atrial fibrillation'], al: [],
+    v: [104, 118, 70, 24, 90, 38.4, 15, 2, null],
+    adm: 'Productive cough, fever and breathlessness for 4 days. Right basal crackles. Started on IV antibiotics.',
+    prog: 'Still febrile but oxygen requirement stable. Continue antibiotics, review CRP tomorrow.', nn: 'Chest physiotherapy done. Poor oral intake, encouraged fluids.',
+    ord: [lab(20, 'CBC', { hb: 11.8, wbc: 15.4, plt: 280 }), lab(20, 'CRP', { crp: 142 }), img(30, 'Chest X-ray', 'Pneumonia', 'Right lower zone consolidation.'),
+      med(40, 'Co-amoxiclav', '1.2 g', 'IV', 'q8h', 'Pneumonia', { n: 8, ev: 8 })] },
+  { name: 'Juniper Cask', sex: 'F', age: 45, h: 60, stays: ['ward W3'], dx: 'Cellulitis of the left leg', pr: ['Obesity'], al: ['Latex'],
+    v: [88, 122, 74, 16, 98, 37.8, 15, 4, null],
+    adm: 'Painful red swelling of the left calf for 3 days with fever. Doppler requested to exclude DVT.',
+    prog: 'Erythema margin marked and not advancing. Doppler negative. Continue flucloxacillin.', nn: 'Leg elevated, marking redrawn. Pain controlled with paracetamol.',
+    ord: [lab(20, 'CBC', { hb: 13.1, wbc: 12.6, plt: 320 }), lab(20, 'CRP', { crp: 64 }), img(30, 'Doppler lower limbs', 'Exclude DVT', 'No deep vein thrombosis in the left leg. Subcutaneous oedema in the calf.'),
+      med(40, 'Flucloxacillin', '1 g', 'IV', 'q6h', 'Cellulitis', { n: 8, ev: 6 }), med(40, 'Paracetamol', '1 g', 'PO', 'q6h', 'Pain', { n: 6, ev: 6, held: 'Patient asleep, deferred' }),
+      lab(0, 'BMP', null, { ago: 25 })] },
+  { name: 'Alaric Dunmore', sex: 'M', age: 63, h: 72, stays: ['ward W4'], dx: 'Acute kidney injury on chronic kidney disease', pr: ['Chronic kidney disease', 'Hypertension'], al: [],
+    v: [82, 150, 92, 18, 96, 36.7, 15, 1, 25],
+    adm: 'Reduced urine output and vomiting for 3 days. Creatinine 310. Fluids started, nephrotoxic drugs held.',
+    prog: 'Urine output improving. Creatinine trending down. Nephrology advice followed.', nn: 'Strict input/output chart started. Oral fluids tolerated.',
+    ord: [lab(20, 'BMP', { na: 138, k: 5.4, cr: 310, urea: 22.1, glu: 6.2 }, { u: 'urgent' }), img(40, 'Ultrasound abdomen', 'AKI', 'Normal sized kidneys, no hydronephrosis.'),
+      con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
+      med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
+  { name: 'Orin Vexley', sex: 'M', age: 67, h: 30, stays: ['er ER4', 'icu ICU1 3'], dx: 'Septic shock, pneumonia', pr: ['COPD', 'Ex-smoker'], al: [],
+    v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18],
+    adm: 'Severe pneumonia with septic shock. Intubated for respiratory failure, central line and noradrenaline started. Transferred from ER.',
+    prog: 'Remains on noradrenaline, lactate improving. Lung protective ventilation. Meropenem continued.', nn: 'Sedation score checked. Oral care and eye care done. Pressure areas intact.',
+    ev: [['intubated', 200], ['central_line', 210]],
+    ord: [lab(10, 'LACTATE', { lac: 5.8 }, { u: 'stat' }), lab(40, 'ABG', { ph: 7.28, pco2: 7.1, po2: 8.4, hco3: 21 }), lab(40, 'CRP', { crp: 260 }), lab(40, 'CBC', { hb: 10.9, wbc: 21.4, plt: 120 }),
+      img(240, 'CT chest', 'Pneumonia, ARDS', 'Dense bilateral consolidation with air bronchograms. No pneumothorax.'),
+      med(200, 'Noradrenaline', '0.1 mcg/kg/min', 'IV', 'infusion', 'Septic shock', { n: 4, ev: 12 }), med(200, 'Meropenem', '1 g', 'IV', 'q8h', 'Septic shock', { n: 8, ev: 8 })] },
+  { name: 'Maribel Tashe', sex: 'F', age: 58, h: 44, stays: ['icu ICU2'], dx: 'Severe sepsis, intra-abdominal source', pr: ['Diverticular disease'], al: ['Penicillin'],
+    v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28],
+    adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line placed. Surgical plan agreed.',
+    prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
+    ev: [['central_line', 30]],
+    ord: [lab(10, 'LACTATE', { lac: 3.2 }, { u: 'stat' }), lab(10, 'BMP', { na: 137, k: 3.9, cr: 132, urea: 10.1, glu: 9.1 }), lab(10, 'CBC', { hb: 10.5, wbc: 19.8, plt: 190 }),
+      img(40, 'CT abdomen/pelvis', 'Peritonitis', 'Sigmoid diverticulitis with a contained perforation and localised collection.', { u: 'stat' }),
+      con(60, 'Infectious Diseases', 'Penicillin allergy: antibiotic options for intra-abdominal sepsis?', 'Avoid penicillins. Use meropenem with metronidazole and review cultures at 48 hours.'),
+      med(60, 'Hydrocortisone', '50 mg', 'IV', 'q6h', 'Vasopressor-dependent shock', { n: 8, ev: 6 }),
+      med(0, 'Piperacillin-tazobactam', '4.5 g', 'IV', 'q8h', 'Intra-abdominal sepsis', { f: 'pending', ago: 40, u: 'urgent' })] },
+  { name: 'Tobias Ancrum', sex: 'M', age: 79, h: 60, stays: ['icu ICU3'], dx: 'Acute respiratory distress syndrome after surgery', pr: ['Hypertension', 'Hip replacement'], al: [],
+    v: [98, 104, 62, 22, 91, 37.9, 9, 0, 35],
+    adm: 'Post-operative ARDS after bowel resection. Intubated and ventilated, central line in place.',
+    prog: 'Prone positioning tolerated. Oxygenation improved. Plan to reduce sedation tomorrow.', nn: 'Turned two-hourly, cuff pressure checked. Sedation holiday not yet possible.',
+    ev: [['intubated', 20], ['central_line', 40]],
+    ord: [lab(10, 'ABG', { ph: 7.31, pco2: 6.8, po2: 7.9, hco3: 24 }, { u: 'urgent' }), lab(10, 'CBC', { hb: 9.8, wbc: 13.5, plt: 180 }), img(30, 'Chest X-ray', 'ARDS', 'Bilateral diffuse infiltrates. Endotracheal tube and central line in good position.'),
+      med(40, 'Fentanyl', '50 mcg/h', 'IV', 'infusion', 'Sedation', { n: 6, ev: 8 }), med(40, 'Pantoprazole', '40 mg', 'IV', 'daily', 'Stress ulcer prophylaxis', { n: 3, ev: 24 }),
+      img(0, 'Echocardiogram', 'ARDS, assess right heart', null, { ago: 90 })] },
+  { name: 'Lysandra Pell', sex: 'F', age: 34, h: 70, stays: ['icu ICU4'], dx: 'Diabetic ketoacidosis', pr: ['Type 1 diabetes'], al: [],
+    v: [112, 100, 62, 26, 98, 37.0, 15, 3, 40],
+    adm: 'Vomiting and abdominal pain for 2 days, missed insulin. Glucose 28, pH 7.12. Insulin infusion started.',
+    prog: 'Ketones falling, pH 7.28. Continue insulin infusion and potassium replacement.', nn: 'Hourly glucose and ketones. Fluid balance chart running.',
+    ord: [lab(10, 'BMP', { na: 131, k: 5.6, cr: 98, urea: 8.9, glu: 28.4 }, { u: 'stat' }), lab(10, 'ABG', { ph: 7.12, pco2: 3.1, po2: 12.5, hco3: 9 }, { u: 'stat' }),
+      med(20, 'Insulin', '0.1 units/kg/h', 'IV', 'infusion', 'DKA', { n: 4, ev: 6 }), med(20, 'Potassium chloride', '20 mmol', 'IV', 'q6h', 'DKA', { n: 3, ev: 6 })] },
+  { name: 'Wendell Fairbank', sex: 'M', age: 56, h: 0, out: 68, stays: ['er ER4', 'icu ICU2 4', 'ward W4 32'], dx: 'Community-acquired pneumonia with sepsis', pr: ['Hypertension'], al: [],
+    v: [96, 118, 70, 18, 96, 37.2, 15, 1, 55],
+    adm: 'Fever, productive cough and hypotension. Sepsis pathway started in ER, transferred to ICU for vasopressor support.',
+    prog: 'Off vasopressors, afebrile. Moved to the ward. Completing oral antibiotics before discharge.', nn: 'Mobilising independently. Observations stable. Discharge teaching completed.',
+    ev: [['sepsis', 10, [['lactate', 15], ['cultures', 25], ['antibiotics', 40], ['fluids', 50], ['vasopressors', 58]]], ['central_line', 260]],
+    ord: [lab(8, 'LACTATE', { lac: 3.6 }, { u: 'stat' }), lab(8, 'CBC', { hb: 13.4, wbc: 17.9, plt: 230 }), lab(60, 'CRP', { crp: 188 }), img(30, 'Chest X-ray', 'Pneumonia', 'Left lower lobe consolidation.'),
+      con(120, 'Infectious Diseases', 'Duration of antibiotics?', 'Seven days total. Switch to oral amoxicillin once afebrile for 48 hours.'),
+      med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Pneumonia', { n: 4, ev: 24 })] },
+];
+
+const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+const round1 = x => Math.round(x * 10) / 10;
+// Small deterministic wobble so successive readings differ.
+const vitalsAt = (v, n) => {
+  const d = [0, 2, -1, 3, -2, 1][n % 6];
+  const [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo] = v;
+  return { hr: hr + d, sbp: sbp + 2 * d, dbp: dbp + d, rr: rr + (d > 1 ? 1 : 0), spo2: Math.min(100, spo2 + (d < 0 ? -1 : 0)), temp: round1(temp + d / 10), gcs, pain, uo: uo === null ? null : uo + d };
+};
+
+export function buildSeed(now) {
+  const nowMs = now.getTime();
+  const hourStart = new Date(now);
+  hourStart.setMinutes(0, 0, 0);
+  const startMs = hourStart.getTime() - 96 * H;
+  let clock = new Date(startMs);
+  const db = createDb({ storage: null, now: () => clock, seed: emptyState });
+
+  const plan = [];
+  const at = (t, fn) => plan.push({ t, seq: plan.length, fn });
+
+  for (const s of ROWS) {
+    const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
+    const end = s.out != null ? startMs + s.out * H : Infinity;
+    const id = { value: null };
+    const when = m => t0 + m * MIN;
+    const sched = (t, fn) => { if (t < end && t <= nowMs) at(t, fn); };
+    const [first, ...moves] = s.stays.map(x => x.split(' '));
+
+    at(t0, () => {
+      id.value = admitPatient(db, ADMIN, {
+        name: s.name, sex: s.sex, dob: `${now.getFullYear() - s.age}-01-15`, diagnosis: s.dx, attending: DOC.name,
+        unit: first[0], bed: first[1], allergies: s.al, problems: s.pr,
+      }).id;
+    });
+    let tm = t0;
+    for (const [unit, bed, hours] of moves) {
+      tm += Number(hours) * H;
+      sched(tm, () => {
+        for (const e of db.state.events.filter(x => x.patientId === id.value && x.endedAt === null && ENDS_ON_MOVE.includes(x.type))) endEvent(db, NURSE, e.id);
+        transferPatient(db, DOC, id.value, { unit, bed });
+      });
+    }
+
+    sched(when(15), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
+    sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
+    sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
+    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, vitalsAt(s.v, n)));
+
+    for (const [type, m, ticks = []] of s.ev ?? []) {
+      sched(when(m), () => startEvent(db, NURSE, id.value, type));
+      for (const [item, dm] of ticks) {
+        sched(when(m + dm), () => {
+          const inst = db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null && BUNDLES.find(b => b.id === i.bundleId)?.trigger.event === type);
+          tickItem(db, NURSE, inst.id, item);
+        });
+      }
+    }
+
+    for (const o of s.ord) {
+      const t = o.ago != null ? nowMs - o.ago * MIN : when(o.m);
+      const ref = { id: null };
+      const details = { lab: { panel: o.panel }, img: { study: o.study, indication: o.ind }, con: { specialty: o.sp, question: o.q },
+        med: { drug: o.drug, dose: o.dose, route: o.route, frequency: o.freq, indication: o.ind } }[o.t];
+      sched(t, () => { ref.id = createOrder(db, DOC, id.value, { type: { img: 'imaging', con: 'consult' }[o.t] ?? o.t, urgency: o.u ?? 'routine', details }).id; });
+      if (o.t === 'lab' && o.v) sched(t + 40 * MIN, () => resultLab(db, LAB, ref.id, o.v));
+      if (o.t === 'img' && o.rep) sched(t + 50 * MIN, () => reportImaging(db, RAD, ref.id, o.rep));
+      if (o.t === 'con' && o.rep) sched(t + 90 * MIN, () => replyConsult(db, CONSULTANT[o.sp], ref.id, o.rep));
+      if (o.t === 'med' && o.f === 'reject') sched(t + 25 * MIN, () => rejectMed(db, PHARM, ref.id, o.why));
+      if (o.t === 'med' && o.f !== 'pending' && o.f !== 'reject') {
+        sched(t + 20 * MIN, () => verifyMed(db, PHARM, ref.id));
+        for (let j = 0; j < (o.n ?? 6); j++) {
+          sched(t + 45 * MIN + j * (o.ev ?? 8) * H, () => recordDose(db, NURSE, ref.id, j === 1 && o.held ? { outcome: 'held', note: o.held } : { outcome: 'given' }));
+        }
+      }
+    }
+
+    if (s.out != null) {
+      at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));
+    }
+  }
+
+  // Hourly nursing round: tick bundle items a little into each window. A hashed few are never done,
+  // and FORCED_GAPS guarantees some overdue items at `now` whatever the clock.
+  const nursingRound = () => {
+    const t = clock.getTime();
+    for (const inst of db.state.bundleInstances.filter(i => i.endedAt === null)) {
+      const bundle = BUNDLES.find(b => b.id === inst.bundleId);
+      if (!bundle || bundle.units.includes('er')) continue;
+      const w = windowFor(bundle, inst, clock);
+      const open = Math.max(w.start.getTime(), Date.parse(inst.startedAt));
+      const cur = windowFor(bundle, inst, now);
+      const prev = bundle.frequency === 'once' ? cur : windowFor(bundle, inst, new Date(cur.start.getTime() - 1));
+      bundle.items.forEach((item, k) => {
+        if (t < open + (1 + k) * H || (bundle.frequency === 'once' && t > w.end.getTime())) return;
+        if (FORCED_GAPS.includes(bundle.id) && k === 0 && w.start.getTime() >= prev.start.getTime()) return;
+        if (hash(`${inst.id}|${item.id}|${w.start.getTime()}`) % 12 === 0) return;
+        if (db.state.ticks.some(x => x.instanceId === inst.id && x.itemId === item.id && x.windowStart === w.start.toISOString())) return;
+        tickItem(db, NURSE, inst.id, item.id);
+      });
+    }
+  };
+  for (let t = startMs; t <= nowMs; t += H) at(t, nursingRound);
+  at(nowMs, nursingRound);
+
+  plan.sort((a, b) => a.t - b.t || a.seq - b.seq);
+  for (const step of plan) {
+    clock = new Date(step.t);
+    step.fn();
+  }
+  return db.state;
+}
