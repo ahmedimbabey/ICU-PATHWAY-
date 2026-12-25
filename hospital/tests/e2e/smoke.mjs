@@ -421,6 +421,42 @@ export const STEPS = [
     check(await cards.first().locator('input[name=concerns]').inputValue() === 'Watch lactate', 'concern not prefilled');
     check(/Saved by Nurse Brindle Fenn at \d\d:\d\d/.test(await cards.first().innerText()), 'saved-by line missing');
     check(await cards.nth(1).locator('input[name=concerns]').inputValue() === 'not yet saved', 'unsaved text on another card was lost');
+    // Saving a page rendered in the previous shift: nothing is filed and the typed text is kept.
+    const saved = () => page.evaluate(() => window.__hospital.db.state.handoverNotes.length);
+    const notes = await saved();
+    await page.evaluate(() => {
+      const { db } = window.__hospital;
+      window.__now = db.now;
+      db.now = () => new Date(Date.now() + 12 * 3600_000);
+    });
+    await cards.first().locator('input[name=concerns]').fill('typed before the change');
+    await cards.first().locator('button:has-text("Save")').click();
+    await page.waitForSelector('article.handover-card [role="status"]');
+    check(await cards.first().locator('[role="status"]').innerText() === 'The shift has changed — check the concerns before saving.', 'shift-change status');
+    check(await saved() === notes, 'stale shift save was filed');
+    check(await cards.first().locator('input[name=concerns]').inputValue() === 'typed before the change', 'typed text lost on shift change');
+    check(await cards.nth(1).locator('input[name=concerns]').inputValue() === 'not yet saved', 'other unsaved text lost on shift change');
+    // Back in the first shift, which has a saved line: that line is shown and the typed text is not lost.
+    await page.evaluate(() => { window.__hospital.db.now = window.__now; });
+    await cards.first().locator('input[name=concerns]').fill('typed after the change');
+    await cards.first().locator('button:has-text("Save")').click();
+    await page.waitForSelector('article.handover-card:has-text("Not saved: typed after the change")');
+    check(await cards.first().locator('input[name=concerns]').inputValue() === 'Watch lactate', 'saved line hidden by typed text');
+    check(await saved() === notes, 'stale shift save was filed');
+    // Addenda are labelled, and do not replace this shift's note.
+    await page.evaluate(async () => {
+      const { addNote, addAddendum } = await import('/hospital/src/domain/notes.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      const { db } = window.__hospital;
+      const nurse = STAFF.find(s => s.id === 'nur-1');
+      const id = document.querySelector('article.handover-card').dataset.patient;
+      const note = addNote(db, nurse, id, { kind: 'nursing', type: 'shift', text: 'Smoke shift note' });
+      addAddendum(db, nurse, note.id, 'Smoke late entry');
+    });
+    await page.click('nav.tabs a:text-is("Ward")');
+    await page.click('nav.tabs a:text-is("ICU")');
+    await page.waitForSelector('article.handover-card:has-text("Smoke shift note")');
+    check((await cards.first().innerText()).includes('Addendum: Smoke late entry'), 'addendum not labelled');
     await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
     check(!(await page.locator('#topbar').isVisible()), 'top bar printed');
     check(await page.locator('#app button:visible, #app input:visible, #app .tabs:visible').count() === 0, 'controls printed');

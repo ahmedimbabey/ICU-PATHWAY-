@@ -10,11 +10,15 @@ import { abnormalLabs, firstLine, OPEN } from './summary.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
+export const SHIFT_CHANGED = 'The shift has changed — check the concerns before saving.';
+
 const copyNote = n => (n ? { ...n, author: { ...n.author } } : null);
 
-export function saveHandoverNote(db, actor, patientId, text) {
+// expectedShiftStart: the shift the writer was looking at; the save is refused if it has since ended.
+export function saveHandoverNote(db, actor, patientId, text, expectedShiftStart) {
   assertCan(actor, 'handover');
   guardActive(getPatient(db, patientId));
+  if (expectedShiftStart && expectedShiftStart.getTime() !== shiftWindow(db.now()).start.getTime()) throw new Error(SHIFT_CHANGED);
   const id = db.commit(actor, 'handoverNote', patientId, 'Handover concerns updated', st => {
     const note = {
       id: db.id('h'),
@@ -36,9 +40,12 @@ function card(db, patient, shift, now) {
   const byTime = key => (a, b) => Date.parse(a[key]) - Date.parse(b[key]);
 
   const vitals = vitalsFor(db, pid).at(-1) ?? null;
+  // The shift's latest note, plus the latest addendum signed since it (to any note), kept apart so neither hides the other.
   const lastNote = kind => {
-    const note = db.state.notes.filter(n => n.patientId === pid && n.kind === kind && inShift(n.signedAt)).sort(byTime('signedAt')).at(-1);
-    return note ? firstLine(note.text) : null;
+    const signed = db.state.notes.filter(n => n.patientId === pid && n.kind === kind && inShift(n.signedAt)).sort(byTime('signedAt'));
+    const note = signed.findLast(n => n.parentId === null);
+    const addendum = signed.findLast(n => n.parentId !== null && (!note || Date.parse(n.signedAt) >= Date.parse(note.signedAt)));
+    return { note: note ? firstLine(note.text) : null, addendum: addendum ? firstLine(addendum.text) : null };
   };
   const drug = orderId => db.state.orders.find(o => o.id === orderId)?.details.drug ?? 'Unknown drug';
 

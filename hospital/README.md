@@ -63,9 +63,9 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 
 Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
 
-There is one card per active patient in bed order: bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), and a **Concerns / plan** line.
+There is one card per active patient in bed order: bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
 
-The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page.
+The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. A page opened in one shift cannot save into the next: it reloads and asks you to check first. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page.
 
 Loading this version replaces data saved by the previous version with fresh demo data.
 

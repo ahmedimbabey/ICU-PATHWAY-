@@ -1,7 +1,7 @@
 // Shift handover page: one card per active patient in the unit, printable.
 import { el, fmtDateTime, fmtShortTime, ageYears, hhmm, showError } from './dom.js';
 import { can } from '../roles.js';
-import { handoverFor, saveHandoverNote } from '../domain/handover.js';
+import { handoverFor, saveHandoverNote, SHIFT_CHANGED } from '../domain/handover.js';
 import { NEWS2_BANDS } from '../domain/news2.js';
 import { UNIT_LABELS, news2Chip } from './board.js';
 import { TRENDS } from './chart.js';
@@ -27,7 +27,7 @@ export function handoverView(ctx, root, { unit }) {
     el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Handover units' } }, ...Object.entries(TAB_LABELS).map(([u, label]) =>
       el('a', { cls: 'tab', text: label, attrs: { href: `#/handover/${u}`, ...(u === unit ? { 'aria-current': 'page' } : {}) } }))));
   if (!patients.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
-  for (const c of patients) root.append(handoverCard(ctx, root, c, now));
+  for (const c of patients) root.append(handoverCard(ctx, root, c, shift, now));
 }
 
 function field(title, ...content) {
@@ -51,7 +51,14 @@ function news2Field(latest, now) {
     latest.newerIncompleteAt ? el('span', { cls: 'muted', text: `Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}` }) : null));
 }
 
-function handoverCard(ctx, root, c, now) {
+// The shift's note (or None), and on its own line any addendum signed since.
+function noteField(title, { note, addendum }) {
+  return field(title,
+    el('p', { text: note ?? 'None' }),
+    addendum === null ? null : el('p', { text: `Addendum: ${addendum}` }));
+}
+
+function handoverCard(ctx, root, c, shift, now) {
   const p = c.patient;
   return el('article', { cls: 'card handover-card', attrs: { 'data-patient': p.id } },
     el('h2', {}, `${c.bed} · `, el('a', { text: p.name, attrs: { href: `#/patient/${encodeURIComponent(p.id)}/overview` } })),
@@ -66,12 +73,12 @@ function handoverCard(ctx, root, c, now) {
     list('Doses this shift', c.doses.map(d => `${hhmm(d.at)} ${d.drug} — ${d.outcome}${d.note ? `: ${d.note}` : ''}`)),
     list('Pending orders and consults', c.pendingOrders),
     list('Bundle items due or overdue', c.bundleItems.map(i => `${i.state}: ${i.item} (${i.bundle})`)),
-    field('Latest nursing note this shift', el('p', { text: c.lastNotes.nursing ?? 'None' })),
-    field('Latest doctor note this shift', el('p', { text: c.lastNotes.doctor ?? 'None' })),
-    concernsForm(ctx, root, c, now));
+    noteField('Latest nursing note this shift', c.lastNotes.nursing),
+    noteField('Latest doctor note this shift', c.lastNotes.doctor),
+    concernsForm(ctx, root, c, shift));
 }
 
-function concernsForm(ctx, root, c, now) {
+function concernsForm(ctx, root, c, shift) {
   const id = `concerns-${c.patient.id}`;
   const text = c.concerns?.text ?? '';
   const input = el('input', { attrs: { id, type: 'text', name: 'concerns', autocomplete: 'off' } });
@@ -83,15 +90,31 @@ function concernsForm(ctx, root, c, now) {
     el('button', { cls: 'btn small', text: 'Save', attrs: { type: 'submit' } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
-    try { saveHandoverNote(ctx.db, ctx.actor, c.patient.id, input.value); } catch (err) { showError(form, err); return; }
-    // Re-rendering rebuilds every card, so carry over what is typed but not yet saved on the others.
-    const unsaved = [...root.querySelectorAll('input[name=concerns]')]
-      .filter(i => i !== input && i.value !== i.defaultValue).map(i => [i.id, i.value]);
-    ctx.rerender();
-    for (const [other, value] of unsaved) {
-      const node = document.getElementById(other);
-      if (node) node.value = value;
+    let stale = false;
+    try {
+      saveHandoverNote(ctx.db, ctx.actor, c.patient.id, input.value, shift.start);
+    } catch (err) {
+      if (err.message !== SHIFT_CHANGED) { showError(form, err); return; }
+      stale = true;
     }
+    rerenderKeeping(ctx, root, stale ? null : input);
+    if (!stale) return;
+    const card = document.getElementById(id)?.form;
+    (card ?? root).prepend(el('p', { cls: 'alert', text: SHIFT_CHANGED, attrs: { role: 'status' } }));
   });
   return form;
+}
+
+// Re-rendering rebuilds every card, so carry over what is typed but not yet saved (except in `savedInput`).
+function rerenderKeeping(ctx, root, savedInput) {
+  const unsaved = [...root.querySelectorAll('input[name=concerns]')]
+    .filter(i => i !== savedInput && i.value !== i.defaultValue).map(i => [i.id, i.value]);
+  ctx.rerender();
+  for (const [id, value] of unsaved) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    // A line saved by someone else stays in view; the typed text is listed beside it, not over it.
+    if (node.defaultValue && node.defaultValue !== value) node.after(el('p', { cls: 'muted', text: `Not saved: ${value}` }));
+    else node.value = value;
+  }
 }
