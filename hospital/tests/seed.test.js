@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createDb } from '../src/db.js';
 import { buildSeed } from '../src/seed.js';
 import { listStaff, signIn } from '../src/domain/staff.js';
-import { listUnit } from '../src/domain/patients.js';
+import { listUnit, currentStay } from '../src/domain/patients.js';
+import { erStatus, sepsisScreen } from '../src/domain/er.js';
 import { queue } from '../src/domain/orders.js';
 import { bundleStatus } from '../src/domain/bundles.js';
 import { compliance } from '../src/domain/compliance.js';
@@ -16,15 +17,16 @@ import { rateHistory, infusionsFor } from '../src/domain/infusions.js';
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
 
-test('seed: 11 active patients (er 3, ward 4, icu 4) and 1 discharged', () => {
+test('seed: 16 active patients (er 8, ward 4, icu 4) and 1 discharged', () => {
   for (const now of NOWS) {
     const db = dbAt(now);
-    assert.deepEqual(['er', 'ward', 'icu'].map(u => listUnit(db, u).length), [3, 4, 4]);
+    assert.deepEqual(['er', 'ward', 'icu'].map(u => listUnit(db, u).length), [8, 4, 4]);
     assert.equal(listUnit(db, 'discharged').length, 1);
     const d = listUnit(db, 'discharged')[0];
     assert.deepEqual(d.stays.map(s => s.unit), ['er', 'icu', 'ward']);
     const beds = listUnit(db, 'er').map(p => p.stays.at(-1).bed);
-    assert.deepEqual(beds, ['ER1', 'ER2', 'ER3']);
+    // ER5 and ER6 stay free.
+    assert.deepEqual(beds, ['ER1', 'ER2', 'ER3', 'ER4', null, null, null, null]);
   }
 });
 
@@ -57,8 +59,9 @@ test('seed: is deterministic for a fixed now (JSON equal across two calls)', () 
 test('seed: audit has an entry for every patient admission, nothing is dated after now', () => {
   const now = NOWS[0];
   const s = buildSeed(now);
-  const admits = s.audit.filter(a => a.action === 'admit').map(a => a.patientId);
-  assert.deepEqual(admits.sort(), s.patients.map(p => p.id).sort());
+  // ER arrivals are registered by triage rather than admitted.
+  const registered = new Set(s.audit.filter(a => a.action === 'admit' || a.action === 'triage').map(a => a.patientId));
+  assert.deepEqual([...registered].sort(), s.patients.map(p => p.id).sort());
   assert.ok(s.audit.every(a => Date.parse(a.at) <= now.getTime()));
 });
 
@@ -66,7 +69,9 @@ test('seed: each active patient has notes, vitals and a resulted lab; seeding is
   const t = performance.now();
   const s = buildSeed(NOWS[0]);
   assert.ok(performance.now() - t < 3000);
-  for (const p of s.patients.filter(x => !x.dischargedAt)) {
+  // Fresh ER arrivals (registered by triage, never admitted) have no notes or results yet.
+  const admitted = new Set(s.audit.filter(a => a.action === 'admit').map(a => a.patientId));
+  for (const p of s.patients.filter(x => !x.dischargedAt && admitted.has(x.id))) {
     const kinds = new Set(s.notes.filter(n => n.patientId === p.id).map(n => `${n.kind}/${n.type}`));
     for (const k of ['doctor/admission', 'doctor/progress', 'nursing/shift']) assert.ok(kinds.has(k), `${p.name} ${k}`);
     assert.ok(s.vitals.some(v => v.patientId === p.id));
@@ -93,10 +98,10 @@ test('seed: does not throw when bundle definitions are edited or removed', () =>
     BUNDLES.find(b => b.id === 'sepsis-hour1').items[0].id = 'renamed';
     EVENT_TYPES.splice(EVENT_TYPES.findIndex(e => e.id === 'chest_pain'), 1);
     const s = buildSeed(NOWS[0]);
-    assert.equal(s.patients.filter(p => !p.dischargedAt).length, 11);
+    assert.equal(s.patients.filter(p => !p.dischargedAt).length, 16);
     assert.equal(s.patients.filter(p => p.dischargedAt).length, 1);
     BUNDLES.length = 0; EVENT_TYPES.length = 0;
-    assert.equal(buildSeed(NOWS[0]).patients.length, 12);
+    assert.equal(buildSeed(NOWS[0]).patients.length, 17);
   } finally {
     BUNDLES.splice(0, BUNDLES.length, ...bundles);
     EVENT_TYPES.splice(0, EVENT_TYPES.length, ...events);
@@ -160,5 +165,30 @@ test('seed has ICU data', () => {
     assert.ok(devices.every(d => d.site), 'site missing');
     assert.ok(devices.some(d => d.review), 'nothing due for review');
     assert.ok(devices.some(d => d.type === 'urinary_catheter' && d.review));
+  }
+});
+
+test('seed has ER data', () => {
+  // The last is soon after midnight, when arrivals fall on the previous day.
+  for (const now of [...NOWS, new Date(2026, 11, 21, 0, 10)]) {
+    const db = dbAt(now);
+    const er = listUnit(db, 'er').map(p => ({ p, s: erStatus(p, now) }));
+    assert.ok(er.length >= 6);
+    assert.ok(er.every(x => x.s), 'every seeded ER patient is triaged');
+    assert.deepEqual([...new Set(er.map(x => x.s.level))].sort(), [1, 2, 3, 4, 5]);
+    assert.ok(er.filter(x => currentStay(x.p).bed === null).length >= 2, 'waiting');
+    assert.ok(er.some(x => !x.s.seen && x.s.waitedMin > x.s.info.targetMin), 'overdue to be seen');
+    assert.ok(er.some(x => x.s.seen && x.s.decision?.kind === 'home'), 'going home');
+    assert.ok(er.some(x => x.s.boarding === 'icu' && x.s.boardingMin > 60), 'boarding for ICU');
+    assert.ok(er.some(x => x.p.er.suspectedInfection && sepsisScreen(db, x.p, now).result === 'positive'), 'positive screen');
+    assert.ok(er.some(x => x.p.er.unidentified && x.p.dob === null), 'unidentified');
+
+    // Patients who came through the ER keep the finished visit.
+    const moved = db.state.patients.filter(p => currentStay(p)?.unit !== 'er' && p.stays.some(s => s.unit === 'er'));
+    assert.equal(moved.length, 3);
+    for (const p of moved) {
+      assert.equal(p.er.leftAt, p.stays.find(s => s.unit === 'er').to, p.name);
+      assert.ok(p.er.seenAt && p.er.decision, p.name);
+    }
   }
 });

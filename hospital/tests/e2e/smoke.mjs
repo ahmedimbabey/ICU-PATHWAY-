@@ -284,7 +284,7 @@ export const STEPS = [
     await page.fill('#a-diagnosis', 'Fever');
     await page.selectOption('#a-unit', 'er');
     const beds = await page.locator('#a-bed option').allInnerTexts();
-    check(beds.join(',') === 'ER4,ER5,ER6', `expected free beds ER4-ER6 only, got ${beds}`);
+    check(beds.join(',') === 'ER5,ER6', `expected free beds ER5-ER6 only, got ${beds}`);
     await page.selectOption('#a-bed', 'ER6');
     await page.click('button:has-text("Admit")');
     await page.waitForSelector('[data-testid="chart-header"]');
@@ -898,6 +898,80 @@ export const STEPS = [
     await identity.locator('button:text-is("Save identity")').click();
     await header.locator('h1:text-is("Ward Found")').waitFor();
     check(await identity.count() === 0, 'Update identity still offered once identified');
+  }],
+  ['ER board sorts by urgency and shows summary', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForFunction(() => !window.__hospital.db.state.patients.some(p => p.name === 'Test Arrival'));
+    await page.goto(URL_ + '#/unit/er');
+    await page.waitForSelector('table.er-board tbody tr');
+    const heads = (await page.locator('table.board thead th').allTextContents()).join(',');
+    check(heads === 'CTAS,Bed,Name,Complaint,Arrived,Seen,In ER,NEWS2,Disposition,Alerts', `ER heads: ${heads}`);
+    const summary = await page.locator('[data-testid="er-summary"]').innerText();
+    check(/^Waiting 4 · Not seen 3 · Boarding 1 · Longest stay 5 h \d\d$/.test(summary), `summary: ${summary}`);
+    const names = () => page.locator('table.board tbody td.name').allInnerTexts();
+    // Not seen by CTAS level, then the rest by arrival.
+    const seeded = await names();
+    check(seeded.join() === 'Corin Ashgrove,Mirela Stroud,Jasper Quillon,Rosalind Heskett,Dmitri Valcourt,Elowen Priddy,Ines Marlowe,Unknown patient 1',
+      `order: ${seeded}`);
+    const cell = (name, label) => page.locator(`table.board tbody tr:has-text("${name}") td[data-label="${label}"]`);
+    check(await cell('Corin Ashgrove', 'Bed').innerText() === 'Waiting', 'waiting bed');
+    check((await cell('Corin Ashgrove', 'Alerts').innerText()).includes('Sepsis screen +'), 'no sepsis chip');
+    check(/^Not seen 5\d\/30 min$/.test(await cell('Mirela Stroud', 'Seen').locator('.er-red').innerText()), 'overdue wait not red');
+    check(/^Awaiting ICU bed · 1 h 3\d$/.test(await cell('Rosalind Heskett', 'Disposition').innerText()), 'boarding text');
+    check(/^5 h 0\d$/.test(await cell('Rosalind Heskett', 'In ER').locator('.er-amber').innerText()), 'long stay not amber');
+    check(await cell('Elowen Priddy', 'Disposition').innerText() === 'Home', 'home decision');
+    check(/^✓ /.test(await cell('Elowen Priddy', 'Seen').innerText()), 'seen mark');
+    check(/ · 2\d min$/.test(await cell('Unknown patient 1', 'Arrived').innerText()), 'arrived text');
+
+    // Fresh arrivals take their places; an untriaged admission goes last.
+    await page.goto(URL_ + '#/unit/ward');
+    await page.evaluate(async () => {
+      const { triagePatient } = await import('/hospital/src/domain/er.js');
+      const { admitPatient } = await import('/hospital/src/domain/patients.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      const { db } = window.__hospital;
+      const nurse = STAFF.find(s => s.id === 'nur-1');
+      for (const [name, level] of [['Fresh Three', 3], ['Fresh One', 1]]) {
+        triagePatient(db, nurse, {
+          name, level, sex: 'Female', dob: '1980-01-01', arrivalMode: 'Walk-in', complaint: 'Syncope', arrivedAt: db.now().toISOString(),
+        });
+      }
+      admitPatient(db, STAFF.find(s => s.id === 'adm-1'), {
+        name: 'Untriaged Board', sex: 'Male', dob: '1970-01-01', diagnosis: 'Test', attending: 'Dr. Aldous Quill', unit: 'er', bed: 'ER5',
+      });
+    });
+    await page.goto(URL_ + '#/unit/er');
+    await page.waitForSelector('table.er-board tbody tr');
+    const after = await names();
+    check(after.slice(0, 5).join() === 'Fresh One,Corin Ashgrove,Mirela Stroud,Fresh Three,Jasper Quillon', `order after arrivals: ${after}`);
+    check(after.at(-1) === 'Untriaged Board', `untriaged not last: ${after}`);
+    check(await cell('Untriaged Board', 'CTAS').innerText() === 'Not triaged', 'untriaged label');
+
+    // Left without being seen is labelled on the Discharged list.
+    await page.evaluate(async () => {
+      const { leaveWithoutBeingSeen } = await import('/hospital/src/domain/er.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      const { db } = window.__hospital;
+      leaveWithoutBeingSeen(db, STAFF.find(s => s.id === 'nur-1'), db.state.patients.find(p => p.name === 'Fresh Three').id);
+    });
+    await page.goto(URL_ + '#/unit/discharged');
+    await page.waitForSelector('table.board tbody tr:has-text("Fresh Three")');
+    check((await cell('Fresh Three', 'Discharged').innerText()).includes('Left without being seen'), 'lwbs not labelled');
+    check(!(await cell('Wendell Fairbank', 'Discharged').innerText()).includes('Left without'), 'discharge labelled lwbs');
+
+    await page.goto(URL_ + '#/handover/er');
+    await page.waitForSelector('.handover-card');
+    const block = name => page.locator(`.handover-card:has(h2:has-text("${name}")) .handover-er`);
+    const boarding = await block('Rosalind Heskett').innerText();
+    check(['CTAS 2 · Emergent', 'In ER 5 h', 'Seen ', 'Awaiting ICU bed', 'Sepsis screen positive'].every(t => boarding.includes(t)), `ER block: ${boarding}`);
+    check(/Not seen \d+\/15 min/.test(await block('Corin Ashgrove').innerText()), 'not seen missing');
+    check((await block('Untriaged Board').innerText()).includes('Not triaged'), 'untriaged block');
+    await page.goto(URL_ + '#/handover/ward');
+    await page.waitForSelector('.handover-card');
+    check(await page.locator('.handover-er').count() === 0, 'ward card has an ER block');
   }],
 ];
 

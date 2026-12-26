@@ -248,6 +248,12 @@ function waitFlag(info, waitedMin) {
 
 const losFlag = min => (min >= LOS_RED_MIN ? 'red' : min >= LOS_AMBER_MIN ? 'amber' : 'ok');
 
+// Time in the ER so far, for anyone there: from arrival if triaged, else from when the ER stay began.
+export function timeInEr(patient, now) {
+  const losMin = minutesBetween(patient.er?.arrivedAt ?? erStayStart(patient), now);
+  return { losMin, losFlag: losFlag(losMin) };
+}
+
 // null unless the patient is in the ER with a triage record. waitedMin stops at the time seen.
 export function erStatus(patient, now) {
   const er = patient.er;

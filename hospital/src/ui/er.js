@@ -1,4 +1,4 @@
-// Emergency department: the CTAS chip, the triage form, and the chart's ER line and panel.
+// Emergency department: the CTAS chip and status wording, the triage form, and the chart's ER line and panel.
 import { el, showError, runAction, inputValue, fmtShortTime, two } from './dom.js';
 import { can } from '../roles.js';
 import { freeBeds } from './beds.js';
@@ -22,6 +22,20 @@ export function ctasChip(level) {
 
 // `52 min`, or `1 h 05` from an hour.
 export const duration = min => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${two(min % 60)}`);
+
+// Text highlighted when an ER flag is amber or red.
+export const flagged = (flag, text) => el('span', { cls: flag === 'amber' || flag === 'red' ? `er-${flag}` : '', text });
+
+// The ward or ICU bed the patient is waiting for, else a decision to go home; null with no decision.
+export function dispositionText(status) {
+  if (status.boarding) return `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed ${duration(status.boardingMin)}`;
+  return status.decision ? 'Discharge home' : null;
+}
+
+export function sepsisText(screen) {
+  const scores = [['qSOFA', screen.qsofa], ['NEWS2', screen.news2]].filter(([, v]) => v !== null).map(([k, v]) => `${k} ${v}`);
+  return `Sepsis screen positive (${scores.join(', ')})`;
+}
 
 const inEr = p => !p.dischargedAt && currentStay(p)?.unit === 'er';
 
@@ -132,7 +146,7 @@ export function erHeader(ctx, p) {
   const now = db.now();
   const status = erStatus(p, now);
   const parts = [];
-  const part = (text, flag) => el('span', { cls: flag === 'amber' || flag === 'red' ? `er-${flag}` : '', text });
+  const part = (text, flag) => flagged(flag, text);
   if (!status) parts.push(part('Not triaged'));
   else {
     parts.push(ctasChip(status.level), part(`Arrived ${fmtShortTime(status.arrivedAt, now)} (${duration(status.losMin)})`));
@@ -140,8 +154,8 @@ export function erHeader(ctx, p) {
       ? part(`Seen ${fmtShortTime(status.seenAt, now)} by ${status.seenBy.name}`)
       : part(`Not seen ${status.waitedMin}/${status.info.targetMin} min`, status.waitFlag));
     parts.push(part(`In ER ${duration(status.losMin)}`, status.losFlag));
-    if (status.boarding) parts.push(part(`Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed ${duration(status.boardingMin)}`));
-    else if (status.decision) parts.push(part('Discharge home'));
+    const disposition = dispositionText(status);
+    if (disposition) parts.push(part(disposition));
   }
   const line = el('div', { cls: 'er-line' });
   parts.forEach((x, i) => line.append(...(i ? [' · ', x] : [x])));
@@ -153,8 +167,7 @@ function sepsisNotice(ctx, p, screen, mayStart) {
   if (screen?.result === 'incomplete') return muted('Sepsis screen incomplete — record RR, SBP, GCS');
   if (screen?.result === 'not valid for age') return muted('Screen not valid for age');
   if (screen?.result !== 'positive') return null;
-  const scores = [['qSOFA', screen.qsofa], ['NEWS2', screen.news2]].filter(([, v]) => v !== null).map(([k, v]) => `${k} ${v}`);
-  const banner = el('div', { cls: 'alert sepsis-banner' }, el('span', { text: `Sepsis screen positive (${scores.join(', ')})` }));
+  const banner = el('div', { cls: 'alert sepsis-banner' }, el('span', { text: sepsisText(screen) }));
   const active = ctx.db.state.events.some(e => e.patientId === p.id && e.type === 'sepsis' && e.endedAt === null);
   if (mayStart && !active) {
     banner.append(button('Start sepsis pathway', () => runAction(ctx, banner, () => startEvent(ctx.db, ctx.actor, p.id, 'sepsis'))));

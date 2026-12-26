@@ -14,6 +14,7 @@ import { recordFluid, recordHourlyObs, recordVent } from './domain/icu-entries.j
 import { recordRate } from './domain/infusions.js';
 import { entryWindowStart } from './time.js';
 import { buildDischargeSummary } from './domain/summary.js';
+import { triagePatient, triageExisting, markSeen, setDecision } from './domain/er.js';
 import { makeAccount } from './domain/staff.js';
 
 const H = 3_600_000;
@@ -35,10 +36,13 @@ const inf = (m, drug, dose, ind, start, rates) => med(m, drug, dose, 'IV', 'cont
 // stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
 // v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]; o2 = vitals are taken on oxygen.
 // ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]], device site].
+// er = the visit of a patient admitted through the ER: arrival mode, complaint, CTAS level, suspected infection,
+// seen (minutes after arrival) and decision [kind, minutes after arrival].
 // Current ICU patients also have: icu = { rass, urine (mL/h), intake [[category, mL/h]], drain (mL every 4 h),
 // vent [[hours before now (null = start of the chart), mode, fio2, peep, vt, rate, ps]] }.
 const ROWS = [
   { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
+    er: { mode: 'Ambulance', complaint: 'Fever', level: 2, infection: true, seen: 12, decision: ['icu', 210] },
     v: [118, 86, 50, 24, 93, 38.9, 15, 3, null], o2: true,
     adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
     prog: 'Responding partially to fluids. Awaiting lactate trend and ID advice on antibiotics.', nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
@@ -47,6 +51,7 @@ const ROWS = [
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Sepsis', { n: 1, ev: 24 }),
       con(0, 'Infectious Diseases', 'Antibiotic choice in sepsis with diabetes?', null, { ago: 60, u: 'urgent' })] },
   { name: 'Dmitri Valcourt', sex: 'M', age: 59, ago: 150, stays: ['er ER2'], dx: 'Chest pain, rule out acute coronary syndrome', pr: ['Hypertension', 'Smoker'], al: [],
+    er: { mode: 'Ambulance', complaint: 'Chest pain', level: 2, seen: 8 },
     v: [96, 150, 92, 18, 96, 36.8, 15, 7, null],
     adm: 'Central chest pressure radiating to the left arm for 1 hour. ECG shows lateral ST depression. Chest pain pathway started.',
     prog: 'Pain eased after aspirin. Troponin elevated, cardiology advice requested.', nn: 'ECG done within 10 minutes. Pain score 7 reducing to 3. Remains on monitor.',
@@ -55,12 +60,14 @@ const ROWS = [
       med(8, 'Aspirin', '300 mg', 'PO', 'once', 'ACS', { n: 1 }), med(0, 'Atorvastatin', '80 mg', 'PO', 'nightly', 'ACS', { f: 'pending', ago: 20 }),
       con(0, 'Cardiology', 'Troponin rise with ST depression: timing of angiography?', null, { ago: 40, u: 'urgent' })] },
   { name: 'Ines Marlowe', sex: 'F', age: 25, ago: 70, stays: ['er ER3'], dx: 'Acute severe asthma', pr: ['Asthma'], al: ['Latex'],
+    er: { mode: 'Walk-in', complaint: 'Shortness of breath', level: 2, seen: 6 },
     v: [112, 128, 78, 26, 92, 37.2, 15, 2, null], o2: true,
     adm: 'Wheeze and breathlessness for 6 hours, unable to finish sentences. Known asthma. Nebulisers started.',
     prog: 'Peak flow improving after nebulisers. Gas results reviewed.', nn: 'Nebulised salbutamol given. Speaking in short sentences. Peak flow recorded.',
     ord: [lab(10, 'ABG', { ph: 7.36, pco2: 5.5, po2: 9.5, hco3: 24 }, { u: 'urgent' }), med(10, 'Salbutamol', '5 mg', 'neb', 'q1h', 'Asthma', { n: 1 }),
       img(0, 'Chest X-ray', 'Severe asthma, exclude pneumothorax', null, { ago: 20, u: 'urgent' })] },
   { name: 'Hollis Brandt', sex: 'M', age: 72, h: 26, stays: ['er ER5', 'ward W1 2'], dx: 'Acute decompensated heart failure', pr: ['Heart failure', 'Hypertension', 'Type 2 diabetes'], al: [],
+    er: { mode: 'Referral', complaint: 'Shortness of breath', level: 3, seen: 25, decision: ['ward', 70] },
     v: [92, 128, 76, 22, 92, 36.9, 15, 2, 45],
     adm: 'Three days of worsening breathlessness and leg swelling. Crackles to the mid zones. Admitted via ER for diuresis.',
     prog: 'Net negative 1.5 L overnight. Weight down 2 kg. Continue IV furosemide.', nn: 'Urinary catheter in situ for strict fluid balance. Sat out of bed with help.',
@@ -91,6 +98,7 @@ const ROWS = [
       con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
       med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
   { name: 'Orin Vexley', sex: 'M', age: 67, h: 30, stays: ['er ER4', 'icu ICU1 3'], dx: 'Septic shock, pneumonia', pr: ['COPD', 'Ex-smoker'], al: [],
+    er: { mode: 'Ambulance', complaint: 'Shortness of breath', level: 1, infection: true, seen: 1, decision: ['icu', 150] },
     v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18], o2: true,
     adm: 'Severe pneumonia with septic shock. Intubated for respiratory failure, central line and noradrenaline started. Transferred from ER.',
     prog: 'Remains on noradrenaline, lactate improving. Lung protective ventilation. Meropenem continued.', nn: 'Sedation score checked. Oral care and eye care done. Pressure areas intact.',
@@ -129,6 +137,7 @@ const ROWS = [
     ord: [lab(10, 'BMP', { na: 131, k: 5.6, cr: 98, urea: 8.9, glu: 28.4 }, { u: 'stat' }), lab(10, 'ABG', { ph: 7.12, pco2: 3.1, po2: 12.5, hco3: 9 }, { u: 'stat' }),
       inf(20, 'Insulin', '50 units in 50 mL', 'DKA', 6, [[15, 5], [6, 3]]), med(20, 'Potassium chloride', '20 mmol', 'IV', 'q6h', 'DKA', { n: 3, ev: 6 })] },
   { name: 'Wendell Fairbank', sex: 'M', age: 56, h: 0, out: 68, stays: ['er ER4', 'icu ICU2 4', 'ward W4 32'], dx: 'Community-acquired pneumonia with sepsis', pr: ['Hypertension'], al: [],
+    er: { mode: 'Ambulance', complaint: 'Fever', level: 2, infection: true, seen: 10, decision: ['icu', 200] },
     v: [96, 118, 70, 18, 96, 37.2, 15, 1, 55],
     adm: 'Fever, productive cough and hypotension. Sepsis pathway started in ER, transferred to ICU for vasopressor support.',
     prog: 'Off vasopressors, afebrile. Moved to the ward. Completing oral antibiotics before discharge.', nn: 'Mobilising independently. Observations stable. Discharge teaching completed.',
@@ -136,6 +145,20 @@ const ROWS = [
     ord: [lab(8, 'LACTATE', { lac: 3.6 }, { u: 'stat' }), lab(8, 'CBC', { hb: 13.4, wbc: 17.9, plt: 230 }), lab(60, 'CRP', { crp: 188 }), img(30, 'Chest X-ray', 'Pneumonia', 'Left lower lobe consolidation.'),
       con(120, 'Infectious Diseases', 'Duration of antibiotics?', 'Seven days total. Switch to oral amoxicillin once afebrile for 48 hours.'),
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Pneumonia', { n: 4, ev: 24 })] },
+];
+
+// Arrivals still going through the ER, registered by triage. ago, seen and decision are minutes before now.
+const ARRIVALS = [
+  { sex: 'Male', unidentified: true, mode: 'Ambulance', complaint: 'Altered consciousness', level: 1, bed: 'ER4', ago: 25, seen: 23,
+    vitals: { hr: 118, sbp: 92, dbp: 54, rr: 10, spo2: 90, temp: 35.6, gcs: 7 } },
+  { name: 'Mirela Stroud', sex: 'Female', age: 41, mode: 'Walk-in', complaint: 'Abdominal pain', level: 3, ago: 52,
+    vitals: { hr: 98, sbp: 124, dbp: 78, rr: 18, spo2: 98, temp: 37.4, gcs: 15, pain: 6 } },
+  { name: 'Corin Ashgrove', sex: 'Male', age: 68, mode: 'Ambulance', complaint: 'Fever', level: 2, infection: true, ago: 12,
+    vitals: { hr: 114, sbp: 98, dbp: 60, rr: 24, spo2: 94, temp: 38.8, gcs: 15 } },
+  { name: 'Jasper Quillon', sex: 'Male', age: 29, mode: 'Walk-in', complaint: 'Trauma / injury', level: 4, ago: 20,
+    vitals: { hr: 84, sbp: 128, dbp: 80, rr: 16, spo2: 99, temp: 36.7, gcs: 15, pain: 4 } },
+  { name: 'Elowen Priddy', sex: 'Female', age: 52, mode: 'Walk-in', complaint: 'Back pain', level: 5, ago: 130, seen: 65, decision: ['home', 20],
+    vitals: { hr: 76, sbp: 132, dbp: 82, rr: 14, spo2: 98, temp: 36.6, gcs: 15, pain: 3 } },
 ];
 
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
@@ -202,6 +225,13 @@ export function buildSeed(now) {
         unit: first[0], bed: first[1], allergies: s.al, problems: s.pr,
       }).id;
     });
+    if (s.er) {
+      const { mode: arrivalMode, complaint, level, infection, seen, decision } = s.er;
+      // No arrival time: it is when the ER stay began.
+      sched(t0, () => triageExisting(db, NURSE, id.value, { arrivalMode, complaint, level, suspectedInfection: infection }));
+      sched(when(seen), () => markSeen(db, DOC, id.value));
+      if (decision) sched(when(decision[1]), () => setDecision(db, DOC, id.value, decision[0]));
+    }
     let tm = t0;
     for (const [unit, bed, hours] of moves) {
       tm += Number(hours) * H;
@@ -258,6 +288,20 @@ export function buildSeed(now) {
     if (s.out != null) {
       at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));
     }
+  }
+
+  for (const a of ARRIVALS) {
+    const id = { value: null };
+    const ago = m => nowMs - m * MIN;
+    at(ago(a.ago), () => {
+      id.value = triagePatient(db, NURSE, {
+        unidentified: a.unidentified, name: a.name, sex: a.sex, dob: a.age && `${now.getFullYear() - a.age}-01-15`,
+        arrivalMode: a.mode, complaint: a.complaint, level: a.level, arrivedAt: clock.toISOString(),
+        bed: a.bed, suspectedInfection: a.infection, vitals: a.vitals,
+      }).id;
+    });
+    if (a.seen) at(ago(a.seen), () => markSeen(db, DOC, id.value));
+    if (a.decision) at(ago(a.decision[1]), () => setDecision(db, DOC, id.value, a.decision[0]));
   }
 
   // Per unit, the first shift bundle (else daily) gets its last item missed in the previous and current

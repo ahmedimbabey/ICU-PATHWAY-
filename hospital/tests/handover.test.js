@@ -10,6 +10,7 @@ import { saveDraft } from '../src/domain/drafts.js';
 import { startEvent } from '../src/domain/bundles.js';
 import { recordFluid, recordVent } from '../src/domain/icu-entries.js';
 import { handoverFor, saveHandoverNote } from '../src/domain/handover.js';
+import { triagePatient, markSeen, setDecision } from '../src/domain/er.js';
 
 const at = (h, m = 0, day = 20) => new Date(2026, 11, day, h, m);
 
@@ -274,4 +275,30 @@ test("previous shift balance uses that shift's window", () => {
   const current = handoverFor(db, 'icu', at(19, 30)).patients[0].icu;
   assert.equal(current.balanceShift, 100 + 5);
   assert.equal(current.balanceToday, 115 - 300 + 100);
+});
+
+test('handover ER card has ER block; ward card none', () => {
+  const { db, setNow } = makeDb(at(8));
+  const triage = over => triagePatient(db, NURSE, {
+    name: 'Arrival', sex: 'Female', dob: '1970-01-01', arrivalMode: 'Walk-in', complaint: 'Fever', level: 2, arrivedAt: at(8).toISOString(), ...over,
+  }).id;
+  const septic = triage({ bed: 'ER1', suspectedInfection: true, vitals: { rr: 24, sbp: 95, gcs: 15 } });
+  const waiting = triage({ level: 4, name: 'Second' });
+  const untriaged = admit(db, 'ER2', 'er');
+  const ward = admit(db, 'W1', 'ward');
+  setNow(at(8, 20));
+  markSeen(db, DOC, septic);
+  setDecision(db, DOC, septic, 'icu');
+  setNow(at(9));
+
+  const a = card(db, 'er', at(9), septic).er;
+  assert.deepEqual([a.status.level, a.status.losMin, a.status.seen, a.status.boarding, a.status.boardingMin], [2, 60, true, 'icu', 40]);
+  assert.equal(a.sepsis.result, 'positive');
+  const b = card(db, 'er', at(9), waiting).er;
+  assert.deepEqual([b.status.level, b.status.seen, b.status.waitedMin, b.sepsis.result], [4, false, 60, 'negative']);
+  assert.deepEqual(card(db, 'er', at(9), untriaged).er, { status: null, sepsis: { result: 'negative', qsofa: null, news2: null } });
+  assert.equal(card(db, 'ward', at(9), ward).er, undefined);
+  // The previous shift's page still shows the ER as it is now.
+  setNow(at(19, 30));
+  assert.equal(card(db, 'er', at(18, 59), waiting).er.status.losMin, 690);
 });

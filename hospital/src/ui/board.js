@@ -8,6 +8,8 @@ import { icuSummary } from '../domain/icu.js';
 import { deviceText } from '../domain/devices.js';
 import { dayWindow } from '../time.js';
 import { rassText } from './chart-clinical.js';
+import { erStatus, sepsisScreen, timeInEr } from '../domain/er.js';
+import { ctasChip, duration, flagged } from './er.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -75,6 +77,78 @@ export function alertChips(a, news2Score) {
   return el('div', { cls: 'chips' }, ...chips);
 }
 
+const ER_HEADS = ['CTAS', 'Bed', 'Name', 'Complaint', 'Arrived', 'Seen', 'In ER', 'NEWS2', 'Disposition', 'Alerts'];
+
+const patientHref = p => `#/patient/${encodeURIComponent(p.id)}/overview`;
+
+// One table cell; `label` shows beside the content in the phone layout.
+const cell = (label, content, cls) => el('td', { cls, attrs: { 'data-label': label } }, content);
+
+const boardTable = (cls, heads, rows) => el('table', { cls },
+  el('thead', {}, el('tr', {}, ...heads.map(h => el('th', { text: h, attrs: { scope: 'col' } })))),
+  el('tbody', {}, ...rows));
+
+// Not yet seen first, by CTAS level then arrival; then the seen, by arrival; untriaged last.
+function erOrder(a, b) {
+  const group = ({ status }) => (!status ? 2 : status.seen ? 1 : 0);
+  if (group(a) !== group(b)) return group(a) - group(b);
+  if (!a.status) return 0;
+  return (a.status.seen ? 0 : a.status.level - b.status.level) || Date.parse(a.status.arrivedAt) - Date.parse(b.status.arrivedAt);
+}
+
+function erSummary(rows) {
+  const count = test => rows.filter(test).length;
+  const parts = [
+    `Waiting ${count(r => currentStay(r.p).bed === null)}`,
+    `Not seen ${count(r => r.status && !r.status.seen)}`,
+    `Boarding ${count(r => r.status?.boarding)}`,
+    rows.length ? `Longest stay ${duration(Math.max(...rows.map(r => r.time.losMin)))}` : null,
+  ];
+  return el('p', { text: parts.filter(Boolean).join(' · '), attrs: { 'data-testid': 'er-summary' } });
+}
+
+function seenText(status, now) {
+  if (status.seen) return `✓ ${fmtShortTime(status.seenAt, now)}`;
+  return flagged(status.waitFlag, `Not seen ${status.waitedMin}/${status.info.targetMin} min`);
+}
+
+function disposition(status) {
+  if (status?.boarding) return `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed · ${duration(status.boardingMin)}`;
+  return status?.decision ? 'Home' : '—';
+}
+
+function erRow(db, { p, status, time }, now) {
+  const link = text => el('a', { text, attrs: { href: patientHref(p) } });
+  const plain = content => el('div', {}, content);
+  const latest = latestNews2(db, p.id);
+  const alerts = alertChips(patientAlerts(db, p, now), latest?.score);
+  if (sepsisScreen(db, p, now)?.result === 'positive') alerts.append(el('span', { cls: 'chip overdue', text: 'Sepsis screen +' }));
+  const complaint = p.er?.complaintOther ? `Other: ${p.er.complaintOther}` : p.er?.complaint;
+  return el('tr', {},
+    cell('CTAS', plain(status ? ctasChip(status.level) : 'Not triaged')),
+    cell('Bed', link(currentStay(p).bed ?? 'Waiting')),
+    cell('Name', link(p.name), 'name'),
+    cell('Complaint', plain(complaint ?? '—')),
+    cell('Arrived', plain(status ? `${fmtShortTime(status.arrivedAt, now)} · ${duration(status.losMin)}` : '—')),
+    cell('Seen', plain(status ? seenText(status, now) : '—')),
+    cell('In ER', plain(flagged(time.losFlag, duration(time.losMin)))),
+    cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
+    cell('Disposition', plain(disposition(status))),
+    cell('Alerts', alerts));
+}
+
+// The ER tracking board: waiting and bedded patients together, most urgent first.
+function erBoard(ctx, root, patients, now) {
+  const rows = patients.map(p => ({ p, status: erStatus(p, now), time: timeInEr(p, now) })).sort(erOrder);
+  root.append(erSummary(rows));
+  if (!rows.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
+  root.append(boardTable('board er-board', ER_HEADS, rows.map(r => erRow(ctx.db, r, now))));
+}
+
+// The discharge date, with a note when the patient left the ER without being seen.
+const dischargedCell = p => el('div', {}, el('span', { text: fmtDate(p.dischargedAt) }),
+  p.er?.outcome === 'lwbs' ? el('span', { cls: 'news2-when muted', text: 'Left without being seen' }) : null);
+
 export function boardView(ctx, root, { unit }) {
   const { db, actor } = ctx;
   if (!Object.hasOwn(UNIT_LABELS, unit)) {
@@ -90,31 +164,27 @@ export function boardView(ctx, root, { unit }) {
   root.append(toolbar);
 
   const patients = listUnit(db, unit);
+  if (unit === 'er') { erBoard(ctx, root, patients, now); return; }
   if (!patients.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
 
   const heads = ['Bed', 'Name', 'Age/Sex', 'MRN', 'Diagnosis', discharged ? 'Discharged' : 'Day', ...(discharged ? [] : ['NEWS2']), ...(icu ? ICU_HEADS : []), 'Attending', 'Alerts'];
-  const tbody = el('tbody');
-  for (const p of patients) {
+  const rows = patients.map(p => {
     const stay = currentStay(p) ?? p.stays.at(-1);
-    const href = `#/patient/${encodeURIComponent(p.id)}/overview`;
-    const link = text => el('a', { text, attrs: { href } });
-    const cell = (label, content, cls) => el('td', { cls, attrs: { 'data-label': label } }, content);
+    const link = text => el('a', { text, attrs: { href: patientHref(p) } });
     const plain = text => el('div', { text });
     const latest = discharged ? null : latestNews2(db, p.id);
-    tbody.append(el('tr', {},
+    return el('tr', {},
       cell('Bed', link(stay.bed ?? 'Waiting')),
       cell('Name', link(p.name), 'name'),
       cell('Age/Sex', plain(`${ageYears(p.dob, now)} ${p.sex}`)),
       cell('MRN', plain(p.mrn)),
       cell('Diagnosis', plain(p.diagnosis)),
-      cell(discharged ? 'Discharged' : 'Day', plain(discharged ? fmtDate(p.dischargedAt) : String(dayNumber(p.admittedAt, now)))),
+      cell(discharged ? 'Discharged' : 'Day', discharged ? dischargedCell(p) : plain(String(dayNumber(p.admittedAt, now)))),
       discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
       ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
       cell('Attending', plain(p.attending ?? '—')),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
-    ));
-  }
-  root.append(el('table', { cls: icu ? 'board icu-board' : 'board' },
-    el('thead', {}, el('tr', {}, ...heads.map(h => el('th', { text: h, attrs: { scope: 'col' } })))),
-    tbody));
+    );
+  });
+  root.append(boardTable(icu ? 'board icu-board' : 'board', heads, rows));
 }

@@ -36,8 +36,8 @@ The admin has a **Staff** page to add staff and reset passwords.
 
 | Role | What they do |
 |---|---|
-| Doctor | Admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; shift handover |
-| Nurse | Nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; shift handover |
+| Doctor | ER triage, mark seen and decide disposition; admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; shift handover |
+| Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; shift handover |
 | Pharmacist | Pharmacy queue: verify or reject medication orders (allergy warnings shown) |
 | Lab | Lab queue: enter results |
 | Radiology | Radiology queue: write reports |
@@ -59,11 +59,41 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 - A set missing respiratory rate, SpO₂, systolic BP, pulse, temperature or GCS scores "—" (Incomplete set).
 - SpO₂ Scale 1 only; there is no Scale 2 for hypercapnic patients.
 
+## ER
+
+Data saved in the browser by an earlier version is kept as it is: click **Reset demo data** to load the ER sample patients.
+
+**Triage.** Nurses and doctors use **Triage** on the ER board to register an arrival: name, sex, date of birth, arrival mode, chief complaint and CTAS level, with optional allergies, bed, first vitals and **Suspected infection**. With no bed the patient is **Waiting**. An **Unidentified patient** is named `Unknown patient <n>`, may have no date of birth (age shows `?`), and can be identified later with **Update identity** (doctor or admin). The arrival time can be set up to 12 hours back; every ER clock counts from it. A patient admitted to the ER without triage shows **Not triaged** and can be triaged from the chart.
+
+**CTAS targets** (time from arrival to being seen by a doctor):
+
+| Level | Name | Colour | Target |
+|---|---|---|---|
+| 1 | Resuscitation | blue | immediate |
+| 2 | Emergent | red | 15 min |
+| 3 | Urgent | yellow | 30 min |
+| 4 | Less urgent | green | 60 min |
+| 5 | Non-urgent | white | 120 min |
+
+**On the chart.** The ER line and panel offer re-triage, **Seen by doctor** (doctors), a disposition of discharge home, admit to Ward or admit to ICU (doctors), **Assign bed** for a waiting patient, and **Left without being seen** (before a doctor has seen them). A patient who left without being seen moves to the Discharged list, labelled so, with no discharge summary.
+
+**Board.** Waiting and bedded patients are listed together: not yet seen first, by CTAS level then arrival; then seen patients by arrival; untriaged patients last. The summary line counts patients waiting without a bed, not yet seen and boarding, and gives the longest stay. Flags, updated when the page is redrawn:
+
+- **Not seen:** amber from 75 % of the CTAS target, red once past it. CTAS 1 is red until seen.
+- **In ER:** amber from 4 h, red from 6 h.
+- **Boarding:** a patient to be admitted shows **Awaiting Ward bed** or **Awaiting ICU bed** with the time since the decision.
+
+**Sepsis screen.** Positive when infection is suspected and either qSOFA ≥ 2 (respiratory rate ≥ 22, systolic BP ≤ 100, GCS < 15) or NEWS2 ≥ 5. It is not valid under 16 or with an unknown age, and shows as incomplete if the vitals needed are missing. A positive screen shows a banner on the chart, a chip on the board and a **Start sepsis pathway** button; nothing starts on its own.
+
+**Handover.** ER cards add the CTAS level, time in the ER, whether the patient has been seen, the disposition or boarding status, and any positive sepsis screen.
+
+The CTAS targets, the 4 h and 6 h thresholds and the complaint list are placeholders in `src/data/er.js`. The nurse chooses the CTAS level; there is no decision support.
+
 ## Shift handover
 
 Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
 
-There is one card per active patient in bed order: bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
+There is one card per active patient in bed order (waiting ER patients last): bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
 
 The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. A page opened in one shift cannot save into the next: it reloads and asks you to check first. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page. Only saved concerns are printed; you are asked first if some are unsaved.
 

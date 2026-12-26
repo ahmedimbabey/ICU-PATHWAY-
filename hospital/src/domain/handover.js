@@ -8,6 +8,7 @@ import { vitalsFor, flagVitals } from './vitals.js';
 import { bundleStatus } from './bundles.js';
 import { abnormalLabs, firstLine, OPEN } from './summary.js';
 import { icuSummary } from './icu.js';
+import { erStatus, sepsisScreen } from './er.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
@@ -43,6 +44,12 @@ function icuBlock(db, patientId, shift) {
   return { ...summary, balanceShift: balanceBetween(shift.start, new Date(Math.min(shift.end, now))) };
 }
 
+// The ER block of a card: the latest state, even on an ended shift's page. status is null when not triaged.
+function erBlock(db, patient) {
+  const now = db.now();
+  return { status: erStatus(patient, now), sepsis: sepsisScreen(db, patient, now) };
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -62,6 +69,7 @@ function card(db, patient, shift, now) {
     patient: structuredClone(patient),
     bed: currentStay(patient).bed,
     ...(currentStay(patient).unit === 'icu' ? { icu: icuBlock(db, pid, shift) } : {}),
+    ...(currentStay(patient).unit === 'er' ? { er: erBlock(db, patient) } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

@@ -7,6 +7,7 @@ import { shiftWindow, dayWindow } from '../time.js';
 import { UNIT_LABELS, news2Chip, dripText, deviceChips, ventUncharted } from './board.js';
 import { TRENDS } from './chart.js';
 import { VITAL_LABELS, rassText } from './chart-clinical.js';
+import { ctasChip, duration, flagged, dispositionText, sepsisText } from './er.js';
 
 const TAB_LABELS = { er: 'ER', ward: 'Ward', icu: 'ICU' };
 
@@ -42,7 +43,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns and the ICU balance are from that shift. NEWS2, vitals, labs, orders and the rest of the ICU block show the latest values.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ICU block show the latest values.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -83,6 +84,20 @@ function news2Field(latest, hasVitals, now) {
     latest.newerIncompleteAt ? el('span', { cls: 'muted', text: `Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}` }) : null));
 }
 
+function erField({ status, sepsis }, now) {
+  const content = [];
+  if (!status) content.push(el('p', { text: 'Not triaged' }));
+  else {
+    const seen = status.seen
+      ? `Seen ${fmtShortTime(status.seenAt, now)} by ${status.seenBy.name}`
+      : flagged(status.waitFlag, `Not seen ${status.waitedMin}/${status.info.targetMin} min`);
+    content.push(el('p', {}, ctasChip(status.level), ' · ', flagged(status.losFlag, `In ER ${duration(status.losMin)}`)),
+      el('p', {}, seen, ` · ${dispositionText(status) ?? 'No decision yet'}`));
+  }
+  if (sepsis?.result === 'positive') content.push(el('p', { cls: 'alert', text: sepsisText(sepsis) }));
+  return el('div', { cls: 'handover-er' }, field('ER', ...content));
+}
+
 // `ended` is the shift of the previous-shift page, else null.
 function icuField(icu, now, ended) {
   const at = t => fmtShortTime(t, now);
@@ -114,6 +129,7 @@ function handoverCard(c, now, ended, concerns) {
       ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
       : el('span', { cls: 'muted', text: 'No known allergies' })),
     news2Field(c.news2, c.vitalsAt !== null, now),
+    c.er ? erField(c.er, now) : null,
     c.icu ? icuField(c.icu, now, ended) : null,
     c.vitalsAt
       ? list(`Abnormal vitals (${fmtShortTime(c.vitalsAt, now)})`, c.abnormalVitals.map(v => `${VITAL_LABELS[v.field]} ${v.value} ${v.flag}`))
