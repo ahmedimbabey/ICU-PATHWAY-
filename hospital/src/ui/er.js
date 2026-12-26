@@ -26,9 +26,13 @@ export const duration = min => (min < 60 ? `${min} min` : `${Math.floor(min / 60
 // Text highlighted when an ER flag is amber or red.
 export const flagged = (flag, text) => el('span', { cls: flag === 'amber' || flag === 'red' ? `er-${flag}` : '', text });
 
+// `Awaiting ICU bed 1 h 10`; `separator` goes before the time.
+export const boardingText = (status, separator = ' ') =>
+  `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed${separator}${duration(status.boardingMin)}`;
+
 // The ward or ICU bed the patient is waiting for, else a decision to go home; null with no decision.
 export function dispositionText(status) {
-  if (status.boarding) return `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed ${duration(status.boardingMin)}`;
+  if (status.boarding) return boardingText(status);
   return status.decision ? 'Discharge home' : null;
 }
 
@@ -146,16 +150,15 @@ export function erHeader(ctx, p) {
   const now = db.now();
   const status = erStatus(p, now);
   const parts = [];
-  const part = (text, flag) => flagged(flag, text);
-  if (!status) parts.push(part('Not triaged'));
+  if (!status) parts.push(flagged(null, 'Not triaged'));
   else {
-    parts.push(ctasChip(status.level), part(`Arrived ${fmtShortTime(status.arrivedAt, now)} (${duration(status.losMin)})`));
+    parts.push(ctasChip(status.level), flagged(null, `Arrived ${fmtShortTime(status.arrivedAt, now)} (${duration(status.losMin)})`));
     parts.push(status.seen
-      ? part(`Seen ${fmtShortTime(status.seenAt, now)} by ${status.seenBy.name}`)
-      : part(`Not seen ${status.waitedMin}/${status.info.targetMin} min`, status.waitFlag));
-    parts.push(part(`In ER ${duration(status.losMin)}`, status.losFlag));
+      ? flagged(null, `Seen ${fmtShortTime(status.seenAt, now)} by ${status.seenBy.name}`)
+      : flagged(status.waitFlag, `Not seen ${status.waitedMin}/${status.info.targetMin} min`));
+    parts.push(flagged(status.losFlag, `In ER ${duration(status.losMin)}`));
     const disposition = dispositionText(status);
-    if (disposition) parts.push(part(disposition));
+    if (disposition) parts.push(flagged(null, disposition));
   }
   const line = el('div', { cls: 'er-line' });
   parts.forEach((x, i) => line.append(...(i ? [' · ', x] : [x])));

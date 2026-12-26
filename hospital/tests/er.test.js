@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeDb, DOC, NURSE, ADMIN, PHARM } from './helpers.js';
 import {
   triagePatient, erStatus, triageExisting, retriage, setSuspectedInfection, markSeen, setDecision,
-  assignErBed, leaveWithoutBeingSeen, updateIdentity, sepsisScreen,
+  assignErBed, leaveWithoutBeingSeen, updateIdentity, sepsisScreen, timeInEr, erCounts,
 } from '../src/domain/er.js';
 import { createOrder } from '../src/domain/orders.js';
 import { startEvent } from '../src/domain/bundles.js';
@@ -546,4 +546,20 @@ test('ER actions are refused on a discharged patient', () => {
   refused(db, () => markSeen(db, DOC, p.id), gone);
   refused(db, () => assignErBed(db, NURSE, p.id, 'ER3'), gone);
   refused(db, () => triageExisting(db, NURSE, old.id, { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 }), gone);
+});
+
+test('untriaged ER patient: time counts from the start of the ER stay, and towards the longest stay', () => {
+  const { db, setNow } = makeDb(START);
+  const untriaged = admitPatient(db, ADMIN, {
+    name: 'Untriaged', sex: 'Male', dob: '1970-01-01', diagnosis: 'Test', attending: DOC.name, unit: 'er', bed: 'ER1',
+  });
+  for (const [min, losFlag] of [[0, 'ok'], [LOS_AMBER_MIN - 1, 'ok'], [LOS_AMBER_MIN, 'amber'], [LOS_RED_MIN, 'red']]) {
+    assert.deepEqual(timeInEr(untriaged, plus(min)), { losMin: min, losFlag }, `${min}`);
+  }
+  setNow(plus(300));
+  const waiting = triagePatient(db, NURSE, input({ arrivedAt: plus(270).toISOString() }));
+  assert.deepEqual(erCounts(listUnit(db, 'er'), plus(300)), { waiting: 1, notSeen: 1, boarding: 0, longestMin: 300 });
+  setDecision(db, DOC, waiting.id, 'ward');
+  assert.equal(erCounts(listUnit(db, 'er'), plus(300)).boarding, 1);
+  assert.deepEqual(erCounts([], plus(300)), { waiting: 0, notSeen: 0, boarding: 0, longestMin: null });
 });

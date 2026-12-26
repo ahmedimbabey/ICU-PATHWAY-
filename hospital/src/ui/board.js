@@ -8,8 +8,8 @@ import { icuSummary } from '../domain/icu.js';
 import { deviceText } from '../domain/devices.js';
 import { dayWindow } from '../time.js';
 import { rassText } from './chart-clinical.js';
-import { erStatus, sepsisScreen, timeInEr } from '../domain/er.js';
-import { ctasChip, duration, flagged } from './er.js';
+import { erStatus, erCounts, sepsisScreen, timeInEr } from '../domain/er.js';
+import { ctasChip, duration, flagged, boardingText } from './er.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -96,13 +96,11 @@ function erOrder(a, b) {
   return (a.status.seen ? 0 : a.status.level - b.status.level) || Date.parse(a.status.arrivedAt) - Date.parse(b.status.arrivedAt);
 }
 
-function erSummary(rows) {
-  const count = test => rows.filter(test).length;
+function erSummary(patients, now) {
+  const { waiting, notSeen, boarding, longestMin } = erCounts(patients, now);
   const parts = [
-    `Waiting ${count(r => currentStay(r.p).bed === null)}`,
-    `Not seen ${count(r => r.status && !r.status.seen)}`,
-    `Boarding ${count(r => r.status?.boarding)}`,
-    rows.length ? `Longest stay ${duration(Math.max(...rows.map(r => r.time.losMin)))}` : null,
+    `Waiting ${waiting}`, `Not seen ${notSeen}`, `Boarding ${boarding}`,
+    longestMin === null ? null : `Longest stay ${duration(longestMin)}`,
   ];
   return el('p', { text: parts.filter(Boolean).join(' · '), attrs: { 'data-testid': 'er-summary' } });
 }
@@ -113,7 +111,7 @@ function seenText(status, now) {
 }
 
 function disposition(status) {
-  if (status?.boarding) return `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed · ${duration(status.boardingMin)}`;
+  if (status?.boarding) return boardingText(status, ' · ');
   return status?.decision ? 'Home' : '—';
 }
 
@@ -140,7 +138,7 @@ function erRow(db, { p, status, time }, now) {
 // The ER tracking board: waiting and bedded patients together, most urgent first.
 function erBoard(ctx, root, patients, now) {
   const rows = patients.map(p => ({ p, status: erStatus(p, now), time: timeInEr(p, now) })).sort(erOrder);
-  root.append(erSummary(rows));
+  root.append(erSummary(patients, now));
   if (!rows.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
   root.append(boardTable('board er-board', ER_HEADS, rows.map(r => erRow(ctx.db, r, now))));
 }

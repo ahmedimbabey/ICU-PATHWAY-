@@ -61,8 +61,6 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 
 ## ER
 
-Data saved in the browser by an earlier version is kept as it is: click **Reset demo data** to load the ER sample patients.
-
 **Triage.** Nurses and doctors use **Triage** on the ER board to register an arrival: name, sex, date of birth, arrival mode, chief complaint and CTAS level, with optional allergies, bed, first vitals and **Suspected infection**. With no bed the patient is **Waiting**. An **Unidentified patient** is named `Unknown patient <n>`, may have no date of birth (age shows `?`), and can be identified later with **Update identity** (doctor or admin). The arrival time can be set up to 12 hours back; every ER clock counts from it. A patient admitted to the ER without triage shows **Not triaged** and can be triaged from the chart.
 
 **CTAS targets** (time from arrival to being seen by a doctor):
@@ -101,7 +99,7 @@ The concerns line belongs to one shift: saving again replaces it, showing who sa
 
 The top-bar **Handover** link opens the unit you are viewing, otherwise ICU.
 
-Loading this version replaces data saved by the previous version with fresh demo data.
+Data saved in the browser by an earlier version of the prototype is replaced, once, by the new sample data the first time this version loads; anything entered in the old data is lost. **Reset demo data** works as before.
 
 ## ICU
 

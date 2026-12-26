@@ -262,15 +262,26 @@ export function erStatus(patient, now) {
   const info = ctasInfo(level);
   const seen = er.seenAt !== null;
   const waitedMin = minutesBetween(er.arrivedAt, seen ? er.seenAt : now);
-  const losMin = minutesBetween(er.arrivedAt, now);
+  const { losMin, losFlag } = timeInEr(patient, now);
   const boarding = BOARDING.includes(er.decision?.kind) ? er.decision.kind : null;
   return {
     level, info: { ...info }, arrivedAt: er.arrivedAt, waitedMin,
     seen, seenAt: er.seenAt, seenBy: er.seenBy && { ...er.seenBy },
     waitFlag: seen ? null : waitFlag(info, waitedMin),
-    losMin, losFlag: losFlag(losMin),
+    losMin, losFlag,
     decision: er.decision && structuredClone(er.decision),
     boarding, boardingMin: boarding ? minutesBetween(er.decision.at, now) : null,
+  };
+}
+
+// The ER board's summary counts over the patients now in the ER; longestMin is null when there are none.
+export function erCounts(patients, now) {
+  const statuses = patients.map(p => erStatus(p, now));
+  return {
+    waiting: patients.filter(p => currentStay(p).bed === null).length,
+    notSeen: statuses.filter(s => s && !s.seen).length,
+    boarding: statuses.filter(s => s?.boarding).length,
+    longestMin: patients.length ? Math.max(...patients.map(p => timeInEr(p, now).losMin)) : null,
   };
 }
 

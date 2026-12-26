@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDb, emptyState } from '../src/db.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [] });
+const seed = () => ({ version: 2, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [] });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -163,4 +163,12 @@ test('rollback: false commits in place, for seed building', () => {
   assert.equal(db.state, state);
   assert.deepEqual(state.patients, [{ id: 'p-1' }]);
   assert.deepEqual(state.audit.map(a => a.id), ['a-2']);
+});
+
+test('a stored version-1 state is replaced by the seed', () => {
+  const storage = fakeStorage(JSON.stringify({ ...seed(), version: 1, seq: 7 }));
+  const db = createDb({ storage, now, seed });
+  assert.deepEqual(db.state, seed());
+  assert.deepEqual(JSON.parse(storage.data), seed());
+  assert.equal(emptyState().version, 2);
 });
