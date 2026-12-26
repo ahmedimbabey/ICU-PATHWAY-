@@ -32,10 +32,19 @@ const field = (label, id, control) => [el('label', { attrs: { for: id }, text: l
 const input = (id, type, attrs = {}) => el('input', { attrs: { id, type, ...attrs } });
 const option = (value, text = value) => el('option', { text, attrs: { value } });
 const select = (id, ...options) => el('select', { attrs: { id } }, ...options);
+// Fills a sex select, keeping `chosen` if it is still an option, else starting on an empty `Choose…`.
+function fillSex(control, options, chosen) {
+  const keep = options.includes(chosen);
+  control.replaceChildren(...(keep ? [] : [option('', 'Choose…')]), ...options.map(s => option(s)));
+  control.value = keep ? chosen : '';
+}
 // A tick box or radio button with its label beside it.
 const check = (control, content) => el('label', { cls: 'check', attrs: { for: control.id } }, control, content);
 const button = (text, onClick, attrs = {}) => el('button', { cls: 'btn small', text, attrs: { type: 'button', ...attrs }, on: { click: onClick } });
 const submit = text => el('button', { cls: 'btn', text, attrs: { type: 'submit' } });
+// Save and Cancel for a form opened from the chart.
+const formActions = (text, close) => el('div', { cls: 'toolbar' }, submit(text),
+  el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
 
 const localDateTime = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 
@@ -73,8 +82,7 @@ export function triageView(ctx, root) {
   const dob = input('tr-dob', 'date');
   unidentified.addEventListener('change', () => {
     nameRow.hidden = unidentified.checked;
-    sex.replaceChildren(...[...SEXES, ...(unidentified.checked ? ['Unknown'] : [])].map(s => option(s)));
-    if (unidentified.checked) sex.value = 'Unknown';
+    fillSex(sex, unidentified.checked ? [...SEXES, 'Unknown'] : SEXES, sex.value);
   });
   const arrival = arrivalFields();
   arrival.arrived.value = localDateTime(db.now());
@@ -152,10 +160,26 @@ function sepsisNotice(ctx, p, screen, mayStart) {
   return banner;
 }
 
-// The ER actions at the top of the Overview; null when the patient is not in the ER or none apply.
+// An unidentified patient can be identified on any unit until discharge.
+const mayIdentify = (actor, p) => !p.dischargedAt && latestVisit(p)?.unidentified === true && can(actor.role, 'identity');
+
+// A button that opens a form in `slot`; `build(close)` makes the form.
+const opener = (slot, text, build) => button(text, () => slot.replaceChildren(build(() => slot.replaceChildren())));
+
+const identityButton = (ctx, p, slot) => opener(slot, 'Update identity', close => identityForm(ctx, p, close));
+
+// Outside the ER, the only ER action left; null when it does not apply.
+function identityCard(ctx, p) {
+  if (!mayIdentify(ctx.actor, p)) return null;
+  const slot = el('div', {});
+  return el('section', { cls: 'card er-panel', attrs: { 'aria-label': 'Identity' } },
+    el('h2', { text: 'Identity' }), el('div', { cls: 'toolbar' }, identityButton(ctx, p, slot)), slot);
+}
+
+// The ER actions at the top of the Overview; outside the ER only Update identity. Null when none apply.
 // `openDischarge` opens the chart header's discharge form.
 export function erPanel(ctx, p, openDischarge) {
-  if (!inEr(p)) return null;
+  if (!inEr(p)) return identityCard(ctx, p);
   const { db, actor } = ctx;
   const may = action => can(actor.role, action);
   const panel = el('section', { cls: 'card er-panel', attrs: { 'aria-label': 'ER' } });
@@ -163,11 +187,9 @@ export function erPanel(ctx, p, openDischarge) {
   const rows = el('div', {});
   const slot = el('div', {});
   const act = fn => runAction(ctx, panel, fn);
-  // A button that opens a form under the panel.
-  const opener = (text, build) => button(text, () => slot.replaceChildren(build()));
   const { er } = p;
 
-  if (!er && may('triage')) buttons.append(opener('Triage', () => chartTriageForm(ctx, p)));
+  if (!er && may('triage')) buttons.append(opener(slot, 'Triage', close => chartTriageForm(ctx, p, close)));
   if (er && may('seen') && !er.seenAt) buttons.append(button('Seen by doctor', () => act(() => markSeen(db, actor, p.id))));
   if (er && may('triage')) {
     buttons.append(button(`${er.suspectedInfection ? '✓ ' : ''}Suspected infection`,
@@ -179,7 +201,7 @@ export function erPanel(ctx, p, openDischarge) {
       if (window.confirm('Record that this patient left without being seen?')) act(() => leaveWithoutBeingSeen(db, actor, p.id));
     }));
   }
-  if (latestVisit(p)?.unidentified && may('identity')) buttons.append(opener('Update identity', () => identityForm(ctx, p)));
+  if (mayIdentify(actor, p)) buttons.append(identityButton(ctx, p, slot));
 
   if (er && may('triage')) {
     const current = er.triages.at(-1).level;
@@ -192,7 +214,8 @@ export function erPanel(ctx, p, openDischarge) {
     const group = el('div', { cls: 'toolbar', attrs: { role: 'group', 'aria-label': 'Decision' } }, el('strong', { text: 'Decision' }));
     for (const [kind, label] of DECISION_BUTTONS) {
       const chosen = er.decision?.kind === kind;
-      group.append(button(`${chosen ? '✓ ' : ''}${label}`, () => act(() => setDecision(db, actor, p.id, kind)), { 'aria-pressed': String(chosen) }));
+      group.append(button(`${chosen ? '✓ ' : ''}${label}`, () => act(() => setDecision(db, actor, p.id, kind)),
+        { 'aria-pressed': String(chosen), ...(chosen ? { disabled: '' } : {}) }));
     }
     rows.append(group);
   }
@@ -213,12 +236,12 @@ export function erPanel(ctx, p, openDischarge) {
 }
 
 // Triage for a patient admitted without it. A blank arrival time means when the ER stay began.
-function chartTriageForm(ctx, p) {
+function chartTriageForm(ctx, p, close) {
   const arrival = arrivalFields();
   const infection = input('tr-infection', 'checkbox');
   const form = el('form', { cls: 'form', attrs: { 'aria-label': 'Triage', novalidate: '' } },
     el('p', { cls: 'muted', text: 'Leave the arrival time blank to use the time the ER stay began.' }),
-    ...arrival.nodes, check(infection, 'Suspected infection'), submit('Save triage'));
+    ...arrival.nodes, check(infection, 'Suspected infection'), formActions('Save triage', close));
   form.addEventListener('submit', e => {
     e.preventDefault();
     runAction(ctx, form, () => triageExisting(ctx.db, ctx.actor, p.id, { ...arrival.read(), suspectedInfection: infection.checked }));
@@ -226,13 +249,15 @@ function chartTriageForm(ctx, p) {
   return form;
 }
 
-function identityForm(ctx, p) {
+function identityForm(ctx, p, close) {
   const name = input('er-name', 'text');
-  const sex = select('er-sex', ...SEXES.map(s => option(s)));
+  const sex = select('er-sex');
+  sex.required = true;
+  fillSex(sex, SEXES, p.sex);
   const dob = input('er-dob', 'date');
   const form = el('form', { cls: 'form', attrs: { 'aria-label': 'Update identity', novalidate: '' } },
     ...field('Name', name.id, name), ...field('Sex', sex.id, sex), ...field('Date of birth', dob.id, dob),
-    submit('Save identity'));
+    formActions('Save identity', close));
   form.addEventListener('submit', e => {
     e.preventDefault();
     runAction(ctx, form, () => updateIdentity(ctx.db, ctx.actor, p.id, { name: name.value, sex: sex.value, dob: inputValue(dob) }));

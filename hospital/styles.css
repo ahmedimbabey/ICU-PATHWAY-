@@ -53,6 +53,7 @@ button,.btn{font:inherit;cursor:pointer}
 .sepsis-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .er-panel .toolbar{margin:4px 0;gap:8px}
 .er-panel [aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
+.er-panel [aria-pressed=true]:disabled{cursor:default}
 .er-panel .form{padding:8px 0}
 .er-row{max-width:360px}
 .form-row:not([hidden]){display:grid;gap:6px}

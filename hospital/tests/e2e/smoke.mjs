@@ -758,15 +758,26 @@ export const STEPS = [
     check(text.includes('Sepsis screen positive (qSOFA 2)'), `banner: ${text}`);
     const chartUrl = page.url();
     check(await page.locator('button:text-is("Seen by doctor")').count() === 0, 'nurse offered Seen by doctor');
+    // Admin has no bundleEvent permission: the banner without the button.
+    await signOut(page);
+    await signInAs(page, 'A9001');
+    await page.goto(chartUrl);
+    await header.locator('.sepsis-banner').waitFor();
+    check(await page.locator('button:text-is("Start sepsis pathway")').count() === 0, 'admin offered the sepsis pathway');
 
     await signOut(page);
     await signInAs(page, 'D1001');
     await page.goto(chartUrl);
+    const lwbs = page.locator('button:text-is("Left without being seen")');
+    check(await lwbs.count() === 1, 'no Left without being seen before Seen');
     await page.click('button:text-is("Seen by doctor")');
     await header.locator('text=/Seen \\d\\d:\\d\\d by Dr\\. Aldous Quill/').waitFor();
+    check(await lwbs.count() === 0, 'Left without being seen still offered after Seen');
     await page.click('button:text-is("Admit to ICU")');
     await header.locator('text=Awaiting ICU bed').waitFor();
     check(await page.locator('button[aria-pressed="true"]:has-text("Admit to ICU")').count() === 1, 'current decision not marked');
+    check(await page.locator('button:has-text("Admit to ICU")').isDisabled(), 'current decision still enabled');
+    check(await page.locator('button:text-is("Admit to Ward")').isEnabled(), 'other decision disabled');
     await page.click('button:text-is("Start sepsis pathway")');
     await page.waitForSelector('button:text-is("Start sepsis pathway")', { state: 'detached' });
     check((await header.innerText()).includes('Sepsis screen positive'), 'banner gone after starting the pathway');
@@ -792,11 +803,21 @@ export const STEPS = [
     check((await header.innerText()).includes('Not triaged'), 'untriaged patient not labelled');
     await panel.locator('button:text-is("Triage")').click();
     check(await page.inputValue('#tr-arrived') === '', 'arrival time prefilled for an admitted patient');
+    await panel.locator('button:text-is("Cancel")').click();
+    check(await page.locator('#tr-arrived').count() === 0, 'Cancel left the triage form open');
+    await panel.locator('button:text-is("Triage")').click();
+    // Back-dated 90 minutes: past the CTAS 4 target of 60.
+    const earlier = await page.evaluate(() => {
+      const d = new Date(Date.now() - 90 * 60_000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    });
+    await page.fill('#tr-arrived', earlier);
     await page.selectOption('#tr-complaint', 'Other');
     await page.fill('#tr-complaint-other', 'Odd rash');
     await page.check('#tr-ctas-4');
     await panel.locator('button:text-is("Save triage")').click();
     await header.locator('text=CTAS 4 · Less urgent').waitFor();
+    check(/Not seen 9\d\/60 min/.test(await header.locator('.er-red').innerText()), 'overdue wait not red');
     await page.selectOption('#er-level', '3');
     await panel.locator('button:text-is("Re-triage")').click();
     await header.locator('text=CTAS 3 · Urgent').waitFor();
@@ -806,7 +827,17 @@ export const STEPS = [
     await page.goto(URL_ + '#/triage');
     await page.check('#tr-unidentified');
     check(await page.locator('#tr-name').isHidden(), 'name not hidden for an unidentified patient');
-    check(await page.inputValue('#tr-sex') === 'Unknown', 'sex not Unknown');
+    check(await page.inputValue('#tr-sex') === 'Female', 'ticking Unidentified changed the sex');
+    await page.selectOption('#tr-sex', 'Unknown');
+    await page.uncheck('#tr-unidentified');
+    check(await page.inputValue('#tr-sex') === '', 'Unknown not cleared to Choose… when unticked');
+    await page.check('#tr-unidentified');
+    check(await page.inputValue('#tr-sex') === '', 'ticking again picked a sex');
+    await page.selectOption('#tr-sex', 'Male');
+    await page.uncheck('#tr-unidentified');
+    check(await page.inputValue('#tr-sex') === 'Male', 'unticking lost the chosen sex');
+    await page.check('#tr-unidentified');
+    await page.selectOption('#tr-sex', 'Unknown');
     await page.selectOption('#tr-complaint', 'Syncope');
     await page.check('#tr-ctas-5');
     await page.locator('#tr-v-hr').pressSequentially('1e');
@@ -828,6 +859,10 @@ export const STEPS = [
     await signInAs(page, 'D1001');
     await page.goto(chartUrl);
     await panel.locator('button:text-is("Update identity")').click();
+    check(await page.inputValue('#er-sex') === '', 'unknown sex not on Choose…');
+    await panel.locator('button:text-is("Cancel")').click();
+    check(await page.locator('#er-name').count() === 0, 'Cancel left the identity form open');
+    await panel.locator('button:text-is("Update identity")').click();
     await page.fill('#er-name', 'Found Person');
     await page.selectOption('#er-sex', 'Male');
     await page.fill('#er-dob', '1960-02-03');
@@ -839,6 +874,29 @@ export const STEPS = [
     await panel.waitFor({ state: 'detached' });
     check(asked === 'Record that this patient left without being seen?', `asked: ${asked}`);
     check(!(await header.innerText()).includes('CTAS'), 'ER line shown after leaving');
+
+    // Outside the ER an unidentified patient can still be identified.
+    const wardId = await page.evaluate(async () => {
+      const { triagePatient } = await import('/hospital/src/domain/er.js');
+      const { transferPatient } = await import('/hospital/src/domain/patients.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      const { db } = window.__hospital;
+      const doctor = STAFF.find(s => s.id === 'doc-1');
+      const p = triagePatient(db, doctor, {
+        unidentified: true, sex: 'Female', arrivalMode: 'Ambulance', complaint: 'Syncope', level: 2, arrivedAt: db.now().toISOString(),
+      });
+      transferPatient(db, doctor, p.id, { unit: 'ward', bed: 'W12' });
+      return p.id;
+    });
+    await page.goto(URL_ + `#/patient/${wardId}/overview`);
+    const identity = page.locator('section[aria-label="Identity"]');
+    await identity.locator('button:text-is("Update identity")').click();
+    check(await page.inputValue('#er-sex') === 'Female', 'recorded sex not preselected');
+    await page.fill('#er-name', 'Ward Found');
+    await page.fill('#er-dob', '1950-01-01');
+    await identity.locator('button:text-is("Save identity")').click();
+    await header.locator('h1:text-is("Ward Found")').waitFor();
+    check(await identity.count() === 0, 'Update identity still offered once identified');
   }],
 ];
 
