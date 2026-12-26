@@ -251,3 +251,14 @@ test('an anuric hour is chartable: urine accepts 0 mL, other categories do not',
     unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), urineMl: ml }), /from 0 to 5000 mL/);
   }
 });
+
+test('recordHourlyObs is refused outside the ICU', () => {
+  const { db } = makeDb(at(9));
+  for (const [unit, bed] of [['ward', 'W1'], ['er', 'ER-1']]) {
+    const p = admitPatient(db, DOC, { name: 'W', sex: 'Female', dob: '1960-04-02', diagnosis: 'x', attending: DOC.name, unit, bed });
+    for (const input of [{ vitals: { hr: 80 } }, { urineMl: 50 }]) {
+      assert.throws(() => recordHourlyObs(db, NURSE, p.id, { hour: at(9), ...input }), { message: 'Patient is not in the ICU' });
+    }
+  }
+  assert.deepEqual([db.state.vitals, db.state.fluids], [[], []]);
+});

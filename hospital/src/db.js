@@ -10,6 +10,7 @@ const isValid = s => Object.entries(emptyState()).every(([k, v]) =>
 export function createDb({ storage, now, seed, rollback = true }) {
   let state;
   let saveError = null;
+  let committing = false;
 
   const save = () => {
     if (!storage) { saveError = null; return; }
@@ -52,6 +53,7 @@ export function createDb({ storage, now, seed, rollback = true }) {
     },
     // Adds one audit entry. Must run inside a commit; commit() already logs its own action.
     log(actor, action, patientId, summary) {
+      if (!committing) throw new Error('log() must be called inside commit');
       state.audit.push({
         id: db.id('a'),
         at: now().toISOString(),
@@ -66,12 +68,15 @@ export function createDb({ storage, now, seed, rollback = true }) {
       const draft = rollback ? structuredClone(live) : live;
       state = draft; // so db.id() inside mutate advances the draft's counter
       let result;
+      committing = true;
       try {
         result = mutate(draft);
         db.log(actor, action, (typeof patientId === 'function' ? patientId(result) : patientId) ?? null, summary);
       } catch (e) {
         state = live;
         throw e;
+      } finally {
+        committing = false;
       }
       save();
       return result;

@@ -1,6 +1,6 @@
 // ICU chart entries: fluid balance, ventilator settings, hourly observations, and "entered in error".
 import { assertCan } from '../roles.js';
-import { getPatient, guardActive } from './patients.js';
+import { currentStay, getPatient, guardActive } from './patients.js';
 import { assertEntryTime, cleanVitals } from './vitals.js';
 import { voidRate } from './infusions.js';
 import { startOfHour, startOfMinute } from '../time.js';
@@ -66,6 +66,7 @@ export function recordHourlyObs(db, actor, patientId, { hour, vitals, urineMl })
   if (hasVitals) assertCan(actor, 'vitals');
   if (hasUrine) assertCan(actor, 'fluids');
   const patient = activePatient(db, patientId);
+  if (currentStay(patient).unit !== 'icu') throw new Error('Patient is not in the ICU');
   const clean = hasVitals ? cleanVitals(vitals) : null;
   if (hasUrine) assertAmount('out', 'Urine', urineMl);
   const start = startOfHour(hour);
@@ -76,7 +77,7 @@ export function recordHourlyObs(db, actor, patientId, { hour, vitals, urineMl })
   const names = clean ? Object.keys(clean).filter(k => k !== 'o2' || clean.o2) : [];
   if (hasUrine) names.push('urine');
   db.commit(actor, 'observations', patientId, `Hourly observations recorded: ${names.join(', ')}`, st => {
-    if (clean) st.vitals.push({ id: db.id('v'), patientId, at: vitalsAt.toISOString(), by: actorRef(actor), ...clean });
+    if (clean) st.vitals.push({ id: db.id('v'), patientId, at: vitalsAt.toISOString(), recordedAt: now.toISOString(), by: actorRef(actor), ...clean });
     if (hasUrine) st.fluids.push(fluidEntry(db, actor, patientId, start, 'out', 'Urine', urineMl));
   });
 }

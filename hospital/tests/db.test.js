@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDb, emptyState } from '../src/db.js';
+import { makeDb } from './helpers.js';
 
 const KEY = 'hospital-prototype:v1';
 const seed = () => ({ version: 3, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [] });
@@ -186,4 +187,16 @@ test('emptyState has the ward arrays, and a state missing one reseeds', () => {
     const db = createDb({ storage: fakeStorage(old), now, seed: emptyState });
     assert.equal(db.state.seq, 0, key);
   }
+});
+
+test('log() is refused outside a commit', () => {
+  const { db } = makeDb();
+  const actor = { name: 'A', role: 'nurse' };
+  const refused = () => assert.throws(() => db.log(actor, 'x', null, 'X'), { message: 'log() must be called inside commit' });
+  refused();
+  db.commit(actor, 'ok', null, 'Ok', () => db.log(actor, 'x', null, 'X'));
+  refused();
+  assert.throws(() => db.commit(actor, 'bad', null, 'Bad', () => { throw new Error('boom'); }), { message: 'boom' });
+  refused();
+  assert.deepEqual(db.state.audit.map(a => a.summary), ['X', 'Ok']);
 });

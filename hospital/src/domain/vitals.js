@@ -57,7 +57,8 @@ export function assertEntryTime(db, t, patient, precision = startOfMinute) {
 
 // Appends one already-cleaned set. Must run inside a commit.
 export function addVitalsSet(db, st, actor, patientId, clean, at) {
-  const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
+  // `at` is when the set was charted, `recordedAt` when it was typed in.
+  const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), recordedAt: db.now().toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
   st.vitals.push(set);
   return set;
 }

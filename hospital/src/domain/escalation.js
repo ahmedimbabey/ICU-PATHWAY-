@@ -23,10 +23,11 @@ export function escalationTriggerLevel(score) {
 export const raisesEscalation = (before, after) => rank(after) > rank(before);
 
 // After a review, a set opens a new escalation only at a higher level, or long enough afterwards. A higher
-// level counts from the reviewed trigger, so a set typed in late (and so unseen at the review) is not lost.
-function reopens({ at, level }, last) {
+// level counts when it was typed in after the review was saved, however early it was charted: the reviewer
+// cannot have seen it.
+function reopens({ at, recordedAt, level }, last) {
   if (!last) return true;
-  if (rank(level) > rank(last.level)) return Date.parse(at) >= Date.parse(last.triggerAt);
+  if (rank(level) > rank(last.level)) return Date.parse(recordedAt) >= Date.parse(last.reviewed.recordedAt);
   return Date.parse(at) - Date.parse(last.reviewed.at) > ESCALATION.REOPEN_AFTER_MIN * MIN;
 }
 
@@ -41,7 +42,7 @@ function readWardStay(db, patient) {
 
   const triggers = vitalsFor(db, patient.id)
     .filter(v => since(v.at))
-    .map(v => ({ at: v.at, level: escalationTriggerLevel(news2(v)) }))
+    .map(v => ({ at: v.at, recordedAt: v.recordedAt ?? v.at, level: escalationTriggerLevel(news2(v)) }))
     .filter(x => x.level);
   const first = triggers.findIndex(x => reopens(x, lastReviewed));
   if (first === -1) return { open: null, lastReviewed };
@@ -99,9 +100,10 @@ function stepTime(db, at, { triggerAt }) {
 function writeRecord(db, st, patientId, { record, level, triggerAt }, step) {
   let target = record && st.escalations.find(e => e.id === record.id);
   if (!target) {
-    target = { id: db.id('e'), patientId, informed: null, reviewed: null, endedAt: null, endedReason: null };
+    target = { id: db.id('e'), patientId, informed: null, reviewed: null, voidedInformed: [], endedAt: null, endedReason: null };
     st.escalations.push(target);
   }
+  if (target.informed && target.level !== level) target.voidedInformed.push({ ...target.informed, level: target.level });
   Object.assign(target, { level, triggerAt, informed: informedFor({ record: target, level }) }, step);
   return target.id;
 }
@@ -130,7 +132,10 @@ export function recordReviewed(db, actor, patientId, { outcome, at = db.now() })
   assertCan(actor, 'escalationReview');
   const open = openFor(db, patientId);
   if (!ESCALATION.REVIEW_OUTCOMES.includes(outcome)) throw new Error('Unknown outcome');
-  const reviewed = { at: stepTime(db, at, open), by: { name: actor.name, role: actor.role }, outcome };
+  const time = stepTime(db, at, open);
+  const informed = informedFor(open);
+  if (informed && Date.parse(time) < startOfMinute(informed.at).getTime()) throw new Error('Review cannot be before the doctor was informed');
+  const reviewed = { at: time, recordedAt: db.now().toISOString(), by: { name: actor.name, role: actor.role }, outcome };
   const id = db.commit(actor, 'escalation-reviewed', patientId, `Escalation reviewed: ${outcome}`,
     st => writeRecord(db, st, patientId, open, { reviewed }));
   return recordById(db, id);

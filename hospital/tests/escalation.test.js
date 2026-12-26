@@ -117,8 +117,8 @@ test('review without informed closes; record shows informed null', () => {
   assert.ok(record.id);
   assert.deepEqual({ ...record, id: undefined }, {
     id: undefined, patientId: t.id, level: 'urgent', triggerAt: iso(0), informed: null,
-    reviewed: { at: iso(20), by: { name: DOC.name, role: 'doctor' }, outcome: 'Continue current plan' },
-    endedAt: null, endedReason: null,
+    reviewed: { at: iso(20), recordedAt: iso(20), by: { name: DOC.name, role: 'doctor' }, outcome: 'Continue current plan' },
+    voidedInformed: [], endedAt: null, endedReason: null,
   });
   assert.deepEqual(t.status(20), { open: false, lastReviewed: record });
 });
@@ -325,4 +325,91 @@ test('off the ward, a triggering set ends nothing', () => {
   const t = setup('icu', 'ICU-1');
   t.vitals(0, SEVEN);
   assert.equal(endedAudits(t).length, 0);
+});
+
+test('a higher set typed in after the review opens an escalation and ends a relaxed override', () => {
+  const t = setup();
+  t.vitals(30, FIVE);
+  t.review(40);
+  override(t, 480);
+  t.at(45);
+  recordVitals(t.db, NURSE, t.id, SEVEN, plus(15));
+  assert.deepEqual(open(t.status(45)), [true, 'emergency', iso(15)]);
+  assert.equal(t.db.state.obsOverrides[0].endedReason, 'deterioration');
+  assert.equal(endedAudits(t).length, 1);
+  const set = t.db.state.vitals.at(-1);
+  assert.deepEqual([set.at, set.recordedAt], [iso(15), iso(45)]);
+  t.review(50);
+  assert.equal(t.status(50).open, false, 'the new review covers it');
+});
+
+test('entry order, not the backdated review time, decides what a review has covered', () => {
+  const t = setup();
+  t.vitals(0, FIVE);
+  t.at(60);
+  recordReviewed(t.db, DOC, t.id, { outcome: 'Plan changed', at: plus(10) });
+  t.at(70);
+  recordVitals(t.db, NURSE, t.id, SEVEN, plus(5));
+  assert.deepEqual(open(t.status(70)), [true, 'emergency', iso(5)]);
+});
+
+test('a set without an entry time counts as entered when charted', () => {
+  const t = setup();
+  t.vitals(30, FIVE);
+  t.review(40);
+  t.at(45);
+  recordVitals(t.db, NURSE, t.id, SEVEN, plus(15));
+  delete t.db.state.vitals.at(-1).recordedAt;
+  assert.equal(t.status(45).open, false);
+});
+
+test('an informed step voided by a rise is kept in voidedInformed', () => {
+  const t = setup();
+  t.vitals(0, FIVE);
+  const first = t.inform(5).informed;
+  t.vitals(10, SEVEN);
+  const second = t.inform(15);
+  assert.deepEqual(second.voidedInformed, [{ ...first, level: 'urgent' }]);
+  assert.equal(second.informed.at, iso(15));
+  const reviewed = t.review(20);
+  assert.deepEqual(reviewed.voidedInformed, [{ ...first, level: 'urgent' }]);
+  assert.equal(reviewed.informed.at, iso(15));
+
+  const u = setup();
+  u.vitals(0, FIVE);
+  const informed = u.inform(5).informed;
+  u.vitals(10, SEVEN);
+  const record = u.review(20);
+  assert.deepEqual([record.informed, record.voidedInformed], [null, [{ ...informed, level: 'urgent' }]]);
+});
+
+test('review cannot be before the doctor was informed', () => {
+  const t = setup();
+  t.vitals(0, FIVE);
+  t.inform(20);
+  t.at(30);
+  assert.throws(() => recordReviewed(t.db, DOC, t.id, { outcome: 'Plan changed', at: plus(19) }),
+    { message: 'Review cannot be before the doctor was informed' });
+  assert.equal(t.db.state.escalations[0].reviewed, null);
+  recordReviewed(t.db, DOC, t.id, { outcome: 'Plan changed', at: plus(20) });
+});
+
+test('emergency review is late only after 30 min', () => {
+  const t = setup();
+  t.vitals(0, SEVEN);
+  assert.equal(t.status(30).reviewLate, false);
+  assert.equal(t.status(31).reviewLate, true);
+});
+
+test('a failed vitals save rolls back the override end and its audit entry', () => {
+  const t = setup();
+  override(t, 480);
+  const before = structuredClone(t.db.state);
+  const log = t.db.log;
+  t.db.log = (actor, action, ...rest) => {
+    if (action === 'vitals') throw new Error('boom');
+    log(actor, action, ...rest);
+  };
+  assert.throws(() => t.vitals(30, SEVEN), { message: 'boom' });
+  assert.deepEqual(t.db.state, before);
 });
