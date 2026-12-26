@@ -813,6 +813,15 @@ export const STEPS = [
       return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     });
     await page.fill('#tr-arrived', earlier);
+    await page.selectOption('#tr-complaint', 'Fever');
+    await page.check('#tr-ctas-4');
+    await panel.locator('button:text-is("Save triage")').click();
+    await panel.locator('.alert:has-text("Arrival cannot be before the patient came to the ER")').waitFor();
+    // As if admitted two hours ago, so that the back-dated arrival is allowed.
+    await page.evaluate(i => {
+      const p = window.__hospital.db.state.patients.find(x => x.id === i);
+      p.admittedAt = p.stays[0].from = new Date(Date.now() - 120 * 60_000).toISOString();
+    }, id);
     await page.selectOption('#tr-complaint', 'Other');
     await page.fill('#tr-complaint-other', 'Odd rash');
     await page.check('#tr-ctas-4');
@@ -922,7 +931,7 @@ export const STEPS = [
     check(/^Not seen 5\d\/30 min$/.test(await cell('Mirela Stroud', 'Seen').locator('.er-red').innerText()), 'overdue wait not red');
     check(/^Awaiting ICU bed · 1 h 3\d$/.test(await cell('Rosalind Heskett', 'Disposition').innerText()), 'boarding text');
     check(/^5 h 0\d$/.test(await cell('Rosalind Heskett', 'In ER').locator('.er-amber').innerText()), 'long stay not amber');
-    check(await cell('Elowen Priddy', 'Disposition').innerText() === 'Home', 'home decision');
+    check(await cell('Elowen Priddy', 'Disposition').innerText() === 'Discharge home', 'home decision');
     check(/^✓ /.test(await cell('Elowen Priddy', 'Seen').innerText()), 'seen mark');
     check(/ · 2\d min$/.test(await cell('Unknown patient 1', 'Arrived').innerText()), 'arrived text');
 
@@ -950,6 +959,20 @@ export const STEPS = [
     check(after.at(-1) === 'Untriaged Board', `untriaged not last: ${after}`);
     check(await cell('Untriaged Board', 'CTAS').innerText() === 'Not triaged', 'untriaged label');
 
+    // A doctor deciding without pressing Seen counts as having seen the patient.
+    await page.goto(URL_ + '#/unit/ward');
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    const freshId = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Fresh One').id);
+    await page.goto(URL_ + `#/patient/${freshId}/overview`);
+    await page.click('button:text-is("Admit to ICU")');
+    const header = page.locator('[data-testid="chart-header"]');
+    await header.locator('text=Awaiting ICU bed').waitFor();
+    check(/Arrived \d\d:\d\d · Seen \d\d:\d\d by/.test(await header.locator('.er-line').innerText()), 'ER line');
+    await page.goto(URL_ + '#/unit/er');
+    await page.waitForSelector('table.er-board tbody tr');
+    check(/^✓ /.test(await cell('Fresh One', 'Seen').innerText()), 'decision did not mark seen');
+
     // Left without being seen is labelled on the Discharged list.
     await page.evaluate(async () => {
       const { leaveWithoutBeingSeen } = await import('/hospital/src/domain/er.js');
@@ -960,6 +983,7 @@ export const STEPS = [
     await page.goto(URL_ + '#/unit/discharged');
     await page.waitForSelector('table.board tbody tr:has-text("Fresh Three")');
     check((await cell('Fresh Three', 'Discharged').innerText()).includes('Left without being seen'), 'lwbs not labelled');
+    check(await cell('Fresh Three', 'Bed').innerText() === '—', 'discharged bed of a waiting patient');
     check(!(await cell('Wendell Fairbank', 'Discharged').innerText()).includes('Left without'), 'discharge labelled lwbs');
 
     await page.goto(URL_ + '#/handover/er');

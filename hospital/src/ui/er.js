@@ -31,14 +31,16 @@ export const boardingText = (status, separator = ' ') =>
   `Awaiting ${status.boarding === 'icu' ? 'ICU' : 'Ward'} bed${separator}${duration(status.boardingMin)}`;
 
 // The ward or ICU bed the patient is waiting for, else a decision to go home; null with no decision.
-export function dispositionText(status) {
-  if (status.boarding) return boardingText(status);
+export function dispositionText(status, separator) {
+  if (status.boarding) return boardingText(status, separator);
   return status.decision ? 'Discharge home' : null;
 }
 
+const ageNote = screen => (screen.ageUnknown ? ' (age unknown)' : '');
+
 export function sepsisText(screen) {
   const scores = [['qSOFA', screen.qsofa], ['NEWS2', screen.news2]].filter(([, v]) => v !== null).map(([k, v]) => `${k} ${v}`);
-  return `Sepsis screen positive (${scores.join(', ')})`;
+  return `Sepsis screen positive (${scores.join(', ')})${ageNote(screen)}`;
 }
 
 const inEr = p => !p.dischargedAt && currentStay(p)?.unit === 'er';
@@ -152,7 +154,7 @@ export function erHeader(ctx, p) {
   const parts = [];
   if (!status) parts.push(flagged(null, 'Not triaged'));
   else {
-    parts.push(ctasChip(status.level), flagged(null, `Arrived ${fmtShortTime(status.arrivedAt, now)} (${duration(status.losMin)})`));
+    parts.push(ctasChip(status.level), flagged(null, `Arrived ${fmtShortTime(status.arrivedAt, now)}`));
     parts.push(status.seen
       ? flagged(null, `Seen ${fmtShortTime(status.seenAt, now)} by ${status.seenBy.name}`)
       : flagged(status.waitFlag, `Not seen ${status.waitedMin}/${status.info.targetMin} min`));
@@ -167,8 +169,8 @@ export function erHeader(ctx, p) {
 
 function sepsisNotice(ctx, p, screen, mayStart) {
   const muted = text => el('p', { cls: 'muted', text });
-  if (screen?.result === 'incomplete') return muted('Sepsis screen incomplete — record RR, SBP, GCS');
-  if (screen?.result === 'not valid for age') return muted('Screen not valid for age');
+  if (screen?.result === 'incomplete') return muted(`Sepsis screen incomplete — record RR, SBP, GCS${ageNote(screen)}`);
+  if (screen?.result === 'not valid for age') return p.er?.suspectedInfection ? muted('Screen not valid for age') : null;
   if (screen?.result !== 'positive') return null;
   const banner = el('div', { cls: 'alert sepsis-banner' }, el('span', { text: sepsisText(screen) }));
   const active = ctx.db.state.events.some(e => e.patientId === p.id && e.type === 'sepsis' && e.endedAt === null);
@@ -214,7 +216,7 @@ export function erPanel(ctx, p, openDischarge) {
       () => act(() => setSuspectedInfection(db, actor, p.id, !er.suspectedInfection)),
       { 'aria-pressed': String(er.suspectedInfection) }));
   }
-  if (er && may('lwbs') && !er.seenAt && !er.decision) {
+  if (er && may('lwbs') && !er.seenAt) {
     buttons.append(button('Left without being seen', () => {
       if (window.confirm('Record that this patient left without being seen?')) act(() => leaveWithoutBeingSeen(db, actor, p.id));
     }));

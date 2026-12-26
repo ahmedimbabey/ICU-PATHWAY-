@@ -1,6 +1,6 @@
 // Emergency department: triage, ER actions, the live ER status and the sepsis screen.
 import { assertCan } from '../roles.js';
-import { ageAt, parseDob } from '../time.js';
+import { ageAt, parseDob, startOfMinute } from '../time.js';
 import { ARRIVAL_MODES, COMPLAINTS, LOS_AMBER_MIN, LOS_RED_MIN, ctasInfo } from '../data/er.js';
 import { BEDS } from '../data/beds.js';
 import { addPatient, checkBedFree, currentStay, endVisit, getPatient, guardActive } from './patients.js';
@@ -80,8 +80,8 @@ function identity(db, input) {
   return { unidentified, ...cleanPerson(db, input, name, unidentified) };
 }
 
-// Vitals are optional at triage: nothing entered (an unticked oxygen box included) records no set.
-const hasVitals = v => Object.entries(v ?? {}).some(([k, x]) => x !== undefined && x !== null && !(k === 'o2' && x === false));
+// Vitals are optional at triage: with no reading entered (the oxygen box alone is not one) no set is recorded.
+const hasVitals = v => Object.entries(v ?? {}).some(([k, x]) => k !== 'o2' && x !== undefined && x !== null);
 
 export function triagePatient(db, actor, input) {
   assertCan(actor, 'triage');
@@ -128,7 +128,10 @@ export function triageExisting(db, actor, patientId, input) {
   if (!inEr(patient)) throw new Error('Patient is not in the ER');
   if (patient.er) throw new Error('Patient is already triaged');
   const triage = cleanTriage(input);
-  const arrivedAt = trimmed(input.arrivedAt) ? checkArrival(input.arrivedAt, db.now()) : erStayStart(patient);
+  const stayStart = erStayStart(patient);
+  const arrivedAt = trimmed(input.arrivedAt) ? checkArrival(input.arrivedAt, db.now()) : stayStart;
+  // To the minute, as the form's times are.
+  if (Date.parse(arrivedAt) < startOfMinute(stayStart).getTime()) throw new Error('Arrival cannot be before the patient came to the ER');
   const unidentified = erRecords(patient).at(-1)?.unidentified === true; // carried over from an earlier visit
   db.commit(actor, 'triage', patientId, triageSummary(triage), st => {
     st.patients.find(p => p.id === patientId).er = erRecord(actor, triage, {
@@ -175,23 +178,30 @@ export function setSuspectedInfection(db, actor, patientId, value) {
   });
 }
 
+function recordSeen(patient, actor, at) {
+  patient.er.seenAt = at;
+  patient.er.seenBy = who(actor);
+  patient.attending ||= actor.name;
+}
+
 export function markSeen(db, actor, patientId) {
   assertCan(actor, 'seen');
   if (openVisit(db, patientId).er.seenAt) throw new Error('Patient has already been seen');
-  return commitPatient(db, actor, 'seen', patientId, 'Seen by doctor', (p, at) => {
-    p.er.seenAt = at;
-    p.er.seenBy = who(actor);
-    p.attending ||= actor.name;
-  });
+  return commitPatient(db, actor, 'seen', patientId, 'Seen by doctor', (p, at) => recordSeen(p, actor, at));
 }
 
+// A decision by a doctor who has not marked the patient seen marks them seen too, with its own audit entry.
 // Repeating the same decision is refused: it would restart the boarding clock.
 export function setDecision(db, actor, patientId, kind) {
   assertCan(actor, 'erDecision');
   const { er } = openVisit(db, patientId);
   if (!Object.hasOwn(DECISIONS, kind)) throw new Error('Unknown decision');
   if (er.decision?.kind === kind) throw new Error('Decision is unchanged');
-  return commitPatient(db, actor, 'er-decision', patientId, `ER decision: ${DECISIONS[kind]}`, (p, at) => {
+  return commitPatient(db, actor, 'er-decision', patientId, `ER decision: ${DECISIONS[kind]}`, (p, at, st) => {
+    if (!p.er.seenAt) {
+      recordSeen(p, actor, at);
+      st.audit.push({ id: db.id('a'), at, actor: who(actor), action: 'seen', patientId, summary: 'Seen by doctor' });
+    }
     p.er.decision = { kind, at, by: who(actor) };
   });
 }
@@ -216,7 +226,6 @@ export function leaveWithoutBeingSeen(db, actor, patientId) {
   assertCan(actor, 'lwbs');
   const { er } = openVisit(db, patientId);
   if (er.seenAt) throw new Error('Patient has already been seen');
-  if (er.decision) throw new Error('Patient has been seen'); // a decision means a doctor saw them
   return commitPatient(db, actor, 'lwbs', patientId, 'Left without being seen', (p, at, st) => {
     endVisit(st, actor, p, at);
     p.er.outcome = 'lwbs';
@@ -298,10 +307,11 @@ export function sepsisScreen(db, patient, now) {
   const news2 = latestNews2(db, patient.id)?.score.total ?? null;
   const age = ageAt(patient.dob, now);
   let result = 'negative';
-  if (age === null || age < ADULT_AGE) result = 'not valid for age';
+  // An unknown age (an unidentified adult, as a rule) is screened as an adult and marked.
+  if (age !== null && age < ADULT_AGE) result = 'not valid for age';
   else if (patient.er?.suspectedInfection) {
     if (qsofa >= 2 || news2 >= 5) result = 'positive';
     else if (known < 3) result = 'incomplete';
   }
-  return { result, qsofa, news2 };
+  return { result, qsofa, news2, ...(age === null ? { ageUnknown: true } : {}) };
 }

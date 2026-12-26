@@ -444,13 +444,14 @@ test('sepsisScreen takes each value from its latest reading; NEWS2 >= 5 wins ove
   assert.equal(sepsisScreen(high.db, high.p, START).result, 'positive');
 });
 
-test('sepsisScreen is not valid for age under 16 or unknown', () => {
+test('sepsisScreen is not valid for age under a known 16; an unknown age is screened and marked', () => {
   const { db } = makeDb(START);
   const make = over => triagePatient(db, NURSE, input({ suspectedInfection: true, vitals: { rr: 24, sbp: 95 }, ...over }));
   const result = over => sepsisScreen(db, make(over), START).result;
   assert.equal(result({ dob: '2010-12-21' }), 'not valid for age'); // 15
   assert.equal(result({ dob: '2010-12-20' }), 'positive'); // 16 today
-  assert.equal(result({ unidentified: true, dob: null }), 'not valid for age');
+  assert.deepEqual(sepsisScreen(db, make({ unidentified: true, dob: null }), START), { result: 'positive', qsofa: 2, news2: null, ageUnknown: true });
+  assert.equal(sepsisScreen(db, make({}), START).ageUnknown, undefined);
 });
 
 test('sepsisScreen is shown only while the patient is in the ER', () => {
@@ -533,7 +534,7 @@ test('setSuspectedInfection refuses a no-op', () => {
 test('leaveWithoutBeingSeen is refused once a decision exists', () => {
   const { db, p } = arrival();
   setDecision(db, DOC, p.id, 'home');
-  refused(db, () => leaveWithoutBeingSeen(db, NURSE, p.id), { message: 'Patient has been seen' });
+  refused(db, () => leaveWithoutBeingSeen(db, NURSE, p.id), { message: 'Patient has already been seen' });
 });
 
 test('ER actions are refused on a discharged patient', () => {
@@ -562,4 +563,42 @@ test('untriaged ER patient: time counts from the start of the ER stay, and towar
   setDecision(db, DOC, waiting.id, 'ward');
   assert.equal(erCounts(listUnit(db, 'er'), plus(300)).boarding, 1);
   assert.deepEqual(erCounts([], plus(300)), { waiting: 0, notSeen: 0, boarding: 0, longestMin: null });
+});
+
+test('a decision before Seen marks the patient seen in the same commit', () => {
+  const { db, setNow, p } = arrival();
+  setNow(plus(10));
+  const after = setDecision(db, DOC, p.id, 'icu');
+  const status = erStatus(after, plus(40));
+  assert.deepEqual([status.seen, status.seenAt, status.waitFlag, status.waitedMin, status.boarding], [true, plus(10).toISOString(), null, 10, 'icu']);
+  assert.deepEqual(after.er.seenBy, { name: DOC.name, role: 'doctor' });
+  assert.equal(after.attending, DOC.name);
+  assert.deepEqual(db.state.audit.slice(-2).map(a => [a.action, a.summary, a.patientId]),
+    [['seen', 'Seen by doctor', p.id], ['er-decision', 'ER decision: Admit to ICU', p.id]]);
+  assert.equal(new Set(db.state.audit.map(a => a.id)).size, db.state.audit.length);
+  // Changing the decision later neither repeats the entry nor moves the time seen.
+  setNow(plus(20));
+  assert.equal(setDecision(db, DOC, p.id, 'ward').er.seenAt, plus(10).toISOString());
+  assert.equal(db.state.audit.filter(a => a.action === 'seen').length, 1);
+});
+
+test('oxygen alone records no vitals set', () => {
+  const { db } = makeDb(START);
+  for (const o2 of [true, false]) {
+    const p = triagePatient(db, NURSE, input({ vitals: { o2 } }));
+    assert.deepEqual(vitalsFor(db, p.id), []);
+  }
+});
+
+test('triageExisting refuses an arrival before the patient came back to the ER', () => {
+  const { db, setNow, p } = arrival();
+  setNow(plus(30));
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  setNow(new Date(plus(90).getTime() + 30_000));
+  transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' });
+  const fields = { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 };
+  refused(db, () => triageExisting(db, NURSE, p.id, { ...fields, arrivedAt: plus(89).toISOString() }),
+    { message: 'Arrival cannot be before the patient came to the ER' });
+  // The form's times are to the minute, so the minute the stay began is accepted.
+  assert.equal(triageExisting(db, NURSE, p.id, { ...fields, arrivedAt: plus(90).toISOString() }).er.arrivedAt, plus(90).toISOString());
 });

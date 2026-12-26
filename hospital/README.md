@@ -73,7 +73,7 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 | 4 | Less urgent | green | 60 min |
 | 5 | Non-urgent | white | 120 min |
 
-**On the chart.** The ER line and panel offer re-triage, **Seen by doctor** (doctors), a disposition of discharge home, admit to Ward or admit to ICU (doctors), **Assign bed** for a waiting patient, and **Left without being seen** (before a doctor has seen them). A patient who left without being seen moves to the Discharged list, labelled so, with no discharge summary.
+**On the chart.** The ER line and panel offer re-triage, **Seen by doctor** (doctors), a disposition of discharge home, admit to Ward or admit to ICU (doctors; this also marks the patient seen if not already), **Assign bed** for a waiting patient, and **Left without being seen** (before a doctor has seen them). A patient who left without being seen moves to the Discharged list, labelled so, with no discharge summary.
 
 **Board.** Waiting and bedded patients are listed together: not yet seen first, by CTAS level then arrival; then seen patients by arrival; untriaged patients last. The summary line counts patients waiting without a bed, not yet seen and boarding, and gives the longest stay. Flags, updated when the page is redrawn:
 
@@ -81,7 +81,7 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 - **In ER:** amber from 4 h, red from 6 h.
 - **Boarding:** a patient to be admitted shows **Awaiting Ward bed** or **Awaiting ICU bed** with the time since the decision.
 
-**Sepsis screen.** Positive when infection is suspected and either qSOFA ≥ 2 (respiratory rate ≥ 22, systolic BP ≤ 100, GCS < 15) or NEWS2 ≥ 5. It is not valid under 16 or with an unknown age, and shows as incomplete if the vitals needed are missing. A positive screen shows a banner on the chart, a chip on the board and a **Start sepsis pathway** button; nothing starts on its own.
+**Sepsis screen.** Positive when infection is suspected and either qSOFA ≥ 2 (respiratory rate ≥ 22, systolic BP ≤ 100, GCS < 15) or NEWS2 ≥ 5. It is not valid under 16; a patient of unknown age is screened as an adult and marked **(age unknown)**. It shows as incomplete if the vitals needed are missing. A positive screen shows a banner on the chart, a chip on the board and a **Start sepsis pathway** button; nothing starts on its own.
 
 **Handover.** ER cards add the CTAS level, time in the ER, whether the patient has been seen, the disposition or boarding status, and any positive sepsis screen.
 

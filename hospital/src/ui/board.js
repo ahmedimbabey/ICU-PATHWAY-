@@ -9,7 +9,7 @@ import { deviceText } from '../domain/devices.js';
 import { dayWindow } from '../time.js';
 import { rassText } from './chart-clinical.js';
 import { erStatus, erCounts, sepsisScreen, timeInEr } from '../domain/er.js';
-import { ctasChip, duration, flagged, boardingText } from './er.js';
+import { ctasChip, duration, flagged, dispositionText } from './er.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -110,11 +110,6 @@ function seenText(status, now) {
   return flagged(status.waitFlag, `Not seen ${status.waitedMin}/${status.info.targetMin} min`);
 }
 
-function disposition(status) {
-  if (status?.boarding) return boardingText(status, ' · ');
-  return status?.decision ? 'Home' : '—';
-}
-
 function erRow(db, { p, status, time }, now) {
   const link = text => el('a', { text, attrs: { href: patientHref(p) } });
   const plain = content => el('div', {}, content);
@@ -131,7 +126,7 @@ function erRow(db, { p, status, time }, now) {
     cell('Seen', plain(status ? seenText(status, now) : '—')),
     cell('In ER', plain(flagged(time.losFlag, duration(time.losMin)))),
     cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
-    cell('Disposition', plain(disposition(status))),
+    cell('Disposition', plain((status && dispositionText(status, ' · ')) ?? '—')),
     cell('Alerts', alerts));
 }
 
@@ -172,7 +167,7 @@ export function boardView(ctx, root, { unit }) {
     const plain = text => el('div', { text });
     const latest = discharged ? null : latestNews2(db, p.id);
     return el('tr', {},
-      cell('Bed', link(stay.bed ?? 'Waiting')),
+      cell('Bed', link(stay.bed ?? (discharged ? '—' : 'Waiting'))),
       cell('Name', link(p.name), 'name'),
       cell('Age/Sex', plain(`${ageYears(p.dob, now)} ${p.sex}`)),
       cell('MRN', plain(p.mrn)),
