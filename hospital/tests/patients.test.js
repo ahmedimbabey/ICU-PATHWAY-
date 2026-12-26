@@ -171,3 +171,24 @@ test('listUnit discharged sorts newest discharge first', () => {
   setNow(new Date(2026, 11, 22, 8)); dischargePatient(db, DOC, a.id, 'x');
   assert.deepEqual(listUnit(db, 'discharged').map(p => p.name), ['A', 'B']);
 });
+
+test('discharge discontinues running infusion at discharge time', async () => {
+  const { createOrder, ordersFor } = await import('../src/domain/orders.js');
+  const { verifyMed } = await import('../src/domain/pharmacy.js');
+  const { infusionVolume } = await import('../src/domain/infusions.js');
+  const { PHARM } = await import('./helpers.js');
+  const { db, setNow } = makeDb(new Date(2026, 11, 20, 8));
+  const p = admitPatient(db, ADMIN, input({ unit: 'icu', bed: 'ICU1' }));
+  const o = createOrder(db, DOC, p.id, { type: 'med', details: { drug: 'Noradrenaline', dose: '8 mg in 50 mL', route: 'IV', continuous: true, startRate: 6 } });
+  verifyMed(db, PHARM, o.id);
+  const out = new Date(2026, 11, 20, 10);
+  setNow(out);
+  dischargePatient(db, DOC, p.id, 'Done');
+  const [x] = ordersFor(db, p.id);
+  assert.equal(x.status, 'discontinued');
+  assert.equal(x.discontinuedAt, out.toISOString());
+  assert.deepEqual(x.discontinuedBy, { name: DOC.name, role: 'doctor' });
+  setNow(new Date(2026, 11, 20, 12));
+  assert.equal(infusionVolume(db, o.id, new Date(2026, 11, 20, 8), out), 12);
+  assert.equal(infusionVolume(db, o.id, out, new Date(2026, 11, 20, 12)), 0);
+});

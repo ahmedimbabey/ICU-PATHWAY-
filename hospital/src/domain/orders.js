@@ -30,10 +30,15 @@ function checkDetails(type, d) {
     if (!SPECIALTIES.includes(d.specialty)) throw new Error(`Unknown specialty ${d.specialty}`);
     return { specialty: d.specialty, question: String(d.question) };
   }
-  need(d, ['drug', 'dose', 'route', 'frequency']);
+  const continuous = d?.continuous === true;
+  need(d, continuous ? ['drug', 'dose', 'route'] : ['drug', 'dose', 'route', 'frequency']);
+  if (continuous && !(Number.isFinite(d.startRate) && d.startRate > 0 && d.startRate <= 999)) {
+    throw new Error('Start rate must be more than 0 and at most 999 mL/h');
+  }
   return {
-    drug: String(d.drug), dose: String(d.dose), route: String(d.route), frequency: String(d.frequency),
+    drug: String(d.drug), dose: String(d.dose), route: String(d.route), frequency: continuous ? 'continuous' : String(d.frequency),
     indication: blank(d.indication) ? '' : String(d.indication),
+    ...(continuous ? { continuous: true, startRate: d.startRate } : {}),
   };
 }
 

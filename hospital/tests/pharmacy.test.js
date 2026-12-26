@@ -176,3 +176,11 @@ test('discharged patient: verify, reject, dose, discontinue all refused', () => 
   assert.throws(() => discontinueMed(db, DOC, c.id), /Patient is discharged/);
   assert.equal(db.state.audit.length, n);
 });
+
+test('recordDose refuses continuous order', () => {
+  const { db, p } = setup();
+  const o = createOrder(db, DOC, p.id, { type: 'med', details: { drug: 'Noradrenaline', dose: '8 mg in 50 mL', route: 'IV', continuous: true, startRate: 5 } });
+  verifyMed(db, PHARM, o.id);
+  assert.throws(() => recordDose(db, NURSE, o.id, { outcome: 'given' }), /not given as doses/);
+  assert.equal(db.state.doses.length, 0);
+});

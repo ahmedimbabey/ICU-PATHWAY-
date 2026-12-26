@@ -1,6 +1,7 @@
 import { assertCan } from '../roles.js';
 import { getOrder } from './orders.js';
 import { getPatient, guardActive } from './patients.js';
+import { rateEntry } from './infusions.js';
 
 export const DRUG_CLASSES = {
   penicillin: ['penicillin', 'amoxicillin', 'ampicillin', 'co-amoxiclav', 'piperacillin', 'flucloxacillin'],
@@ -70,6 +71,8 @@ export function verifyMed(db, actor, orderId) {
     x.status = 'verified';
     x.verifiedAt = db.now().toISOString();
     x.verifiedBy = actorRef(actor);
+    // A continuous infusion starts now, at the ordered rate.
+    if (x.details.continuous) st.infusionRates.push({ ...rateEntry(db, x, x.verifiedAt, actor, x.details.startRate), initial: true });
   });
   return fresh(db, orderId);
 }
@@ -104,6 +107,7 @@ export function discontinueMed(db, actor, orderId) {
 export function recordDose(db, actor, orderId, { outcome, note } = {}) {
   assertCan(actor, 'giveDose');
   const o = medOrder(db, orderId);
+  if (o.details.continuous) throw new Error('Continuous infusions are not given as doses');
   if (o.status !== 'verified') throw new Error('Medication is not verified');
   if (!OUTCOMES.includes(outcome)) throw new Error(`Invalid outcome ${outcome}`);
   if (outcome !== 'given' && blank(note)) throw new Error('A note is required when a dose is held or refused');

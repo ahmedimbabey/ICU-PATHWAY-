@@ -111,6 +111,12 @@ export function dischargePatient(db, actor, patientId, summaryText) {
       o.cancelledBy = { name: actor.name, role: actor.role };
       o.cancelReason = 'Patient discharged';
     }
+    for (const o of st.orders) {
+      if (o.patientId !== patientId || o.status !== 'verified' || !o.details.continuous) continue;
+      o.status = 'discontinued';
+      o.discontinuedAt = at;
+      o.discontinuedBy = { name: actor.name, role: actor.role };
+    }
     for (const e of st.events) if (e.patientId === patientId && e.endedAt === null) e.endedAt = at;
     st.drafts = st.drafts.filter(d => d.patientId !== patientId);
     st.notes.push({
