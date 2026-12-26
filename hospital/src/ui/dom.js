@@ -39,6 +39,9 @@ export function ageYears(dob, now) {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+// A balance with its sign: `+420`, `−80`, `0`.
+export const signed = n => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
 export const fmtDayMonth = t => { const d = new Date(t); return `${two(d.getDate())} ${MONTHS[d.getMonth()]}`; };
 
 // `hh:mm` if `t` is on the same local day as `now`, else `dd Mon hh:mm`.

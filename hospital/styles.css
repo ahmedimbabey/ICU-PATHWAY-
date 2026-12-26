@@ -37,9 +37,15 @@ button,.btn{font:inherit;cursor:pointer}
 .chip.lab{color:var(--draft)}
 .chip.pending{color:var(--accent)}
 .chip.news2-green{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--card))}
-.chip.news2-amber{color:var(--warn-fg);background:var(--warn-bg)}
+.chip.news2-amber,.chip.review{color:var(--warn-fg);background:var(--warn-bg)}
 .chip.news2-red{color:var(--bad);background:var(--bad-bg)}
 .news2-when{display:block;font-size:12px}
+/* The ICU board has five more columns: tighter cells, and it scrolls sideways if they still do not fit. */
+@media (min-width:700px){
+  .board.icu-board{display:block;overflow-x:auto;font-size:14px}
+  .icu-board th{font-size:12px;letter-spacing:0;padding:8px 5px}
+  .board.icu-board td>a,.board.icu-board td>div{padding:8px 5px}
+}
 .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid currentColor;letter-spacing:.03em}
 .badge.draft{color:var(--draft)}

@@ -637,6 +637,46 @@ export const STEPS = [
     check(/Entered in error by Nurse Brindle Fenn at \d\d:\d\d/.test(await page.locator('.icu-entry:has(s:has-text("IV fluids 250 mL"))').innerText()), 'void line missing');
     await page.evaluate(() => { window.__hospital.db.now = window.__now; });
   }],
+  ['ICU board shows ICU columns; ward board does not', async ({ page }) => {
+    const ICU_COLUMNS = ['Vent', 'Drips', 'Lines', 'RASS', 'Balance'];
+    const heads = async () => (await page.locator('table.board thead th').allTextContents()).join(',');
+    await page.goto(URL_ + '#/unit/icu');
+    await page.waitForSelector('table.board tbody tr');
+    check((await heads()).includes(`NEWS2,${ICU_COLUMNS.join(',')},Attending`), `ICU columns: ${await heads()}`);
+    const row = page.locator('table.board tbody tr:has-text("ICU1")');
+    const cell = name => row.locator(`td[data-label="${name}"]`);
+    check(/(AC\/VC|SIMV|PSV) \d+% P\d+\s*(\d\d \w{3} )?\d\d:\d\d/.test(await cell('Vent').innerText()), `Vent: ${await cell('Vent').innerText()}`);
+    check((await cell('Lines').innerText()).includes('CVC R IJ d'), `Lines: ${await cell('Lines').innerText()}`);
+    check(await page.locator('table.board .chip.review').count() > 0, 'no review chip');
+    check(/[+−]?\d+ mL\s+since .*07:00/.test(await cell('Balance').innerText()), `Balance: ${await cell('Balance').innerText()}`);
+    check(/^[+−-]?\d\s/.test(await cell('RASS').innerText()), `RASS: ${await cell('RASS').innerText()}`);
+    check((await cell('Drips').innerText()).includes('Noradrenaline'), `Drips: ${await cell('Drips').innerText()}`);
+    // A rate change made in the Medications tab reaches the board.
+    await cell('Name').locator('a').click();
+    await page.click('a.tab:text-is("Medications")');
+    const card = page.locator('.infusion-card:has-text("Noradrenaline")');
+    await card.locator('input[type=number]').fill('17');
+    await card.locator('button:text-is("Change rate")').click();
+    await page.waitForSelector('[data-testid="infusion-rate"]:has-text("17 mL/h")');
+    await page.click('#topbar a:text-is("ICU")');
+    await page.waitForSelector('table.board tbody tr');
+    check((await cell('Drips').innerText()).includes('Noradrenaline 17 mL/h'), `Drips after change: ${await cell('Drips').innerText()}`);
+
+    await page.goto(URL_ + '#/handover/icu');
+    const block = page.locator('article.handover-card:has-text("ICU1") .handover-icu');
+    const text = await block.innerText();
+    for (const part of ['Noradrenaline 17 mL/h', 'CVC R IJ d', 'RASS', 'Balance this ICU day so far']) check(text.includes(part), `handover lacks ${part}: ${text}`);
+    await page.goto(URL_ + '#/handover/icu/previous');
+    await page.waitForSelector('h1:text-is("Handover — ICU (previous shift)")');
+    check((await block.innerText()).includes('Balance this shift'), 'previous shift balance label missing');
+
+    for (const unit of ['ward', 'er']) {
+      await page.goto(URL_ + `#/unit/${unit}`);
+      await page.waitForSelector(`h1:text-is("${unit === 'er' ? 'ER' : 'Medical Ward'}")`);
+      const found = (await heads()).split(',').filter(h => ICU_COLUMNS.includes(h));
+      check(!found.length, `${unit} board has ICU columns: ${found}`);
+    }
+  }],
 ];
 
 async function main() {

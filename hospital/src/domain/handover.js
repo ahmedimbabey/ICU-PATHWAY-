@@ -7,6 +7,7 @@ import { latestNews2 } from './news2.js';
 import { vitalsFor, flagVitals } from './vitals.js';
 import { bundleStatus } from './bundles.js';
 import { abnormalLabs, firstLine, OPEN } from './summary.js';
+import { icuSummary } from './icu.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
@@ -34,6 +35,14 @@ export function saveHandoverNote(db, actor, patientId, text, expectedShiftStart)
   return copyNote(db.state.handoverNotes.find(n => n.id === id));
 }
 
+// The ICU block of a card. Like NEWS2 and vitals it shows the latest values, even on an ended shift's page;
+// only `balanceShift` belongs to the shift.
+function icuBlock(db, patientId, shift) {
+  const now = db.now();
+  const { balanceBetween, ...summary } = icuSummary(db, patientId, now);
+  return { ...summary, balanceShift: balanceBetween(shift.start, new Date(Math.min(shift.end, now))) };
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -52,6 +61,7 @@ function card(db, patient, shift, now) {
   return {
     patient: structuredClone(patient),
     bed: currentStay(patient).bed,
+    ...(currentStay(patient).unit === 'icu' ? { icu: icuBlock(db, pid, shift) } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

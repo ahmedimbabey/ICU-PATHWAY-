@@ -1,12 +1,12 @@
 // Shift handover pages (current shift, and the previous one read-only): one card per active patient, printable.
-import { el, fmtDateTime, fmtShortTime, ageYears, hhmm, showError } from './dom.js';
+import { el, fmtDateTime, fmtShortTime, ageYears, hhmm, showError, signed } from './dom.js';
 import { can } from '../roles.js';
 import { handoverFor, saveHandoverNote, SHIFT_CHANGED } from '../domain/handover.js';
 import { NEWS2_BANDS } from '../domain/news2.js';
-import { shiftWindow } from '../time.js';
-import { UNIT_LABELS, news2Chip } from './board.js';
+import { shiftWindow, dayWindow } from '../time.js';
+import { UNIT_LABELS, news2Chip, dripText, deviceChips } from './board.js';
 import { TRENDS } from './chart.js';
-import { VITAL_LABELS } from './chart-clinical.js';
+import { VITAL_LABELS, rassText } from './chart-clinical.js';
 
 const TAB_LABELS = { er: 'ER', ward: 'Ward', icu: 'ICU' };
 
@@ -42,7 +42,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes and concerns are from that shift. NEWS2, vitals, labs and orders show the latest values.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns and the ICU balance are from that shift. NEWS2, vitals, labs, orders and the rest of the ICU block show the latest values.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -50,7 +50,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('a', { cls: 'tab', text: label, attrs: { href: path(u), ...(u === unit ? { 'aria-current': 'page' } : {}) } }))));
   if (!patients.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
   for (const c of patients) {
-    root.append(handoverCard(c, now, previous ? 'that shift' : 'this shift', previous ? concernsText(c) : concernsForm(ctx, root, c, shift)));
+    root.append(handoverCard(c, now, previous, previous ? concernsText(c) : concernsForm(ctx, root, c, shift)));
   }
 }
 
@@ -83,6 +83,20 @@ function news2Field(latest, hasVitals, now) {
     latest.newerIncompleteAt ? el('span', { cls: 'muted', text: `Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}` }) : null));
 }
 
+function icuField(icu, now, previous) {
+  const at = t => fmtShortTime(t, now);
+  const line = (label, ...content) => el('p', {}, el('strong', { text: `${label}: ` }), ...content);
+  return el('div', { cls: 'handover-icu' }, field('ICU',
+    line('Ventilator', icu.vent ? `${icu.vent.text} · ${at(icu.vent.at)}` : 'None'),
+    line('Drips', icu.drips.length ? icu.drips.map(d => `${dripText(d)} · ${at(d.at)}`).join('; ') : 'None'),
+    line('Lines and tubes', icu.devices.length ? '' : 'None'),
+    icu.devices.length ? deviceChips(icu.devices) : null,
+    line('RASS', icu.rass ? `${rassText(icu.rass.value)} · ${at(icu.rass.at)}` : 'None'),
+    previous
+      ? line('Balance this shift', `${signed(icu.balanceShift)} mL`)
+      : line('Balance this ICU day so far', `${signed(icu.balanceToday)} mL since ${at(dayWindow(now).start)}`)));
+}
+
 // The shift's note (or None), and on its own line any addendum signed since.
 function noteField(title, { note, addendum }) {
   return field(title,
@@ -90,14 +104,16 @@ function noteField(title, { note, addendum }) {
     addendum === null ? null : el('p', { text: `Addendum: ${addendum}` }));
 }
 
-function handoverCard(c, now, which, concerns) {
+function handoverCard(c, now, previous, concerns) {
   const p = c.patient;
+  const which = previous ? 'that shift' : 'this shift';
   return el('article', { cls: 'card handover-card', attrs: { 'data-patient': p.id } },
     el('h2', {}, `${c.bed} · `, el('a', { text: p.name, attrs: { href: `#/patient/${encodeURIComponent(p.id)}/overview` } })),
     el('p', {}, `${ageYears(p.dob, now)} ${p.sex} · ${p.diagnosis} · `, p.allergies.length
       ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
       : el('span', { cls: 'muted', text: 'No known allergies' })),
     news2Field(c.news2, c.vitalsAt !== null, now),
+    c.icu ? icuField(c.icu, now, previous) : null,
     c.vitalsAt
       ? list(`Abnormal vitals (${fmtShortTime(c.vitalsAt, now)})`, c.abnormalVitals.map(v => `${VITAL_LABELS[v.field]} ${v.value} ${v.flag}`))
       : field('Abnormal vitals', el('p', { cls: 'muted', text: 'No vitals recorded' })),

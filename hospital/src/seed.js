@@ -10,6 +10,9 @@ import { recordVitals } from './domain/vitals.js';
 import { createOrder, resultLab, reportImaging, replyConsult } from './domain/orders.js';
 import { verifyMed, rejectMed, recordDose } from './domain/pharmacy.js';
 import { startEvent, endEvent, tickItem, windowFor } from './domain/bundles.js';
+import { recordFluid, recordHourlyObs, recordVent } from './domain/icu-entries.js';
+import { recordRate } from './domain/infusions.js';
+import { entryWindowStart } from './time.js';
 import { buildDischargeSummary } from './domain/summary.js';
 import { makeAccount } from './domain/staff.js';
 
@@ -25,11 +28,15 @@ const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest 
 const lab = (m, panel, v, o) => ({ t: 'lab', m, panel, v, ...o });
 const img = (m, study, ind, rep, o) => ({ t: 'img', m, study, ind, rep, ...o });
 const con = (m, sp, q, rep, o) => ({ t: 'con', m, sp, q, rep, ...o });
-// o: f 'verify' | 'reject' | 'pending'; n doses; ev hours between doses; held (note for the 2nd dose); why (reject reason)
+// o: f 'verify' | 'reject' | 'pending'; rates [[hours before now, mL/h]] for a continuous infusion (`inf`); n doses; ev hours between doses; held (note for the 2nd dose); why (reject reason)
 const med = (m, drug, dose, route, freq, ind, o) => ({ t: 'med', m, drug, dose, route, freq, ind, ...o });
+const inf = (m, drug, dose, ind, start, rates) => med(m, drug, dose, 'IV', 'continuous', ind, { continuous: true, start, rates });
 
 // stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
-// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]; o2 = vitals are taken on oxygen. ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]]].
+// v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]; o2 = vitals are taken on oxygen.
+// ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]], device site].
+// Current ICU patients also have: icu = { rass, urine (mL/h), intake [[category, mL/h]], drain (mL every 4 h),
+// vent [[hours before now (null = start of the chart), mode, fio2, peep, vt, rate, ps]] }.
 const ROWS = [
   { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
     v: [118, 86, 50, 24, 93, 38.9, 15, 3, null], o2: true,
@@ -87,15 +94,18 @@ const ROWS = [
     v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18], o2: true,
     adm: 'Severe pneumonia with septic shock. Intubated for respiratory failure, central line and noradrenaline started. Transferred from ER.',
     prog: 'Remains on noradrenaline, lactate improving. Lung protective ventilation. Meropenem continued.', nn: 'Sedation score checked. Oral care and eye care done. Pressure areas intact.',
-    ev: [['intubated', 200], ['central_line', 210]],
+    ev: [['intubated', 200, [], 'Oral ETT'], ['central_line', 210, [], 'R IJ'], ['arterial_line', 215, [], 'R radial'], ['urinary_catheter', 190, [], 'Urethral']],
+    icu: { rass: -3, urine: 30, intake: [['IV fluids', 100], ['Enteral feed', 20]],
+      vent: [[null, 'AC/VC', 70, 12, 420, 24, null], [11, 'AC/VC', 55, 10, 420, 22, null], [3, 'SIMV', 45, 8, 450, 18, 10]] },
     ord: [lab(10, 'LACTATE', { lac: 5.8 }, { u: 'stat' }), lab(40, 'ABG', { ph: 7.28, pco2: 7.1, po2: 8.4, hco3: 21 }), lab(40, 'CRP', { crp: 260 }), lab(40, 'CBC', { hb: 10.9, wbc: 21.4, plt: 120 }),
       img(240, 'CT chest', 'Pneumonia, ARDS', 'Dense bilateral consolidation with air bronchograms. No pneumothorax.'),
-      med(200, 'Noradrenaline', '0.1 mcg/kg/min', 'IV', 'infusion', 'Septic shock', { n: 4, ev: 12 }), med(200, 'Meropenem', '1 g', 'IV', 'q8h', 'Septic shock', { n: 8, ev: 8 })] },
+      inf(200, 'Noradrenaline', '8 mg in 50 mL', 'Septic shock', 5, [[18, 8], [12, 12], [7, 9], [2, 8]]), med(200, 'Meropenem', '1 g', 'IV', 'q8h', 'Septic shock', { n: 8, ev: 8 })] },
   { name: 'Maribel Tashe', sex: 'F', age: 58, h: 44, stays: ['icu ICU2'], dx: 'Severe sepsis, intra-abdominal source', pr: ['Diverticular disease'], al: ['Penicillin'],
     v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28], o2: true,
     adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line placed. Surgical plan agreed.',
     prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
-    ev: [['central_line', 30]],
+    ev: [['central_line', 30, [], 'R IJ'], ['urinary_catheter', 35, [], 'Urethral']],
+    icu: { rass: 0, urine: 90, intake: [['IV fluids', 60]], drain: 40 },
     ord: [lab(10, 'LACTATE', { lac: 3.2 }, { u: 'stat' }), lab(10, 'BMP', { na: 137, k: 3.9, cr: 132, urea: 10.1, glu: 9.1 }), lab(10, 'CBC', { hb: 10.5, wbc: 19.8, plt: 190 }),
       img(40, 'CT abdomen/pelvis', 'Peritonitis', 'Sigmoid diverticulitis with a contained perforation and localised collection.', { u: 'stat' }),
       con(60, 'Infectious Diseases', 'Penicillin allergy: antibiotic options for intra-abdominal sepsis?', 'Avoid penicillins. Use meropenem with metronidazole and review cultures at 48 hours.'),
@@ -105,16 +115,19 @@ const ROWS = [
     v: [98, 104, 62, 22, 91, 37.9, 9, 0, 35], o2: true,
     adm: 'Post-operative ARDS after bowel resection. Intubated and ventilated, central line in place.',
     prog: 'Prone positioning tolerated. Oxygenation improved. Plan to reduce sedation tomorrow.', nn: 'Turned two-hourly, cuff pressure checked. Sedation holiday not yet possible.',
-    ev: [['intubated', 20], ['central_line', 40]],
+    ev: [['intubated', 20, [], 'Oral ETT'], ['central_line', 40, [], 'L subclavian'], ['arterial_line', 45, [], 'L radial'], ['feeding_tube', 120, [], 'NG']],
+    icu: { rass: -4, urine: 140, intake: [['Enteral feed', 40], ['IV fluids', 20]],
+      vent: [[null, 'AC/PC', 80, 14, 380, 26, null], [14, 'AC/PC', 60, 12, 400, 24, null], [5, 'AC/VC', 45, 10, 400, 20, null]] },
     ord: [lab(10, 'ABG', { ph: 7.31, pco2: 6.8, po2: 7.9, hco3: 24 }, { u: 'urgent' }), lab(10, 'CBC', { hb: 9.8, wbc: 13.5, plt: 180 }), img(30, 'Chest X-ray', 'ARDS', 'Bilateral diffuse infiltrates. Endotracheal tube and central line in good position.'),
-      med(40, 'Fentanyl', '50 mcg/h', 'IV', 'infusion', 'Sedation', { n: 6, ev: 8 }), med(40, 'Pantoprazole', '40 mg', 'IV', 'daily', 'Stress ulcer prophylaxis', { n: 3, ev: 24 }),
+      inf(40, 'Fentanyl', '500 mcg in 50 mL', 'Sedation', 5, [[9, 4]]), med(40, 'Pantoprazole', '40 mg', 'IV', 'daily', 'Stress ulcer prophylaxis', { n: 3, ev: 24 }),
       img(0, 'Echocardiogram', 'ARDS, assess right heart', null, { ago: 90 })] },
   { name: 'Lysandra Pell', sex: 'F', age: 34, h: 70, stays: ['icu ICU4'], dx: 'Diabetic ketoacidosis', pr: ['Type 1 diabetes'], al: [],
     v: [112, 100, 62, 26, 98, 37.0, 15, 3, 40],
+    icu: { rass: 0, urine: 130, intake: [['IV fluids', 220]] },
     adm: 'Vomiting and abdominal pain for 2 days, missed insulin. Glucose 28, pH 7.12. Insulin infusion started.',
     prog: 'Ketones falling, pH 7.28. Continue insulin infusion and potassium replacement.', nn: 'Hourly glucose and ketones. Fluid balance chart running.',
     ord: [lab(10, 'BMP', { na: 131, k: 5.6, cr: 98, urea: 8.9, glu: 28.4 }, { u: 'stat' }), lab(10, 'ABG', { ph: 7.12, pco2: 3.1, po2: 12.5, hco3: 9 }, { u: 'stat' }),
-      med(20, 'Insulin', '0.1 units/kg/h', 'IV', 'infusion', 'DKA', { n: 4, ev: 6 }), med(20, 'Potassium chloride', '20 mmol', 'IV', 'q6h', 'DKA', { n: 3, ev: 6 })] },
+      inf(20, 'Insulin', '50 units in 50 mL', 'DKA', 6, [[15, 5], [6, 3]]), med(20, 'Potassium chloride', '20 mmol', 'IV', 'q6h', 'DKA', { n: 3, ev: 6 })] },
   { name: 'Wendell Fairbank', sex: 'M', age: 56, h: 0, out: 68, stays: ['er ER4', 'icu ICU2 4', 'ward W4 32'], dx: 'Community-acquired pneumonia with sepsis', pr: ['Hypertension'], al: [],
     v: [96, 118, 70, 18, 96, 37.2, 15, 1, 55],
     adm: 'Fever, productive cough and hypotension. Sepsis pathway started in ER, transferred to ICU for vasopressor support.',
@@ -147,6 +160,33 @@ export function buildSeed(now) {
   const plan = [];
   const at = (t, fn) => plan.push({ t, seq: plan.length, fn });
 
+  // The hourly chart of one ICU patient. Each hour is charted 55 minutes in, so the current hour may still be open.
+  const scheduleIcuChart = (s, id, from, sched) => {
+    const { rass, urine, intake, drain, vent = [] } = s.icu;
+    const first = new Date(from);
+    first.setMinutes(55, 0, 0);
+    let skipped = false;
+    for (let n = 0, t = first.getTime(); t <= nowMs; n++, t += H) {
+      // About one hour in nine has no vitals, never two running: urine is still charted.
+      skipped = !skipped && hash(`${s.name}|${n}`) % 9 === 0;
+      const { uo, ...set } = vitalsAt(s.v, n);
+      const obs = skipped ? undefined : { ...set, rass: Math.min(4, rass + (hash(`${s.name}|rass|${n}`) % 5 === 0 ? 1 : 0)), ...(s.o2 && { o2: true }) };
+      const urineMl = urine + 3 * [0, 2, -1, 3, -2, 1][n % 6];
+      sched(t, () => {
+        recordHourlyObs(db, NURSE, id.value, { hour: clock, vitals: obs, urineMl });
+        for (const [category, ml] of intake) recordFluid(db, NURSE, id.value, { dir: 'in', category, ml, hour: clock });
+        if (drain && n % 4 === 3) recordFluid(db, NURSE, id.value, { dir: 'out', category: 'Drain', ml: drain, hour: clock });
+      });
+    }
+    for (const [hoursAgo, mode, fio2, peep, vt, rate, ps] of vent) {
+      sched(hoursAgo === null ? from : nowMs - hoursAgo * H, () => {
+        // Skipped if the intubation event has been removed from data/bundles.js.
+        if (!db.state.events.some(e => e.patientId === id.value && e.type === 'intubated' && e.endedAt === null)) return;
+        recordVent(db, NURSE, id.value, { mode, fio2, peep, vt, rate, ps });
+      });
+    }
+  };
+
   for (const s of ROWS) {
     const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
     const end = s.out != null ? startMs + s.out * H : Infinity;
@@ -173,14 +213,17 @@ export function buildSeed(now) {
     sched(when(15), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
     sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
-    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, { ...vitalsAt(s.v, n), ...(s.o2 && { o2: true }) }));
+    // ICU charting is hourly, from the start of the previous ICU day (or an hour after arrival, if later);
+    // before that, and on other units, vitals are four-hourly.
+    const chartFrom = s.icu ? Math.max(entryWindowStart(now).getTime(), t0 + (Number(moves.at(-1)?.[2] ?? 0) + 1) * H) : Infinity;
+    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs && t < chartFrom; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, { ...vitalsAt(s.v, n), ...(s.o2 && { o2: true }) }));
 
     // Bundle content is user-editable: skip events/ticks that no longer exist instead of failing.
     const eventInstance = type => db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null
       && BUNDLES.find(b => b.id === i.bundleId)?.trigger?.event === type);
-    for (const [type, m, ticks = []] of s.ev ?? []) {
+    for (const [type, m, ticks = [], site = null] of s.ev ?? []) {
       if (!EVENT_TYPES.some(e => e.id === type)) continue;
-      sched(when(m), () => startEvent(db, NURSE, id.value, type));
+      sched(when(m), () => startEvent(db, NURSE, id.value, type, { site }));
       for (const [pos, dm] of ticks) {
         sched(when(m + dm), () => {
           const inst = eventInstance(type);
@@ -194,7 +237,7 @@ export function buildSeed(now) {
       const t = o.ago != null ? nowMs - o.ago * MIN : when(o.m);
       const ref = { id: null };
       const details = { lab: { panel: o.panel }, img: { study: o.study, indication: o.ind }, con: { specialty: o.sp, question: o.q },
-        med: { drug: o.drug, dose: o.dose, route: o.route, frequency: o.freq, indication: o.ind } }[o.t];
+        med: { drug: o.drug, dose: o.dose, route: o.route, frequency: o.freq, indication: o.ind, ...(o.continuous && { continuous: true, startRate: o.start }) } }[o.t];
       sched(t, () => { ref.id = createOrder(db, DOC, id.value, { type: { img: 'imaging', con: 'consult' }[o.t] ?? o.t, urgency: o.u ?? 'routine', details }).id; });
       if (o.t === 'lab' && o.v) sched(t + 40 * MIN, () => resultLab(db, LAB, ref.id, o.v));
       if (o.t === 'img' && o.rep) sched(t + 50 * MIN, () => reportImaging(db, RAD, ref.id, o.rep));
@@ -202,11 +245,14 @@ export function buildSeed(now) {
       if (o.t === 'med' && o.f === 'reject') sched(t + 25 * MIN, () => rejectMed(db, PHARM, ref.id, o.why));
       if (o.t === 'med' && o.f !== 'pending' && o.f !== 'reject') {
         sched(t + 20 * MIN, () => verifyMed(db, PHARM, ref.id));
-        for (let j = 0; j < (o.n ?? 6); j++) {
+        for (const [hoursAgo, rate] of o.rates ?? []) sched(nowMs - hoursAgo * H, () => recordRate(db, NURSE, ref.id, rate));
+        for (let j = 0; !o.continuous && j < (o.n ?? 6); j++) {
           sched(t + 45 * MIN + j * (o.ev ?? 8) * H, () => recordDose(db, NURSE, ref.id, j === 1 && o.held ? { outcome: 'held', note: o.held } : { outcome: 'given' }));
         }
       }
     }
+
+    if (s.icu) scheduleIcuChart(s, id, chartFrom, sched);
 
     if (s.out != null) {
       at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));

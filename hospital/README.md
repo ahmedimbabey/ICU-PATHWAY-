@@ -73,6 +73,20 @@ The top-bar **Handover** link opens the unit you are viewing, otherwise ICU.
 
 Loading this version replaces data saved by the previous version with fresh demo data.
 
+## ICU
+
+**ICU chart tab.** A patient in the ICU has an **ICU chart** tab: a 24-hour sheet from 07:00 to 07:00 with one column per hour. It shows vitals and RASS, ventilator settings, each running infusion, fluids in and out, and a running balance. Nurses and doctors record hourly observations (vitals and urine), fluids, ventilator settings (only while **Intubated / ventilated** is active) and rate changes, for the current or previous ICU day. Finished hours with no vitals or no urine are marked missing. A wrong fluid, ventilator or rate entry is marked **Entered in error**: it stays visible but no longer counts. After the patient leaves the ICU the tab is read-only.
+
+**Infusions.** A doctor ticks **Continuous infusion** on a medication order, puts the concentration in the dose field and gives a starting rate in mL/h. It runs from pharmacist verification until it is discontinued or the patient is discharged; a rate of 0 pauses it. Continuous orders are not given as doses: the Medications tab lists them under **Infusions**, with the rate history and **Change rate**, in any unit. The volume run counts towards intake.
+
+**Lines and tubes.** Intubation, central line, urinary catheter, arterial line and feeding tube events can take a site and an earlier insertion time (up to 14 days back). They show the day in place, counting the insertion date as day 1, and turn amber with **review** from day 7 (ETT, CVC, arterial line), 3 (urinary catheter) or 14 (feeding tube). These are placeholder defaults, set in `src/data/bundles.js`.
+
+**ICU board.** The ICU board adds **Vent**, **Drips**, **Lines**, **RASS** and **Balance** (this ICU day so far) after NEWS2, each value with its time. The ER and Ward boards do not have them.
+
+**Handover.** Cards for ICU patients add an **ICU** block with the same information. The current shift page shows the balance for the ICU day so far; the previous shift page shows the balance for that shift.
+
+The steps in the ICU bundles (VAP, CLABSI, DVT, stress ulcer, CAUTI) are still placeholders.
+
 ## Reset demo data
 
 Click **Reset demo data** in the top bar (confirm) to discard all changes and reload the sample patients.

@@ -1,5 +1,5 @@
 // ICU chart tab: the 24-hour observation sheet (07:00–07:00) and the entry panel for one hour.
-import { el, showError, runAction, hhmm, two, fmtDate, fmtDayMonth } from './dom.js';
+import { el, showError, runAction, hhmm, two, fmtDate, fmtDayMonth, signed } from './dom.js';
 import { VITAL_LABELS, RASS_VALUES, rassText } from './chart-clinical.js';
 import { can } from '../roles.js';
 import { icuDay } from '../domain/icu.js';
@@ -18,7 +18,6 @@ const VENT_INPUTS = [['fio2', 'FiO₂ %'], ['peep', 'PEEP (cmH₂O)'], ['vt', 'V
 let kept = null;
 
 const ms = t => new Date(t).getTime();
-const signed = n => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 const ventText = v => `${v.mode} ${v.fio2}% P${v.peep} Vt${v.vt} f${v.rate}${v.ps === null ? '' : ` PS${v.ps}`}`;
 const numberOf = box => (box.value.trim() === '' ? NaN : Number(box.value));
 const field = (label, id, control) => el('div', {}, el('label', { text: label, attrs: { for: id } }), control);

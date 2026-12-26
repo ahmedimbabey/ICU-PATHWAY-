@@ -7,6 +7,8 @@ import { createOrder, resultLab } from '../src/domain/orders.js';
 import { verifyMed, recordDose } from '../src/domain/pharmacy.js';
 import { addNote, addAddendum } from '../src/domain/notes.js';
 import { saveDraft } from '../src/domain/drafts.js';
+import { startEvent } from '../src/domain/bundles.js';
+import { recordFluid, recordVent } from '../src/domain/icu-entries.js';
 import { handoverFor, saveHandoverNote } from '../src/domain/handover.js';
 
 const at = (h, m = 0, day = 20) => new Date(2026, 11, day, h, m);
@@ -230,4 +232,46 @@ test('saved card data is a copy, not live state', () => {
   c.patient.name = 'changed';
   assert.equal(card(db, 'icu', at(9), pid).concerns.text, 'keep');
   assert.equal(card(db, 'icu', at(9), pid).patient.name, 'Patient ICU1');
+});
+
+function infusion(db, pid, startRate) {
+  const o = createOrder(db, DOC, pid, { type: 'med', details: { drug: 'Noradrenaline', dose: '8 mg in 50 mL', route: 'IV', continuous: true, startRate } });
+  verifyMed(db, PHARM, o.id);
+}
+
+test('handover ICU card has icu summary; non-ICU card has none', () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  const ward = admit(db, 'W1', 'ward');
+  infusion(db, pid, 8);
+  startEvent(db, NURSE, pid, 'intubated', { site: 'Oral ETT' });
+  recordVent(db, NURSE, pid, { mode: 'SIMV', fio2: 40, peep: 8, vt: 450, rate: 14 });
+  recordVitals(db, NURSE, pid, { rass: -2 });
+  setNow(at(9));
+  recordFluid(db, NURSE, pid, { dir: 'in', category: 'IV fluids', ml: 500, hour: at(8) });
+
+  const { icu } = card(db, 'icu', at(9), pid);
+  assert.deepEqual(icu.vent, { text: 'SIMV 40% P8', at: at(8).toISOString() });
+  assert.deepEqual(icu.drips, [{ label: 'Noradrenaline', rate: 8, paused: false, at: at(8).toISOString() }]);
+  assert.deepEqual(icu.devices.map(d => [d.short, d.site, d.day, d.review]), [['ETT', 'Oral ETT', 1, false]]);
+  assert.deepEqual(icu.rass, { value: -2, at: at(8).toISOString() });
+  assert.equal(icu.balanceToday, 508);
+  assert.equal(icu.balanceShift, 508);
+  assert.equal('icu' in card(db, 'ward', at(9), ward), false);
+});
+
+test("previous shift balance uses that shift's window", () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'ICU1');
+  infusion(db, pid, 10); // 110 mL by 19:00, 5 mL more by 19:30
+  setNow(at(10));
+  recordFluid(db, NURSE, pid, { dir: 'out', category: 'Urine', ml: 300, hour: at(10) });
+  setNow(at(19, 30));
+  recordFluid(db, NURSE, pid, { dir: 'in', category: 'Oral', ml: 100, hour: at(19) });
+
+  const previous = handoverFor(db, 'icu', new Date(at(19).getTime() - 1)).patients[0].icu;
+  assert.equal(previous.balanceShift, 110 - 300);
+  const current = handoverFor(db, 'icu', at(19, 30)).patients[0].icu;
+  assert.equal(current.balanceShift, 100 + 5);
+  assert.equal(current.balanceToday, 115 - 300 + 100);
 });

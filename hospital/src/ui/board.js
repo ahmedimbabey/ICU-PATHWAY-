@@ -1,9 +1,13 @@
-import { el, fmtDate, fmtShortTime, ageYears, dayNumber } from './dom.js';
+import { el, fmtDate, fmtShortTime, ageYears, dayNumber, signed } from './dom.js';
 import { can } from '../roles.js';
 import { listUnit, currentStay } from '../domain/patients.js';
 import { patientAlerts } from '../domain/summary.js';
 import { latestNews2, NEWS2_BANDS } from '../domain/news2.js';
 import { vitalsFor } from '../domain/vitals.js';
+import { icuSummary } from '../domain/icu.js';
+import { deviceText } from '../domain/devices.js';
+import { dayWindow } from '../time.js';
+import { rassText } from './chart-clinical.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -31,6 +35,30 @@ function news2Cell(latest, hasVitals, now) {
     latest.newerIncompleteAt ? line(`Newer incomplete set ${fmtShortTime(latest.newerIncompleteAt, now)}`) : null);
 }
 
+export const dripText = d => `${d.label} ${d.paused ? 'paused' : `${d.rate} mL/h`}`;
+
+// Lines and tubes with their days in place; those due for review are amber.
+export const deviceChips = devices => el('div', { cls: 'chips' },
+  ...devices.map(d => el('span', { cls: d.review ? 'chip review' : 'chip', text: deviceText(d) })));
+
+const ICU_HEADS = ['Vent', 'Drips', 'Lines', 'RASS', 'Balance'];
+
+// Board cells under ICU_HEADS, in order. Every value carries the time it was recorded or counted from.
+function icuCells(db, patientId, now) {
+  const icu = icuSummary(db, patientId, now);
+  const when = at => el('span', { cls: 'news2-when muted', text: fmtShortTime(at, now) });
+  const timed = (value, at) => el('div', {}, el('span', { text: value }), when(at));
+  const none = () => el('div', { text: '—' });
+  return [
+    icu.vent ? timed(icu.vent.text, icu.vent.at) : none(),
+    icu.drips.length ? el('div', {}, ...icu.drips.flatMap(d => [el('span', { cls: 'drip', text: dripText(d) }), when(d.at)])) : none(),
+    icu.devices.length ? deviceChips(icu.devices) : none(),
+    icu.rass ? timed(rassText(icu.rass.value), icu.rass.at) : none(),
+    el('div', {}, el('span', { text: `${signed(icu.balanceToday)} mL ` }),
+      el('span', { cls: 'news2-when muted', text: `since ${fmtShortTime(dayWindow(now).start, now)}` })),
+  ];
+}
+
 export function alertChips(a, news2Score) {
   const chips = [];
   if (a.news2Band) {
@@ -52,6 +80,7 @@ export function boardView(ctx, root, { unit }) {
   }
   const now = db.now();
   const discharged = unit === 'discharged';
+  const icu = unit === 'icu';
   const toolbar = el('div', { cls: 'toolbar' }, el('h1', { text: UNIT_LABELS[unit] }));
   if (can(actor.role, 'admit')) toolbar.append(el('a', { cls: 'btn', text: '+ Admit patient', attrs: { href: '#/admit' } }));
   root.append(toolbar);
@@ -59,7 +88,7 @@ export function boardView(ctx, root, { unit }) {
   const patients = listUnit(db, unit);
   if (!patients.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
 
-  const heads = ['Bed', 'Name', 'Age/Sex', 'MRN', 'Diagnosis', discharged ? 'Discharged' : 'Day', ...(discharged ? [] : ['NEWS2']), 'Attending', 'Alerts'];
+  const heads = ['Bed', 'Name', 'Age/Sex', 'MRN', 'Diagnosis', discharged ? 'Discharged' : 'Day', ...(discharged ? [] : ['NEWS2']), ...(icu ? ICU_HEADS : []), 'Attending', 'Alerts'];
   const tbody = el('tbody');
   for (const p of patients) {
     const stay = currentStay(p) ?? p.stays.at(-1);
@@ -76,11 +105,12 @@ export function boardView(ctx, root, { unit }) {
       cell('Diagnosis', plain(p.diagnosis)),
       cell(discharged ? 'Discharged' : 'Day', plain(discharged ? fmtDate(p.dischargedAt) : String(dayNumber(p.admittedAt, now)))),
       discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
+      ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
       cell('Attending', plain(p.attending)),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
     ));
   }
-  root.append(el('table', { cls: 'board' },
+  root.append(el('table', { cls: icu ? 'board icu-board' : 'board' },
     el('thead', {}, el('tr', {}, ...heads.map(h => el('th', { text: h, attrs: { scope: 'col' } })))),
     tbody));
 }

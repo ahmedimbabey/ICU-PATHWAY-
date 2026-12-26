@@ -10,6 +10,8 @@ import { compliance } from '../src/domain/compliance.js';
 import { BUNDLES, EVENT_TYPES } from '../src/data/bundles.js';
 import { allergyMatch } from '../src/domain/pharmacy.js';
 import { latestNews2 } from '../src/domain/news2.js';
+import { icuSummary } from '../src/domain/icu.js';
+import { rateHistory, infusionsFor } from '../src/domain/infusions.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -117,5 +119,43 @@ test('seed: NEWS2 shows a high and an amber patient, and some patients are on ox
     assert.ok(bands.includes('high'), bands.join());
     assert.ok(bands.includes('medium') || bands.includes('lowMedium'), bands.join());
     assert.ok(db.state.vitals.some(v => v.o2 === true));
+  }
+});
+
+test('seed has ICU data', () => {
+  // The last two are just after the 07:00 day boundary and late in an hour.
+  for (const now of [...NOWS, new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 6, 59)]) {
+    const db = dbAt(now);
+    const icu = listUnit(db, 'icu');
+    const summaries = icu.map(p => icuSummary(db, p.id, now));
+
+    for (const p of icu) {
+      const sets = db.state.vitals.filter(v => v.patientId === p.id && v.rass !== undefined && now - Date.parse(v.at) <= 24 * 3_600_000)
+        .map(v => Date.parse(v.at)).sort((a, b) => a - b);
+      assert.ok(sets.length >= 12, `${p.name} vitals ${sets.length}`);
+      assert.ok(sets.every((t, i) => i === 0 || t - sets[i - 1] <= 2 * 3_600_000), `${p.name} vitals gap`);
+      assert.ok(db.state.fluids.some(f => f.patientId === p.id && f.category === 'Urine'), `${p.name} urine`);
+    }
+
+    // Over the last full ICU day, so that it holds just after 07:00 too.
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getHours() < 7 ? 1 : 0), 7);
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 7);
+    const balances = summaries.map(s => s.balanceBetween(yesterday, today));
+    assert.ok(balances.some(b => b > 0) && balances.some(b => b < 0), balances.join());
+
+    const ventilated = icu.filter((p, i) => summaries[i].devices.some(d => d.type === 'intubated' && d.site)
+      && db.state.ventSettings.filter(v => v.patientId === p.id).length >= 2);
+    assert.ok(ventilated.length >= 2, `ventilated ${ventilated.length}`);
+    for (const p of ventilated) assert.ok(icuSummary(db, p.id, now).vent, p.name);
+
+    const running = icu.flatMap(p => infusionsFor(db, p.id, now));
+    assert.ok(running.length >= 2);
+    assert.ok(running.some(r => rateHistory(db, r.order.id).filter(e => !e.initial && !e.voidedAt).length >= 3));
+    assert.ok(!db.state.orders.some(o => o.details.frequency === 'infusion'));
+
+    const devices = summaries.flatMap(s => s.devices);
+    assert.ok(devices.every(d => d.site), 'site missing');
+    assert.ok(devices.some(d => d.review), 'nothing due for review');
+    assert.ok(devices.some(d => d.type === 'urinary_catheter' && d.review));
   }
 });
