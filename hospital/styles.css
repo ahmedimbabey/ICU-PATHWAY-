@@ -56,6 +56,16 @@ button,.btn{font:inherit;cursor:pointer}
 .er-panel [aria-pressed=true]:disabled{cursor:default}
 .er-panel .form{padding:8px 0}
 .er-row{max-width:360px}
+.ward-panel section+section,.risk-tool+.risk-tool{border-top:1px solid var(--line)}
+.ward-panel h3,.risk-card h3{margin:10px 0 4px}
+.ward-panel p,.risk-card p{margin:4px 0}
+.ward-panel .toolbar,.risk-card .toolbar{margin:4px 0;gap:8px}
+.ward-panel .form,.risk-card .form{padding:8px 0;max-width:480px}
+.risk-tool{padding:4px 0}
+.risk-tool h4{margin:4px 0;font-size:15px}
+.risk-form fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:4px 10px;min-width:0}
+.risk-form legend{font-weight:600;font-size:14px}
+.ward-panel [aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
 .form-row:not([hidden]){display:grid;gap:6px}
 .ctas-levels{border:1px solid var(--line);border-radius:8px;margin:0;padding:4px 10px;min-width:0}
 .ctas-levels legend{font-weight:600;font-size:14px}

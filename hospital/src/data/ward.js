@@ -39,6 +39,7 @@ export const RISK_TOOLS = {
   morse: {
     id: 'morse',
     name: 'Morse Fall Scale',
+    short: 'Morse',
     items: [
       yesNo('history', 'History of falling', 25),
       yesNo('secondaryDiagnosis', 'Secondary diagnosis', 15),
@@ -55,6 +56,7 @@ export const RISK_TOOLS = {
   braden: {
     id: 'braden',
     name: 'Braden',
+    short: 'Braden',
     items: [
       scale('sensory', 'Sensory perception', 'Completely limited', 'Very limited', 'Slightly limited', 'No impairment'),
       scale('moisture', 'Moisture', 'Constantly moist', 'Very moist', 'Occasionally moist', 'Rarely moist'),
@@ -69,6 +71,7 @@ export const RISK_TOOLS = {
   padua: {
     id: 'padua',
     name: 'Padua',
+    short: 'Padua',
     items: [
       yesNo('cancer', 'Active cancer', 3),
       yesNo('previousVte', 'Previous VTE', 3),
@@ -88,6 +91,7 @@ export const RISK_TOOLS = {
   must: {
     id: 'must',
     name: 'MUST',
+    short: 'MUST',
     items: [
       item('bmi', 'BMI', option('>20', 0), option('18.5–20', 1), option('<18.5', 2)),
       item('weightLoss', 'Unplanned weight loss in 3–6 months', option('<5 %', 0), option('5–10 %', 1), option('>10 %', 2)),

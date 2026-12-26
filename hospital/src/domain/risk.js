@@ -29,7 +29,7 @@ export function recordRisk(db, actor, patientId, toolId, answers) {
   assertCan(actor, 'riskAssessment');
   guardActive(getPatient(db, patientId));
   const { total, level } = scoreRisk(toolId, answers);
-  const summary = `Risk assessment: ${RISK_TOOLS[toolId].name.split(' ')[0]} ${total} ${level}`;
+  const summary = `Risk assessment: ${RISK_TOOLS[toolId].short} ${total} ${level}`;
   const id = db.commit(actor, 'risk-assessment', patientId, summary, st => {
     const record = {
       id: db.id('r'), patientId, tool: toolId, at: db.now().toISOString(), by: { name: actor.name, role: actor.role },

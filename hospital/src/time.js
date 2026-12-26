@@ -33,14 +33,16 @@ export function windowsBetween(kind, from, to) {
   return out;
 }
 
-// Local midnight of a `yyyy-mm-dd` date of birth; null when missing or not a real date.
-export function parseDob(dob) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob ?? '');
+// Local midnight of a `yyyy-mm-dd` date; null when missing or not a real date.
+export function parseLocalDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text ?? '');
   if (!match) return null;
   const [y, m, d] = match.slice(1).map(Number);
-  const born = new Date(y, m - 1, d);
-  return born.getMonth() === m - 1 && born.getDate() === d ? born : null;
+  const date = new Date(y, m - 1, d);
+  return date.getMonth() === m - 1 && date.getDate() === d ? date : null;
 }
+
+export const parseDob = parseLocalDate;
 
 // Whole years at `now`; null without a real date of birth, or with one after `now`.
 export function ageAt(dob, now) {

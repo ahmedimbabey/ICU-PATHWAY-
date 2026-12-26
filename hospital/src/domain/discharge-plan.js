@@ -1,7 +1,7 @@
 // Ward discharge planning on `p.dischargePlan`: created on first use, cleared on leaving the ward (obs.js).
 import { assertCan } from '../roles.js';
 import { DISCHARGE_CHECKLIST, EDD_MAX_DAYS } from '../data/ward.js';
-import { parseDob as parseDate, dayNumber } from '../time.js';
+import { parseLocalDate, dayNumber } from '../time.js';
 import { currentStay } from './patients.js';
 import { onWard } from './obs.js';
 
@@ -28,7 +28,7 @@ function commitPlan(db, actor, patientId, action, summary, change) {
 export function setEdd(db, actor, patientId, dateStr) {
   assertCan(actor, 'edd');
   const patient = onWard(db, patientId);
-  const date = parseDate(dateStr);
+  const date = parseLocalDate(dateStr);
   if (!date) throw new Error('Enter a valid date');
   const days = daysUntil(date, db.now());
   if (days < 0) throw new Error('Expected discharge date is in the past');
@@ -69,7 +69,7 @@ export function setChecklistItem(db, actor, patientId, itemId, done) {
 }
 
 function eddLabel(edd, now) {
-  const date = parseDate(edd);
+  const date = parseLocalDate(edd);
   const days = daysUntil(date, now);
   if (days < 0) return `Overdue ${-days} d`;
   if (days === 0) return 'Today';

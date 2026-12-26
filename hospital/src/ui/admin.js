@@ -4,6 +4,7 @@ import { can } from '../roles.js';
 import { UNIT_LABELS } from './board.js';
 import { BEDS, freeBeds } from './beds.js';
 import { admitPatient, transferPatient, dischargePatient, currentStay } from '../domain/patients.js';
+import { dischargePlanStatus } from '../domain/discharge-plan.js';
 import { buildDischargeSummary } from '../domain/summary.js';
 import { compliance } from '../domain/compliance.js';
 import { listStaff } from '../domain/staff.js';
@@ -116,7 +117,13 @@ function transferPanel(ctx, patient, close) {
 function dischargePanel(ctx, patient, close) {
   const text = el('textarea', { attrs: { id: 'd-summary', rows: '12', required: '' } });
   text.value = buildDischargeSummary(ctx.db, patient.id);
+  // A warning only: an incomplete checklist does not stop the discharge.
+  const missing = dischargePlanStatus(patient, ctx.db.now())?.missing ?? [];
+  const warning = missing.length ? el('p', {
+    cls: 'warn', text: `${missing.length} checklist item${missing.length === 1 ? '' : 's'} not done: ${missing.join(', ')}`,
+  }) : null;
   const form = el('form', { cls: 'card form', attrs: { 'aria-label': 'Discharge patient' } },
+    warning,
     ...field('Discharge summary', 'd-summary', text),
     el('div', { cls: 'toolbar' },
       el('button', { cls: 'btn', text: 'Sign and discharge', attrs: { type: 'submit' } }),

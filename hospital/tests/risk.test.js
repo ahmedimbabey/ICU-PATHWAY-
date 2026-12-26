@@ -32,8 +32,11 @@ test('scoreRisk: Braden level boundaries', () => {
   assert.deepEqual(score(1, 1, 1, 1, 1, 1), { total: 6, level: 'Very high' });
   assert.deepEqual(score(2, 2, 2, 1, 1, 1), { total: 9, level: 'Very high' });
   assert.deepEqual(score(2, 2, 2, 2, 1, 1), { total: 10, level: 'High' });
+  assert.deepEqual(score(2, 2, 2, 2, 2, 2), { total: 12, level: 'High' });
   assert.deepEqual(score(3, 2, 2, 2, 2, 2), { total: 13, level: 'Moderate' });
+  assert.deepEqual(score(3, 3, 2, 2, 2, 2), { total: 14, level: 'Moderate' });
   assert.deepEqual(score(3, 3, 3, 2, 2, 2), { total: 15, level: 'Mild' });
+  assert.deepEqual(score(3, 3, 3, 3, 3, 3), { total: 18, level: 'Mild' });
   assert.deepEqual(score(4, 4, 3, 3, 3, 2), { total: 19, level: 'No risk' });
 });
 
@@ -53,6 +56,10 @@ test('scoreRisk refuses unknown tools and missing or unknown answers', () => {
   assert.throws(() => scoreRisk('must', undefined), /BMI/);
   for (const bad of [3, -1, 0.5, '0', null]) assert.throws(() => scoreRisk('must', answers('must', { bmi: bad })), /BMI/);
   assert.throws(() => scoreRisk('must', answers('must', { height: 0 })), /Unknown answer/);
+});
+
+test('each tool has a short name', () => {
+  assert.deepEqual(Object.values(RISK_TOOLS).map(t => t.short), ['Morse', 'Braden', 'Padua', 'MUST']);
 });
 
 test('recordRisk stores the answers and result, with an exact audit line', () => {

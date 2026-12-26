@@ -997,6 +997,118 @@ export const STEPS = [
     await page.waitForSelector('.handover-card');
     check(await page.locator('.handover-er').count() === 0, 'ward card has an ER block');
   }],
+  ['ward escalation and risk on the chart', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForFunction(() => !window.__hospital.db.state.patients.some(p => p.name === 'Fresh One'));
+    const idOf = name => page.evaluate(n => window.__hospital.db.state.patients.find(p => p.name === n).id, name);
+    const id = await idOf('Juniper Cask');
+    await page.goto(URL_ + `#/patient/${id}/vitals`);
+    const set = { hr: '115', sbp: '120', dbp: '75', rr: '22', spo2: '95', temp: '37', gcs: '15' }; // NEWS2 5
+    for (const [f, value] of Object.entries(set)) await page.fill(`#v-${f}`, value);
+    await page.click('button:text-is("Record vitals")');
+    await page.click('a.tab:text-is("Overview")');
+
+    const ward = page.locator('section[aria-label="Ward"]');
+    const part = label => ward.locator(`section[aria-label="${label}"]`);
+    const clean = async () => {
+      const text = await ward.innerText();
+      check(!/null|undefined|NaN/.test(text), `bad text in the Ward panel: ${text}`);
+    };
+    const button = (scope, text) => scope.locator(`button:text-is("${text}")`);
+    await ward.waitFor();
+    check((await part('Obs').innerText()).includes('Hourly (NEWS2 5) · last '), `obs: ${await part('Obs').innerText()}`);
+    const escalation = part('Escalation');
+    check((await escalation.innerText()).includes('Urgent'), 'no urgent escalation');
+    check((await escalation.innerText()).includes('Not informed · '), 'informed step not shown as open');
+    check(await button(escalation, 'Reviewed').count() === 0, 'a nurse may not record Reviewed');
+    check(await button(part('Obs'), 'Change frequency').count() === 0, 'a nurse may not change the obs frequency');
+    await clean();
+
+    await button(escalation, 'Doctor informed').click();
+    await button(escalation, 'Cancel').click();
+    check(await page.locator('#wd-doctor').count() === 0, 'Cancel left the informed form open');
+    await button(escalation, 'Doctor informed').click();
+    check(await page.inputValue('#wd-informed-at') !== '', 'informed time not prefilled');
+    await button(escalation, 'Save').click();
+    await escalation.locator('[role="alert"]:text-is("Name the doctor informed")').waitFor();
+    check(!(await page.locator('#wd-doctor-other').isVisible()), 'Other field shown before Other is chosen');
+    await page.selectOption('#wd-doctor', 'other');
+    check(await page.locator('#wd-doctor-other').isVisible(), 'no text field for Other');
+    await page.selectOption('#wd-doctor', 'doc-1');
+    await clean();
+    await button(escalation, 'Save').click();
+    await escalation.locator('text=Dr. Aldous Quill').waitFor();
+    check(await button(escalation, 'Doctor informed').count() === 0, 'Doctor informed still offered');
+
+    const morse = part('Risk assessments').locator('[data-tool="morse"]');
+    await button(morse, 'Assess').click();
+    await button(morse, 'Save').click();
+    await morse.locator('[role="alert"]:text-is("Answer required: History of falling")').waitFor();
+    for (const group of await morse.locator('fieldset').all()) await group.locator('input[type=radio]').first().check();
+    for (const answer of ['Yes (25)', 'Furniture (30)']) await morse.locator(`label:has-text("${answer}") input`).check();
+    await clean();
+    await button(morse, 'Save').click();
+    await morse.locator('text=55 High').waitFor();
+    await button(morse, 'History').click();
+    check((await morse.locator('li').allInnerTexts()).some(t => t.includes('55 High') && t.includes('Nurse Brindle Fenn')), 'history');
+    await button(morse, 'History').click();
+    check(await morse.locator('li').count() === 0, 'History did not close');
+    await clean();
+
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await button(escalation, 'Reviewed').click();
+    await page.selectOption('#wd-outcome', 'Continue current plan');
+    await clean();
+    await button(escalation, 'Save').click();
+    await escalation.locator('text=— continue current plan').waitFor();
+    check(/Reviewed \d\d:\d\d — continue current plan/.test(await escalation.innerText()), `reviewed: ${await escalation.innerText()}`);
+
+    const obs = part('Obs');
+    await button(obs, 'Change frequency').click();
+    await button(obs, 'Save').click();
+    await obs.locator('[role="alert"]').waitFor();
+    await page.selectOption('#wd-interval', '240');
+    await page.selectOption('#wd-duration', '480');
+    await page.selectOption('#wd-reason', 'Clinical concern');
+    await button(obs, 'Save').click();
+    await obs.locator('text=4-hourly (Dr. Aldous Quill, until ').waitFor();
+    await clean();
+    await button(obs, 'Cancel override').click();
+    await obs.locator('text=Hourly (NEWS2 5)').waitFor();
+
+    const plan = part('Discharge plan');
+    const today = await page.evaluate(async () => (await import('/hospital/src/ui/dom.js')).fmtDate(new Date()));
+    await page.fill('#wd-edd', today);
+    await button(plan, 'Set EDD').click();
+    await plan.locator('[data-testid="edd-label"]:text-is("Today")').waitFor();
+    await button(plan, 'Medically fit').click();
+    await plan.locator('button[aria-pressed="true"]:has-text("Medically fit")').waitFor();
+    await plan.locator('label:has-text("Transport arranged") input').check();
+    await page.waitForFunction(i => window.__hospital.db.state.patients.find(p => p.id === i).dischargePlan.checks.transport, id);
+    await clean();
+    await page.click('.header-actions button:text-is("Discharge")');
+    const warning = await page.locator('form[aria-label="Discharge patient"] .warn').innerText();
+    check(warning === '5 checklist items not done: Medicines reconciled, Discharge prescription ready, Follow-up arranged, '
+      + 'Patient and family education, Equipment / home support arranged', `warning: ${warning}`);
+
+    // Outside the ward there is no Ward panel, only the risk assessments.
+    await page.goto(URL_ + `#/patient/${await idOf('Tobias Ancrum')}/overview`);
+    const card = page.locator('section[aria-label="Risk assessments"]');
+    await card.waitFor();
+    check(await ward.count() === 0, 'Ward panel on an ICU patient');
+    check(await card.locator('button:text-is("Assess")').count() === 4, 'ICU risk tools');
+    check(!/due|overdue/i.test(await card.innerText()), `due state outside the ward: ${await card.innerText()}`);
+    const must = card.locator('[data-tool="must"]');
+    await button(must, 'Assess').click();
+    for (const group of await must.locator('fieldset').all()) await group.locator('input[type=radio]').first().check();
+    await button(must, 'Save').click();
+    await must.locator('text=0 Low').waitFor();
+  }],
 ];
 
 async function main() {

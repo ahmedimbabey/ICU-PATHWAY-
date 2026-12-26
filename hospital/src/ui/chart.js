@@ -10,6 +10,7 @@ import { ordersFor } from '../domain/orders.js';
 import { bundleStatus } from '../domain/bundles.js';
 import { headerActions } from './admin.js';
 import { erHeader, erPanel } from './er.js';
+import { wardPanel, riskCard } from './ward.js';
 import { renderOrders, renderMeds } from './chart-meds.js';
 import { renderIcuChart } from './chart-icu.js';
 import { renderBundles } from './chart-bundles.js';
@@ -106,8 +107,9 @@ function section(title, ...kids) {
 function renderOverview(ctx, root, p) {
   const { db } = ctx;
   const now = db.now();
-  const er = erPanel(ctx, p, ctx.openDischarge);
-  if (er) root.append(er);
+  for (const panel of [wardPanel(ctx, p), erPanel(ctx, p, ctx.openDischarge), riskCard(ctx, p)]) {
+    if (panel) root.append(panel);
+  }
   const problems = p.problems.length
     ? el('ul', {}, ...p.problems.map(x => el('li', { text: x })))
     : el('p', { cls: 'muted', text: 'None recorded' });

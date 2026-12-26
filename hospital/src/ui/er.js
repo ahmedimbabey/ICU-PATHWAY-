@@ -48,10 +48,11 @@ const inEr = p => !p.dischargedAt && currentStay(p)?.unit === 'er';
 // The newest ER visit record, current or archived.
 const latestVisit = p => p.er ?? p.erVisits?.at(-1);
 
-const field = (label, id, control) => [el('label', { attrs: { for: id }, text: label }), control];
-const input = (id, type, attrs = {}) => el('input', { attrs: { id, type, ...attrs } });
-const option = (value, text = value) => el('option', { text, attrs: { value } });
-const select = (id, ...options) => el('select', { attrs: { id } }, ...options);
+// The small form helpers are shared with the Ward panel.
+export const field = (label, id, control) => [el('label', { attrs: { for: id }, text: label }), control];
+export const input = (id, type, attrs = {}) => el('input', { attrs: { id, type, ...attrs } });
+export const option = (value, text = value) => el('option', { text, attrs: { value } });
+export const select = (id, ...options) => el('select', { attrs: { id } }, ...options);
 // Fills a sex select, keeping `chosen` if it is still an option, else starting on an empty `Choose…`.
 function fillSex(control, options, chosen) {
   const keep = options.includes(chosen);
@@ -60,13 +61,13 @@ function fillSex(control, options, chosen) {
 }
 // A tick box or radio button with its label beside it.
 const check = (control, content) => el('label', { cls: 'check', attrs: { for: control.id } }, control, content);
-const button = (text, onClick, attrs = {}) => el('button', { cls: 'btn small', text, attrs: { type: 'button', ...attrs }, on: { click: onClick } });
+export const button = (text, onClick, attrs = {}) => el('button', { cls: 'btn small', text, attrs: { type: 'button', ...attrs }, on: { click: onClick } });
 const submit = text => el('button', { cls: 'btn', text, attrs: { type: 'submit' } });
 // Save and Cancel for a form opened from the chart.
-const formActions = (text, close) => el('div', { cls: 'toolbar' }, submit(text),
+export const formActions = (text, close) => el('div', { cls: 'toolbar' }, submit(text),
   el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
 
-const localDateTime = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+export const localDateTime = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 
 // The arrival details and CTAS level, shared by the two triage forms. `read` returns the domain input.
 function arrivalFields() {
@@ -184,7 +185,7 @@ function sepsisNotice(ctx, p, screen, mayStart) {
 const mayIdentify = (actor, p) => !p.dischargedAt && latestVisit(p)?.unidentified === true && can(actor.role, 'identity');
 
 // A button that opens a form in `slot`; `build(close)` makes the form.
-const opener = (slot, text, build) => button(text, () => slot.replaceChildren(build(() => slot.replaceChildren())));
+export const opener = (slot, text, build) => button(text, () => slot.replaceChildren(build(() => slot.replaceChildren())));
 
 const identityButton = (ctx, p, slot) => opener(slot, 'Update identity', close => identityForm(ctx, p, close));
 
