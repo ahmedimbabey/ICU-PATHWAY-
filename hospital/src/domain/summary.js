@@ -1,4 +1,4 @@
-import { getPatient } from './patients.js';
+import { getPatient, bedText } from './patients.js';
 import { bundleStatus } from './bundles.js';
 import { latestNews2 } from './news2.js';
 import { EVENT_TYPES } from '../data/bundles.js';
@@ -64,7 +64,7 @@ export function buildDischargeSummary(db, patientId) {
   return [
     ...section('Diagnosis', [p.diagnosis]),
     ...section('Admission', [`Admitted ${dateStr(p.admittedAt)}, length of stay ${days} ${days === 1 ? 'day' : 'days'}`]),
-    ...section('Units', p.stays.map(s => `${UNIT_NAMES[s.unit] ?? s.unit} (bed ${s.bed}) from ${dateTimeStr(s.from)}`)),
+    ...section('Units', p.stays.map(s => `${UNIT_NAMES[s.unit] ?? s.unit} (${bedText(s.bed)}) from ${dateTimeStr(s.from)}`)),
     ...section('Key results', key),
     ...section('Imaging', imaging),
     ...section('Procedures', procedures),

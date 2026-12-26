@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtShortTime, inputValue } from '../src/ui/dom.js';
+import { fmtShortTime, inputValue, ageYears } from '../src/ui/dom.js';
+import { ageAt } from '../src/time.js';
 import { TABS } from '../src/ui/chart.js';
 import { ventUncharted } from '../src/ui/board.js';
 import { createDb, emptyState } from '../src/db.js';
@@ -43,4 +44,15 @@ test('ICU chart tab: not for a ward infusion at its starting rate; yes once ther
 test('ventUncharted: said only when intubated', () => {
   assert.equal(ventUncharted([{ type: 'central_line' }, { type: 'intubated' }]), 'ETT · no settings');
   assert.equal(ventUncharted([{ type: 'central_line' }]), null);
+});
+
+test('age is unknown without a valid date of birth', () => {
+  const now = new Date(2026, 11, 20, 9);
+  assert.equal(ageAt('1960-12-21', now), 65);
+  assert.equal(ageAt('1960-12-20', now), 66);
+  for (const dob of [null, undefined, '', 'soon', '2026-02-31']) {
+    assert.equal(ageAt(dob, now), null, String(dob));
+    assert.equal(ageYears(dob, now), '?', String(dob));
+  }
+  assert.equal(ageYears('1960-04-02', now), 66);
 });

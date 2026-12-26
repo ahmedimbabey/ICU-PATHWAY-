@@ -1,4 +1,4 @@
-import { dayNumber } from '../time.js';
+import { dayNumber, ageAt } from '../time.js';
 
 export { dayNumber }; // Day 1 = admission calendar date
 
@@ -30,12 +30,7 @@ export const two = n => String(n).padStart(2, '0');
 export const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 export const fmtDateTime = t => `${fmtDate(t)} ${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
 
-export function ageYears(dob, now) {
-  const [y, m, d] = String(dob).slice(0, 10).split('-').map(Number);
-  let age = now.getFullYear() - y;
-  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
-  return age;
-}
+export const ageYears = (dob, now) => ageAt(dob, now) ?? '?';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

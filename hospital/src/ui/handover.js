@@ -109,7 +109,7 @@ function handoverCard(c, now, ended, concerns) {
   const p = c.patient;
   const which = ended ? 'that shift' : 'this shift';
   return el('article', { cls: 'card handover-card', attrs: { 'data-patient': p.id } },
-    el('h2', {}, `${c.bed} · `, el('a', { text: p.name, attrs: { href: `#/patient/${encodeURIComponent(p.id)}/overview` } })),
+    el('h2', {}, `${c.bed ?? 'Waiting'} · `, el('a', { text: p.name, attrs: { href: `#/patient/${encodeURIComponent(p.id)}/overview` } })),
     el('p', {}, `${ageYears(p.dob, now)} ${p.sex} · ${p.diagnosis} · `, p.allergies.length
       ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
       : el('span', { cls: 'muted', text: 'No known allergies' })),

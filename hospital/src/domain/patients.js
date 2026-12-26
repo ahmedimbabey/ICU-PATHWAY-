@@ -11,7 +11,9 @@ function checkUnit(unit) {
   if (!UNITS.includes(unit)) throw new Error(`Unknown unit ${unit}`);
 }
 
-function checkBedFree(db, unit, bed) {
+// A null bed is the ER waiting room, which any number of patients share.
+export function checkBedFree(db, unit, bed) {
+  if (bed === null) return;
   const taken = db.state.patients.some(p => {
     const s = currentStay(p);
     return s && s.unit === unit && s.bed === bed;
@@ -39,12 +41,46 @@ export function guardActive(patient) {
   if (patient.dischargedAt) throw new Error('Patient is discharged');
 }
 
-const bedKey = p => currentStay(p)?.bed ?? '';
-const byBed = (a, b) => bedKey(a).localeCompare(bedKey(b), undefined, { numeric: true });
+export const bedText = bed => (bed === null ? 'Waiting' : `bed ${bed}`);
+
+const bedKey = p => currentStay(p)?.bed ?? null;
+// Waiting (no bed) sorts after bedded patients, in the order registered.
+const byBed = (a, b) => {
+  const [x, y] = [bedKey(a), bedKey(b)];
+  if (x === null || y === null) return (x === null) - (y === null);
+  return x.localeCompare(y, undefined, { numeric: true });
+};
 
 export function listUnit(db, unit) {
   if (unit === 'discharged') return db.state.patients.filter(p => p.dischargedAt).sort((a, b) => Date.parse(b.dischargedAt) - Date.parse(a.dischargedAt));
   return db.state.patients.filter(p => currentStay(p)?.unit === unit).sort(byBed);
+}
+
+// The new patient record and first stay. Must run inside a commit; the caller validates `fields`.
+export function addPatient(db, st, fields, at) {
+  const pid = db.id('p');
+  const patient = {
+    id: pid,
+    mrn: `MRN${String(st.seq).padStart(6, '0')}`,
+    name: fields.name,
+    sex: fields.sex,
+    dob: fields.dob,
+    allergies: [...(fields.allergies ?? [])],
+    problems: [...(fields.problems ?? [])],
+    codeStatus: fields.codeStatus || 'Full code',
+    diagnosis: fields.diagnosis,
+    attending: fields.attending,
+    admittedAt: at,
+    dischargedAt: null,
+    stays: [{ unit: fields.unit, bed: fields.bed, from: at, to: null }],
+  };
+  st.patients.push(patient);
+  return patient;
+}
+
+// Must run inside the commit that moves the patient out of the ER.
+function leaveEr(patient, at) {
+  if (patient.er && patient.er.leftAt === null) patient.er.leftAt = at;
 }
 
 export function admitPatient(db, actor, input) {
@@ -54,25 +90,10 @@ export function admitPatient(db, actor, input) {
   checkBedFree(db, input.unit, input.bed);
   // patientId is derived from mutate's result because the id is allocated inside the commit.
   const id = db.commit(actor, 'admit', pid => pid, `Admitted ${input.name} to ${input.unit} ${input.bed}`, st => {
-    const pid = db.id('p');
     const at = db.now().toISOString();
-    st.patients.push({
-      id: pid,
-      mrn: `MRN${String(st.seq).padStart(6, '0')}`,
-      name: input.name,
-      sex: input.sex,
-      dob: input.dob,
-      allergies: [...(input.allergies ?? [])],
-      problems: [...(input.problems ?? [])],
-      codeStatus: input.codeStatus || 'Full code',
-      diagnosis: input.diagnosis,
-      attending: input.attending,
-      admittedAt: at,
-      dischargedAt: null,
-      stays: [{ unit: input.unit, bed: input.bed, from: at, to: null }],
-    });
-    onUnitChange(db, st, st.patients.at(-1), at, actor);
-    return pid;
+    const patient = addPatient(db, st, input, at);
+    onUnitChange(db, st, patient, at, actor);
+    return patient.id;
   });
   return getPatient(db, id);
 }
@@ -89,6 +110,7 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
     const at = db.now().toISOString();
     currentStay(p).to = at;
     p.stays.push({ unit, bed, from: at, to: null });
+    if (unit !== 'er') leaveEr(p, at);
     onUnitChange(db, st, p, at, actor);
   });
   return getPatient(db, patientId);
@@ -103,6 +125,7 @@ export function dischargePatient(db, actor, patientId, summaryText) {
     const at = db.now().toISOString();
     currentStay(p).to = at;
     p.dischargedAt = at;
+    leaveEr(p, at);
     endAllBundles(st, patientId, at);
     for (const o of st.orders) {
       if (o.patientId !== patientId || !OPEN.includes(o.status)) continue;

@@ -52,17 +52,20 @@ export function assertEntryTime(db, t, patient, precision = startOfMinute) {
   if (patient && ms < precision(patient.stays[0].from).getTime()) throw new Error('Time cannot be before the patient arrived');
 }
 
+// Appends one already-cleaned set. Must run inside a commit.
+export function addVitalsSet(db, st, actor, patientId, clean, at) {
+  const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
+  st.vitals.push(set);
+  return set;
+}
+
 export function recordVitals(db, actor, patientId, v, at = db.now()) {
   assertCan(actor, 'vitals');
   const patient = getPatient(db, patientId);
   guardActive(patient);
   const clean = cleanVitals(v);
   assertEntryTime(db, at, patient);
-  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => {
-    const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
-    st.vitals.push(set);
-    return set.id;
-  });
+  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => addVitalsSet(db, st, actor, patientId, clean, at).id);
   return structuredClone(db.state.vitals.find(x => x.id === id));
 }
 

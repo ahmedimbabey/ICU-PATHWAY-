@@ -51,3 +51,13 @@ test('nurses and doctors may record fluids and ventilator settings, and titrate'
     for (const role of ['pharmacist', 'lab', 'admin']) assert.equal(can(role, action), false, `${role} ${action}`);
   }
 });
+
+test('ER permissions', () => {
+  const table = {
+    triage: ['nurse', 'doctor'], seen: ['doctor'], erDecision: ['doctor'],
+    erBed: ['nurse', 'doctor', 'admin'], lwbs: ['nurse', 'doctor'], identity: ['doctor', 'admin'],
+  };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});

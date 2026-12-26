@@ -101,7 +101,7 @@ export function boardView(ctx, root, { unit }) {
     const plain = text => el('div', { text });
     const latest = discharged ? null : latestNews2(db, p.id);
     tbody.append(el('tr', {},
-      cell('Bed', link(stay?.bed ?? '—')),
+      cell('Bed', link(stay.bed ?? 'Waiting')),
       cell('Name', link(p.name), 'name'),
       cell('Age/Sex', plain(`${ageYears(p.dob, now)} ${p.sex}`)),
       cell('MRN', plain(p.mrn)),
@@ -109,7 +109,7 @@ export function boardView(ctx, root, { unit }) {
       cell(discharged ? 'Discharged' : 'Day', plain(discharged ? fmtDate(p.dischargedAt) : String(dayNumber(p.admittedAt, now)))),
       discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
       ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
-      cell('Attending', plain(p.attending)),
+      cell('Attending', plain(p.attending ?? '—')),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
     ));
   }

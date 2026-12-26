@@ -4,6 +4,7 @@ import { makeDb, DOC, NURSE, ADMIN } from './helpers.js';
 import {
   admitPatient, transferPatient, dischargePatient, currentStay, unitAt, listUnit, getPatient, guardActive,
 } from '../src/domain/patients.js';
+import { triagePatient, erStatus } from '../src/domain/er.js';
 
 const input = (over = {}) => ({
   name: 'Test Patient', sex: 'F', dob: '1960-04-02', diagnosis: 'Pneumonia', attending: 'Dr. Aldous Quill',
@@ -191,4 +192,43 @@ test('discharge discontinues running infusion at discharge time', async () => {
   setNow(new Date(2026, 11, 20, 12));
   assert.equal(infusionVolume(db, o.id, new Date(2026, 11, 20, 8), out), 12);
   assert.equal(infusionVolume(db, o.id, out, new Date(2026, 11, 20, 12)), 0);
+});
+
+const arrive = (db, over = {}) => triagePatient(db, NURSE, {
+  name: 'Arrival', sex: 'Male', dob: '1980-01-01', arrivalMode: 'Ambulance', complaint: 'Chest pain',
+  level: 2, arrivedAt: db.now().toISOString(), bed: null, ...over,
+});
+
+test('transfer out of ER sets er.leftAt; erStatus then null', () => {
+  const { db, setNow } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const p = arrive(db);
+  setNow(new Date(2026, 11, 20, 9, 0));
+  const bedded = transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER3' });
+  assert.equal(bedded.er.leftAt, null);
+  assert.ok(erStatus(bedded, db.now()));
+  setNow(new Date(2026, 11, 20, 10, 0));
+  const moved = transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  assert.equal(moved.er.leftAt, new Date(2026, 11, 20, 10, 0).toISOString());
+  assert.equal(erStatus(moved, db.now()), null);
+  setNow(new Date(2026, 11, 20, 11, 0));
+  const later = transferPatient(db, DOC, p.id, { unit: 'icu', bed: 'ICU1' });
+  assert.equal(later.er.leftAt, new Date(2026, 11, 20, 10, 0).toISOString());
+});
+
+test('discharge from ER sets er.leftAt', () => {
+  const { db, setNow } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const p = arrive(db);
+  setNow(new Date(2026, 11, 20, 9, 0));
+  const out = dischargePatient(db, DOC, p.id, 'Home.');
+  assert.equal(out.er.leftAt, new Date(2026, 11, 20, 9, 0).toISOString());
+  assert.equal(erStatus(out, db.now()), null);
+});
+
+test('listUnit puts waiting after bedded', () => {
+  const { db } = makeDb();
+  arrive(db, { name: 'W-first' });
+  arrive(db, { name: 'Ten', bed: 'ER10' });
+  arrive(db, { name: 'W-second' });
+  arrive(db, { name: 'Two', bed: 'ER2' });
+  assert.deepEqual(listUnit(db, 'er').map(p => p.name), ['Two', 'Ten', 'W-first', 'W-second']);
 });

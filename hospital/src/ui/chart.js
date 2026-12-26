@@ -3,7 +3,7 @@ import { el, fmtDate, fmtDateTime, fmtShortTime, ageYears, dayNumber } from './d
 import { UNIT_LABELS, news2Chip, deviceChips } from './board.js';
 import { devicesFor } from '../domain/devices.js';
 import { latestNews2, NEWS2_BANDS } from '../domain/news2.js';
-import { currentStay } from '../domain/patients.js';
+import { currentStay, bedText } from '../domain/patients.js';
 import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
 import { marFor } from '../domain/pharmacy.js';
 import { ordersFor } from '../domain/orders.js';
@@ -63,7 +63,7 @@ function header(db, p) {
   const now = db.now();
   const stay = currentStay(p);
   const devices = devicesFor(db, p.id, now);
-  const where = p.dischargedAt ? `Discharged ${fmtDate(p.dischargedAt)}` : `${UNIT_LABELS[stay.unit]} · bed ${stay.bed}`;
+  const where = p.dischargedAt ? `Discharged ${fmtDate(p.dischargedAt)}` : `${UNIT_LABELS[stay.unit]} · ${bedText(stay.bed)}`;
   const allergy = p.allergies.length
     ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
     : el('span', { cls: 'muted', text: 'No known allergies' });
@@ -105,7 +105,7 @@ function renderOverview(ctx, root, p) {
   const problems = p.problems.length
     ? el('ul', {}, ...p.problems.map(x => el('li', { text: x })))
     : el('p', { cls: 'muted', text: 'None recorded' });
-  root.append(el('p', {}, el('strong', { text: 'Diagnosis: ' }), p.diagnosis, ` · Attending: ${p.attending}`), section('Problems', problems));
+  root.append(el('p', {}, el('strong', { text: 'Diagnosis: ' }), p.diagnosis, ` · Attending: ${p.attending ?? '—'}`), section('Problems', problems));
 
   const last = vitalsFor(db, p.id).at(-1);
   const vit = el('div', {});

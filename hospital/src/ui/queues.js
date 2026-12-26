@@ -3,7 +3,7 @@ import { el, fmtDateTime, orderSummary, runAction } from './dom.js';
 import { can } from '../roles.js';
 import { queue, resultLab, reportImaging, replyConsult } from '../domain/orders.js';
 import { verifyMed, rejectMed } from '../domain/pharmacy.js';
-import { currentStay } from '../domain/patients.js';
+import { currentStay, bedText } from '../domain/patients.js';
 import { LAB_PANELS } from '../domain/catalog.js';
 import { UNIT_LABELS } from './board.js';
 import { allergyWarning } from './chart-meds.js';
@@ -30,7 +30,7 @@ function row(ctx, dept, o, acts) {
   const patient = ctx.db.state.patients.find(p => p.id === o.patientId);
   const stay = currentStay(patient);
   const card = el('article', { cls: 'card queue-row' },
-    el('h3', {}, el('a', { text: patient.name, attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/overview` } }), ` — ${UNIT_LABELS[stay.unit]} · bed ${stay.bed}`),
+    el('h3', {}, el('a', { text: patient.name, attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/overview` } }), ` — ${UNIT_LABELS[stay.unit]} · ${bedText(stay.bed)}`),
     el('p', { text: `${TYPE_PREFIX[o.type]}${orderSummary(o)}` }),
     el('p', { cls: 'muted', text: `Urgency: ${o.urgency} · ordered ${fmtDateTime(o.orderedAt)} by ${o.orderedBy.name}` }));
   if (dept === 'pharmacy') {
