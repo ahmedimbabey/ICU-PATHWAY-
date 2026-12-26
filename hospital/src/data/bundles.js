@@ -25,7 +25,7 @@ export const EVENT_TYPES = [
 // Events that are lines or tubes. `short` is the board label; a "review" reminder shows from
 // day `reviewAfterDays` in place (placeholder defaults). Sites are fixed, so they can go in the audit log.
 export const DEVICES = {
-  intubated: { short: 'ETT', reviewAfterDays: 7, sites: ['Oral ETT', 'Nasal ETT', 'Tracheostomy'] },
+  intubated: { short: 'ETT', reviewAfterDays: 7, sites: ['Oral', 'Nasal', 'Tracheostomy'] },
   central_line: { short: 'CVC', reviewAfterDays: 7, sites: ['R IJ', 'L IJ', 'R subclavian', 'L subclavian', 'R femoral', 'L femoral'] },
   urinary_catheter: { short: 'IDC', reviewAfterDays: 3, sites: ['Urethral', 'Suprapubic'] },
   arterial_line: { short: 'Art', reviewAfterDays: 7, sites: ['R radial', 'L radial', 'R femoral', 'L femoral', 'R brachial', 'L brachial'] },

@@ -121,6 +121,9 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .icu td.vent{white-space:normal;min-width:88px}
 .icu tbody th,.icu thead tr>td:first-child{position:sticky;left:0;z-index:1;background:var(--card);text-align:left;white-space:normal;width:120px;min-width:120px;max-width:120px}
 .icu thead th{padding:0}
+@media (max-width:699px){
+  .icu tbody th,.icu thead tr>td:first-child{width:90px;min-width:90px;max-width:90px;padding:4px;font-size:12px;overflow-wrap:break-word}
+}
 .icu thead button{font:inherit;font-weight:700;width:100%;min-height:44px;border:0;background:none;color:var(--accent);cursor:pointer;text-decoration:underline}
 .icu thead span{color:var(--muted)}
 .icu thead th.totals{padding:4px 6px}

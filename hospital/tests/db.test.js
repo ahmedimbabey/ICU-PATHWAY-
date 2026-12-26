@@ -155,3 +155,12 @@ test('state missing fluids/ventSettings/infusionRates reseeds', () => {
     assert.equal(db.state.seq, 0, key);
   }
 });
+
+test('rollback: false commits in place, for seed building', () => {
+  const db = createDb({ storage: null, now, seed, rollback: false });
+  const state = db.state;
+  db.commit(actor, 'x', null, 'ok', st => { st.patients.push({ id: db.id('p') }); });
+  assert.equal(db.state, state);
+  assert.deepEqual(state.patients, [{ id: 'p-1' }]);
+  assert.deepEqual(state.audit.map(a => a.id), ['a-2']);
+});

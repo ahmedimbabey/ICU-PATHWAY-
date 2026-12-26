@@ -71,8 +71,9 @@ export function icuDay(db, patientId, dayStart, now) {
   intake.Infusions = hours.map((h, i) => infusedMl(db, orders, h, new Date(Math.min(endOf(i), now))));
 
   const history = orders.flatMap(o => rateHistory(db, o.id));
+  const stopOf = o => o.discontinuedAt ?? o.cancelledAt ?? null;
   const ran = o => {
-    const stop = o.discontinuedAt ?? o.cancelledAt ?? null;
+    const stop = stopOf(o);
     const from = ms(o.verifiedAt);
     return from < end && from <= now && (stop === null || ms(stop) > Math.max(start, from));
   };
@@ -84,7 +85,10 @@ export function icuDay(db, patientId, dayStart, now) {
       previous = r.rate;
     }
     const cells = hours.map((_, i) => started(i) ? rateAt(db, o.id, cellTime(i)) : null);
-    return { orderId: o.id, label: drugLabel(o.details), cells, changed };
+    // The hour it stopped in has no rate at its end, but did run.
+    const stop = stopOf(o);
+    const stopped = hours.map((h, i) => stop !== null && ms(stop) > h && ms(stop) < endOf(i) && ms(stop) <= now);
+    return { orderId: o.id, label: drugLabel(o.details), cells, changed, stopped };
   });
 
   const ventEntries = db.state.ventSettings.filter(v => v.patientId === patientId && inDay(v.at)).sort(byMinute);

@@ -39,6 +39,13 @@ export function ageYears(dob, now) {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+// The value of a box. A half-typed date, time or number reads as '', so refuse it rather than
+// take it for blank (which would save nothing, or "now").
+export function inputValue(input) {
+  if (input.validity.badInput) throw new Error(`Invalid value: ${input.labels?.[0]?.textContent ?? 'entry'}`);
+  return input.value;
+}
+
 // A balance with its sign: `+420`, `−80`, `0`.
 export const signed = n => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 

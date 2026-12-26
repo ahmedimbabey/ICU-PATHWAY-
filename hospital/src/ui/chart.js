@@ -1,6 +1,7 @@
 // Patient chart: header, tab bar, overview, timeline. Tab bodies live in a small table (TABS).
 import { el, fmtDate, fmtDateTime, fmtShortTime, ageYears, dayNumber } from './dom.js';
-import { UNIT_LABELS, news2Chip } from './board.js';
+import { UNIT_LABELS, news2Chip, deviceChips } from './board.js';
+import { devicesFor } from '../domain/devices.js';
 import { latestNews2, NEWS2_BANDS } from '../domain/news2.js';
 import { currentStay } from '../domain/patients.js';
 import { vitalsFor, VITAL_RANGES, flagVitals } from '../domain/vitals.js';
@@ -29,10 +30,11 @@ export const TABS = {
   timeline: { label: 'Timeline', render: renderTimeline },
 };
 
-// ICU patients, and anyone with ICU chart data from an earlier stay.
+// ICU patients, and anyone with ICU chart data. The rate written when an infusion is verified does not
+// count: infusions run on any unit.
 function hasIcuChart(db, p) {
   return currentStay(p)?.unit === 'icu'
-    || ['fluids', 'ventSettings', 'infusionRates'].some(list => db.state[list].some(x => x.patientId === p.id));
+    || ['fluids', 'ventSettings', 'infusionRates'].some(list => db.state[list].some(x => x.patientId === p.id && !x.initial));
 }
 
 export function chartView(ctx, root, { id, tab, day }) {
@@ -60,6 +62,7 @@ export function chartView(ctx, root, { id, tab, day }) {
 function header(db, p) {
   const now = db.now();
   const stay = currentStay(p);
+  const devices = devicesFor(db, p.id, now);
   const where = p.dischargedAt ? `Discharged ${fmtDate(p.dischargedAt)}` : `${UNIT_LABELS[stay.unit]} · bed ${stay.bed}`;
   const allergy = p.allergies.length
     ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
@@ -73,6 +76,7 @@ function header(db, p) {
       el('span', { text: `Day ${dayNumber(p.admittedAt, p.dischargedAt ? new Date(p.dischargedAt) : now)}` }),
       allergy,
       el('span', { text: `Code status: ${p.codeStatus}` })),
+    devices.length ? deviceChips(devices) : null,
     p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
 }
 

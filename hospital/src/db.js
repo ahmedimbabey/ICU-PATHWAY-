@@ -5,7 +5,9 @@ export const emptyState = () => ({ version: 1, seq: 0, patients: [], notes: [], 
 const isValid = s => Object.entries(emptyState()).every(([k, v]) =>
   Array.isArray(v) ? Array.isArray(s[k]) : k !== 'seq' || (typeof s.seq === 'number' && Number.isFinite(s.seq)));
 
-export function createDb({ storage, now, seed }) {
+// `rollback: false` is for building sample data only: commits change the state in place instead of on a
+// clone, so a throwing `mutate` leaves its partial changes behind. It is much faster.
+export function createDb({ storage, now, seed, rollback = true }) {
   let state;
   let saveError = null;
 
@@ -50,7 +52,7 @@ export function createDb({ storage, now, seed }) {
     },
     commit(actor, action, patientId, summary, mutate) {
       const live = state;
-      const draft = structuredClone(live);
+      const draft = rollback ? structuredClone(live) : live;
       state = draft; // so db.id() inside mutate advances the draft's counter
       let result;
       try {

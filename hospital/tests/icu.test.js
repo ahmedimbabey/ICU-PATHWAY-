@@ -103,7 +103,31 @@ test('infusion rows: label, rate at hour end, changes, blank outside the run', (
   assert.equal(row.label, 'Noradrenaline 8 mg in 50 mL');
   assert.deepEqual(row.cells.slice(0, 7), [null, 5, 8, 8, null, null, null]);
   assert.deepEqual(row.changed.slice(0, 5), [false, true, true, false, false]);
+  assert.deepEqual(row.stopped.slice(0, 7), [false, false, false, false, true, false, false]);
   assert.deepEqual(day(at(7, 0, 21)).infusions, []);
+});
+
+test('an infusion started and stopped within an hour marks it stopped and keeps its volume', () => {
+  const { db, day, clock, infusion } = setup();
+  clock(at(8, 10));
+  const o = infusion('Noradrenaline', '8 mg in 50 mL', 12);
+  clock(at(8, 40));
+  discontinueMed(db, DOC, o.id);
+  clock(at(10));
+  const d = day();
+  assert.deepEqual(d.infusions[0].cells.slice(0, 3), [null, null, null]);
+  assert.deepEqual(d.infusions[0].stopped.slice(0, 3), [false, true, false]);
+  assert.equal(d.intake.Infusions[1], 6);
+});
+
+test('an infusion stopped on the hour is not marked stopped in the hour it never ran', () => {
+  const { db, day, clock, infusion } = setup();
+  const o = infusion();
+  clock(at(9));
+  discontinueMed(db, DOC, o.id);
+  clock(at(10));
+  assert.deepEqual(day().infusions[0].cells.slice(0, 3), [5, 5, null]);
+  assert.ok(day().infusions[0].stopped.every(x => !x));
 });
 
 test('infusion label does not repeat a drug name the dose text already carries', () => {
@@ -239,7 +263,7 @@ test('icuSummary', () => {
   assert.deepEqual([summary().vent, summary().drips, summary().devices, summary().rass, summary().balanceToday], [null, [], [], null, 0]);
   const nor = infusion();
   const prop = infusion('Propofol', '1%', 10);
-  startEvent(db, NURSE, p.id, 'intubated', { site: 'Oral ETT' });
+  startEvent(db, NURSE, p.id, 'intubated', { site: 'Oral' });
   recordVitals(db, NURSE, p.id, { rass: -3 });
   clock(at(9));
   recordVent(db, NURSE, p.id, vent);
@@ -254,7 +278,7 @@ test('icuSummary', () => {
     { label: 'Noradrenaline', rate: 5, paused: false, at: nor.verifiedAt },
     { label: 'Propofol', rate: 0, paused: true, at: iso(9) },
   ]);
-  assert.deepEqual(s.devices.map(d => [d.short, d.site, d.day]), [['ETT', 'Oral ETT', 1]]);
+  assert.deepEqual(s.devices.map(d => [d.short, d.site, d.day]), [['ETT', 'Oral', 1]]);
   assert.deepEqual(s.rass, { value: -3, at: iso(7) });
   const d = icuDay(db, p.id, DAY, db.now());
   assert.equal(s.balanceToday, d.totals.balance);

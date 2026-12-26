@@ -94,7 +94,7 @@ const ROWS = [
     v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18], o2: true,
     adm: 'Severe pneumonia with septic shock. Intubated for respiratory failure, central line and noradrenaline started. Transferred from ER.',
     prog: 'Remains on noradrenaline, lactate improving. Lung protective ventilation. Meropenem continued.', nn: 'Sedation score checked. Oral care and eye care done. Pressure areas intact.',
-    ev: [['intubated', 200, [], 'Oral ETT'], ['central_line', 210, [], 'R IJ'], ['arterial_line', 215, [], 'R radial'], ['urinary_catheter', 190, [], 'Urethral']],
+    ev: [['intubated', 200, [], 'Oral'], ['central_line', 210, [], 'R IJ'], ['arterial_line', 215, [], 'R radial'], ['urinary_catheter', 190, [], 'Urethral'], ['feeding_tube', 220, [], 'NG']],
     icu: { rass: -3, urine: 30, intake: [['IV fluids', 100], ['Enteral feed', 20]],
       vent: [[null, 'AC/VC', 70, 12, 420, 24, null], [11, 'AC/VC', 55, 10, 420, 22, null], [3, 'SIMV', 45, 8, 450, 18, 10]] },
     ord: [lab(10, 'LACTATE', { lac: 5.8 }, { u: 'stat' }), lab(40, 'ABG', { ph: 7.28, pco2: 7.1, po2: 8.4, hco3: 21 }), lab(40, 'CRP', { crp: 260 }), lab(40, 'CBC', { hb: 10.9, wbc: 21.4, plt: 120 }),
@@ -115,7 +115,7 @@ const ROWS = [
     v: [98, 104, 62, 22, 91, 37.9, 9, 0, 35], o2: true,
     adm: 'Post-operative ARDS after bowel resection. Intubated and ventilated, central line in place.',
     prog: 'Prone positioning tolerated. Oxygenation improved. Plan to reduce sedation tomorrow.', nn: 'Turned two-hourly, cuff pressure checked. Sedation holiday not yet possible.',
-    ev: [['intubated', 20, [], 'Oral ETT'], ['central_line', 40, [], 'L subclavian'], ['arterial_line', 45, [], 'L radial'], ['feeding_tube', 120, [], 'NG']],
+    ev: [['intubated', 20, [], 'Oral'], ['central_line', 40, [], 'L subclavian'], ['arterial_line', 45, [], 'L radial'], ['feeding_tube', 120, [], 'NG']],
     icu: { rass: -4, urine: 140, intake: [['Enteral feed', 40], ['IV fluids', 20]],
       vent: [[null, 'AC/PC', 80, 14, 380, 26, null], [14, 'AC/PC', 60, 12, 400, 24, null], [5, 'AC/VC', 45, 10, 400, 20, null]] },
     ord: [lab(10, 'ABG', { ph: 7.31, pco2: 6.8, po2: 7.9, hco3: 24 }, { u: 'urgent' }), lab(10, 'CBC', { hb: 9.8, wbc: 13.5, plt: 180 }), img(30, 'Chest X-ray', 'ARDS', 'Bilateral diffuse infiltrates. Endotracheal tube and central line in good position.'),
@@ -153,7 +153,8 @@ export function buildSeed(now) {
   hourStart.setMinutes(0, 0, 0);
   const startMs = hourStart.getTime() - 96 * H;
   let clock = new Date(startMs);
-  const db = createDb({ storage: null, now: () => clock, seed: emptyState });
+  // Hundreds of commits on a state nothing else sees: no need to clone it for each.
+  const db = createDb({ storage: null, now: () => clock, seed: emptyState, rollback: false });
   // Before the first commit, so every cloned draft carries the accounts.
   db.state.staff = STAFF.map(s => makeAccount({ ...s, password: 'demo1234', salt: `seed-${s.id}` }));
 
@@ -292,5 +293,6 @@ export function buildSeed(now) {
     clock = new Date(step.t);
     step.fn();
   }
-  return db.state;
+  // One clone at the end, so that the result shares no objects with the constants above.
+  return structuredClone(db.state);
 }

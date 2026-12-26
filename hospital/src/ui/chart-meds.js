@@ -1,5 +1,5 @@
 // Orders tab (doctor order forms + all orders) and Medications tab (MAR).
-import { el, fmtDateTime, fmtShortTime, orderSummary, orderStatusLabel, runAction } from './dom.js';
+import { el, fmtDateTime, fmtShortTime, orderSummary, orderStatusLabel, runAction, inputValue } from './dom.js';
 import { can } from '../roles.js';
 import { createOrder, ordersFor } from '../domain/orders.js';
 import { allergyMatch, marFor, discontinueMed, recordDose } from '../domain/pharmacy.js';
@@ -16,7 +16,7 @@ const input = (id, extra = {}) => el('input', { attrs: { id, type: 'text', requi
 
 const rateInput = attrs => el('input', { attrs: { type: 'number', min: '0', max: '999', step: 'any', required: '', ...attrs } });
 // An empty box is not zero: zero pauses an infusion.
-const readRate = box => (box.value.trim() === '' ? NaN : Number(box.value));
+const readRate = box => (inputValue(box).trim() === '' ? NaN : Number(box.value));
 
 export const allergyWarning = (drug, patient) => {
   const hit = allergyMatch(drug, patient.allergies);
@@ -170,7 +170,9 @@ function rateRow(ctx, patient, r) {
   const readOnly = patient.dischargedAt || Date.parse(r.at) < entryWindowStart(ctx.db.now()).getTime();
   if (!readOnly && !r.initial && can(ctx.actor.role, 'titrate')) {
     const btn = el('button', { cls: 'btn small', text: 'Entered in error', attrs: { type: 'button' } });
-    btn.addEventListener('click', () => runAction(ctx, row, () => voidRate(ctx.db, ctx.actor, r.id)));
+    btn.addEventListener('click', () => {
+      if (window.confirm(`Mark this entry entered in error?\n${text}`)) runAction(ctx, row, () => voidRate(ctx.db, ctx.actor, r.id));
+    });
     row.append(' ', btn);
   }
   return row;
@@ -184,7 +186,10 @@ function rateForm(ctx, o) {
     el('button', { cls: 'btn small', text: 'Change rate', attrs: { type: 'submit' } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
-    runAction(ctx, form, () => recordRate(ctx.db, ctx.actor, o.id, readRate(rate), time.value ? new Date(time.value) : undefined));
+    runAction(ctx, form, () => {
+      const at = inputValue(time);
+      recordRate(ctx.db, ctx.actor, o.id, readRate(rate), at ? new Date(at) : undefined);
+    });
   });
   return form;
 }

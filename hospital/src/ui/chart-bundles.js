@@ -1,5 +1,6 @@
 // Bundles tab: active bundles with item states, events panel, manual start.
-import { el, fmtDateTime, hhmm, runAction } from './dom.js';
+import { el, fmtDateTime, hhmm, runAction, inputValue } from './dom.js';
+import { devicesFor, deviceText } from '../domain/devices.js';
 import { can } from '../roles.js';
 import { bundleStatus, tickItem, endBundle, startEvent, endEvent, startBundle } from '../domain/bundles.js';
 import { currentStay } from '../domain/patients.js';
@@ -56,10 +57,16 @@ function eventsPanel(ctx, patient, statuses) {
   const panel = el('section', { cls: 'card', attrs: { 'aria-label': 'Events' } }, el('h2', { text: 'Events' }));
   const active = db.state.events.filter(e => e.patientId === patient.id && e.endedAt === null);
   if (!active.length) panel.append(el('p', { cls: 'muted', text: 'No active events.' }));
+  const devices = devicesFor(db, patient.id, db.now());
   for (const e of active) {
     const end = el('button', { cls: 'btn small', text: 'End', attrs: { type: 'button', 'aria-label': `End event: ${label(e.type)}` } });
     end.addEventListener('click', () => runAction(ctx, panel, () => endEvent(db, actor, e.id)));
-    panel.append(el('p', {}, `${label(e.type)} since ${fmtDateTime(e.at)} `, end));
+    // A line or tube is described by its device: insertion, not charting, time.
+    const device = devices.find(d => d.id === e.id);
+    const text = device
+      ? `${label(e.type)}: ${deviceText(device)} · inserted ${fmtDateTime(device.insertedAt)} `
+      : `${label(e.type)} since ${fmtDateTime(e.at)} `;
+    panel.append(el('p', {}, text, end));
   }
 
   const free = EVENT_TYPES.filter(t => !active.some(e => e.type === t.id));
@@ -83,7 +90,11 @@ function startEventRow(ctx, patient, free, box) {
     el('label', { attrs: { for: 'event-inserted' }, text: 'Inserted at (blank = now)' }), inserted,
   ];
   const row = pickRow('Start event', 'event-select', free.map(t => [t.id, t.label]), 'Start', type => {
-    const opts = DEVICES[type] ? { site: site.value || null, insertedAt: inserted.value ? new Date(inserted.value) : undefined } : {};
+    let opts = {};
+    if (DEVICES[type]) {
+      const at = inputValue(inserted);
+      opts = { site: site.value || null, insertedAt: at ? new Date(at) : undefined };
+    }
     startEvent(ctx.db, ctx.actor, patient.id, type, opts);
   }, ctx, box);
   const type = row.querySelector('select');

@@ -41,6 +41,9 @@ export const dripText = d => `${d.label} ${d.paused ? 'paused' : `${d.rate} mL/h
 export const deviceChips = devices => el('div', { cls: 'chips' },
   ...devices.map(d => el('span', { cls: d.review ? 'chip review' : 'chip', text: deviceText(d) })));
 
+// What to show for the ventilator when intubated with nothing charted; null if not intubated.
+export const ventUncharted = devices => (devices.some(d => d.type === 'intubated') ? 'ETT · no settings' : null);
+
 const ICU_HEADS = ['Vent', 'Drips', 'Lines', 'RASS', 'Balance'];
 
 // Board cells under ICU_HEADS, in order. Every value carries the time it was recorded or counted from.
@@ -50,7 +53,7 @@ function icuCells(db, patientId, now) {
   const timed = (value, at) => el('div', {}, el('span', { text: value }), when(at));
   const none = () => el('div', { text: '—' });
   return [
-    icu.vent ? timed(icu.vent.text, icu.vent.at) : none(),
+    icu.vent ? timed(icu.vent.text, icu.vent.at) : el('div', { text: ventUncharted(icu.devices) ?? '—' }),
     icu.drips.length ? el('div', {}, ...icu.drips.flatMap(d => [el('span', { cls: 'drip', text: dripText(d) }), when(d.at)])) : none(),
     icu.devices.length ? deviceChips(icu.devices) : none(),
     icu.rass ? timed(rassText(icu.rass.value), icu.rass.at) : none(),

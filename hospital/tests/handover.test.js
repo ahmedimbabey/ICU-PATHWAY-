@@ -244,7 +244,7 @@ test('handover ICU card has icu summary; non-ICU card has none', () => {
   const pid = admit(db, 'ICU1');
   const ward = admit(db, 'W1', 'ward');
   infusion(db, pid, 8);
-  startEvent(db, NURSE, pid, 'intubated', { site: 'Oral ETT' });
+  startEvent(db, NURSE, pid, 'intubated', { site: 'Oral' });
   recordVent(db, NURSE, pid, { mode: 'SIMV', fio2: 40, peep: 8, vt: 450, rate: 14 });
   recordVitals(db, NURSE, pid, { rass: -2 });
   setNow(at(9));
@@ -253,7 +253,7 @@ test('handover ICU card has icu summary; non-ICU card has none', () => {
   const { icu } = card(db, 'icu', at(9), pid);
   assert.deepEqual(icu.vent, { text: 'SIMV 40% P8', at: at(8).toISOString() });
   assert.deepEqual(icu.drips, [{ label: 'Noradrenaline', rate: 8, paused: false, at: at(8).toISOString() }]);
-  assert.deepEqual(icu.devices.map(d => [d.short, d.site, d.day, d.review]), [['ETT', 'Oral ETT', 1, false]]);
+  assert.deepEqual(icu.devices.map(d => [d.short, d.site, d.day, d.review]), [['ETT', 'Oral', 1, false]]);
   assert.deepEqual(icu.rass, { value: -2, at: at(8).toISOString() });
   assert.equal(icu.balanceToday, 508);
   assert.equal(icu.balanceShift, 508);

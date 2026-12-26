@@ -668,7 +668,8 @@ export const STEPS = [
     for (const part of ['Noradrenaline 17 mL/h', 'CVC R IJ d', 'RASS', 'Balance this ICU day so far']) check(text.includes(part), `handover lacks ${part}: ${text}`);
     await page.goto(URL_ + '#/handover/icu/previous');
     await page.waitForSelector('h1:text-is("Handover — ICU (previous shift)")');
-    check((await block.innerText()).includes('Balance this shift'), 'previous shift balance label missing');
+
+    check((await page.locator('article.handover-card .handover-icu').first().innerText()).match(/Balance that shift \((07:00–19:00|19:00–07:00)\)/), 'previous shift times missing');
 
     for (const unit of ['ward', 'er']) {
       await page.goto(URL_ + `#/unit/${unit}`);
@@ -676,6 +677,62 @@ export const STEPS = [
       const found = (await heads()).split(',').filter(h => ICU_COLUMNS.includes(h));
       check(!found.length, `${unit} board has ICU columns: ${found}`);
     }
+  }],
+  ['half-typed inputs are refused, never read as blank', async ({ page }) => {
+    await page.goto(URL_ + '#/unit/icu');
+    await page.waitForSelector('table.board tbody tr');
+    await page.locator('table.board tbody tr:has-text("ICU4") td.name a').click();
+    const header = page.locator('[data-testid="chart-header"]');
+    await header.waitFor();
+    const state = () => page.evaluate(() => { const s = window.__hospital.db.state; return [s.events.length, s.vitals.length, s.fluids.length].join(); });
+    const before = await state();
+    const refused = async (scope, label) => {
+      const alert = scope.locator('[role="alert"]');
+      await alert.waitFor();
+      check((await alert.innerText()).startsWith(`Invalid value: ${label}`), `alert: ${await alert.innerText()}`);
+      check(await state() === before, `${label}: something was saved`);
+    };
+
+    await page.click('a.tab:text-is("Bundles")');
+    await page.selectOption('#event-select', 'central_line');
+    await page.locator('#event-inserted').pressSequentially('12'); // only part of the date
+    await page.click('button:text-is("Start")');
+    await refused(page.locator('section[aria-label="Events"]'), 'Inserted at');
+
+    await page.click('a.tab:text-is("ICU chart")');
+    await page.waitForSelector('table.icu');
+    await page.click('button:text-is("Add entry")');
+    await page.fill('#icu-hr', '80');
+    await page.locator('#icu-urine').pressSequentially('1e');
+    await page.click('button:has-text("Save observations")');
+    await refused(page.locator('.icu-panel'), 'Urine (mL)');
+
+    // A device event is listed with its site and day in the header and the Events panel.
+    await page.click('a.tab:text-is("Bundles")');
+    await page.selectOption('#event-select', 'central_line');
+    await page.selectOption('#event-site', 'L IJ');
+    await page.click('button:text-is("Start")');
+    const events = page.locator('section[aria-label="Events"]');
+    await events.locator('p:has-text("CVC L IJ d1")').waitFor();
+    check(/CVC L IJ d1 · inserted \d{4}-\d\d-\d\d \d\d:\d\d/.test(await events.innerText()), `events: ${await events.innerText()}`);
+    check((await header.innerText()).includes('CVC L IJ d1'), `header: ${await header.innerText()}`);
+
+    // Voiding a rate from the Medications tab asks first, as the grid does.
+    await page.click('a.tab:text-is("Medications")');
+    const card = page.locator('.infusion-card:has-text("Insulin")');
+    await card.locator('input[type=number]').fill('2');
+    await card.locator('button:text-is("Change rate")').click();
+    const row = card.locator('.rate-row:has-text("2 mL/h")').first();
+    await row.waitFor();
+    const voided = () => card.locator('.rate-row s').count();
+    for (const accept of [false, true]) {
+      let asked = '';
+      page.once('dialog', d => { asked = d.message(); accept ? d.accept() : d.dismiss(); });
+      await row.locator('button:text-is("Entered in error")').click();
+      check(asked.startsWith('Mark this entry entered in error?'), `asked: ${asked}`);
+      if (!accept) check(await voided() === 0, 'voided without a yes');
+    }
+    await card.locator('.rate-row s').waitFor();
   }],
 ];
 

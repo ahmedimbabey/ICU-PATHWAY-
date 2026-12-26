@@ -153,6 +153,9 @@ test('seed has ICU data', () => {
     assert.ok(running.some(r => rateHistory(db, r.order.id).filter(e => !e.initial && !e.voidedAt).length >= 3));
     assert.ok(!db.state.orders.some(o => o.details.frequency === 'infusion'));
 
+    const orin = icu.findIndex(p => p.name === 'Orin Vexley');
+    assert.ok(summaries[orin].devices.some(d => d.type === 'feeding_tube' && d.site === 'NG'), 'enteral feed without a tube');
+
     const devices = summaries.flatMap(s => s.devices);
     assert.ok(devices.every(d => d.site), 'site missing');
     assert.ok(devices.some(d => d.review), 'nothing due for review');

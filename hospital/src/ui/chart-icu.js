@@ -1,5 +1,5 @@
 // ICU chart tab: the 24-hour observation sheet (07:00–07:00) and the entry panel for one hour.
-import { el, showError, runAction, hhmm, two, fmtDate, fmtDayMonth, signed } from './dom.js';
+import { el, showError, runAction, hhmm, two, fmtDate, fmtDayMonth, signed, inputValue } from './dom.js';
 import { VITAL_LABELS, RASS_VALUES, rassText } from './chart-clinical.js';
 import { can } from '../roles.js';
 import { icuDay } from '../domain/icu.js';
@@ -19,7 +19,8 @@ let kept = null;
 
 const ms = t => new Date(t).getTime();
 const ventText = v => `${v.mode} ${v.fio2}% P${v.peep} Vt${v.vt} f${v.rate}${v.ps === null ? '' : ` PS${v.ps}`}`;
-const numberOf = box => (box.value.trim() === '' ? NaN : Number(box.value));
+const isBlank = box => inputValue(box).trim() === '';
+const numberOf = box => (isBlank(box) ? NaN : Number(box.value));
 const field = (label, id, control) => el('div', {}, el('label', { text: label, attrs: { for: id } }), control);
 const numberInput = id => el('input', { attrs: { id, type: 'number', step: 'any', inputmode: 'decimal' } });
 const select = (id, options) => el('select', { attrs: { id } }, ...options.map(([value, text]) => el('option', { text, attrs: { value } })));
@@ -161,7 +162,9 @@ function grid(ctx, patient, data, now) {
   }
   if (data.infusions.length) {
     group('Infusions (mL/h)');
-    for (const inf of data.infusions) line(`infusion-${inf.orderId}`, inf.label, hours.map((_, i) => marked(i, inf.cells[i] ?? '', inf.changed[i])));
+    for (const inf of data.infusions) {
+      line(`infusion-${inf.orderId}`, inf.label, hours.map((_, i) => marked(i, inf.stopped[i] ? 'stopped' : inf.cells[i] ?? '', inf.changed[i])));
+    }
   }
 
   // A blank cell means nothing was charted; a charted 0 (an anuric hour) shows as 0.
@@ -278,10 +281,10 @@ function obsForm({ ctx, patient, data, hourStart, act }) {
   if (o2) nodes.push(el('label', { cls: 'check', attrs: { for: 'icu-o2' } }, o2, 'On oxygen'));
   return entryForm('Hourly observations', 'Save observations', nodes, act, () => {
     const vitals = {};
-    for (const [f, i] of Object.entries(inputs)) if (i.value.trim() !== '') vitals[f] = Number(i.value);
+    for (const [f, i] of Object.entries(inputs)) if (!isBlank(i)) vitals[f] = Number(i.value);
     // A carried-over tick on its own is not an observation: it must not block a urine-only entry.
     if (o2 && (Object.keys(vitals).length || o2.checked !== carried)) vitals.o2 = o2.checked;
-    const urineMl = urine && urine.value.trim() !== '' ? Number(urine.value) : undefined;
+    const urineMl = urine && !isBlank(urine) ? Number(urine.value) : undefined;
     recordHourlyObs(db, actor, patient.id, { hour: hourStart, vitals, urineMl });
   });
 }
@@ -304,7 +307,7 @@ function timeField(id, hourStart, data, now) {
   const box = el('input', { attrs: { id, type: 'time' } });
   if (!isNow) box.value = hhmm(hourStart);
   const read = () => {
-    if (!box.value) return isNow ? undefined : hourStart;
+    if (!inputValue(box)) return isNow ? undefined : hourStart;
     const [h, m] = box.value.split(':').map(Number);
     const { start } = data;
     return new Date(start.getFullYear(), start.getMonth(), start.getDate() + (h < 7 ? 1 : 0), h, m);
@@ -322,7 +325,7 @@ function ventForm({ ctx, patient, data, now, hourStart, act }) {
     const { fio2, peep, vt, rate, ps } = inputs;
     recordVent(ctx.db, ctx.actor, patient.id, {
       mode: mode.value, fio2: numberOf(fio2), peep: numberOf(peep), vt: numberOf(vt), rate: numberOf(rate),
-      ps: ps.value.trim() === '' ? null : Number(ps.value), at: time.read(),
+      ps: isBlank(ps) ? null : Number(ps.value), at: time.read(),
     });
   });
 }
