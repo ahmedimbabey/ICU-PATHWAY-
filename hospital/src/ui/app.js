@@ -28,6 +28,7 @@ const setActorId = id => safe(() => (id ? sessionStorage.setItem(ACTOR_KEY, id) 
 
 // ---- routes ----
 registerRoute('/unit/:unit', boardView);
+registerRoute('/patient/:id/:tab/:day', chartView); // day: the ICU chart's start date
 registerRoute('/patient/:id/:tab', chartView);
 registerRoute('/patient/:id', chartView);
 registerRoute('/queue/:dept', queueView);

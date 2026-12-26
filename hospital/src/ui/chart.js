@@ -9,6 +9,7 @@ import { ordersFor } from '../domain/orders.js';
 import { bundleStatus } from '../domain/bundles.js';
 import { headerActions } from './admin.js';
 import { renderOrders, renderMeds } from './chart-meds.js';
+import { renderIcuChart } from './chart-icu.js';
 import { renderBundles } from './chart-bundles.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
@@ -18,6 +19,7 @@ export const TABS = {
   'doctor-notes': { label: 'Doctor notes', render: renderDoctorNotes },
   'nursing-notes': { label: 'Nursing notes', render: renderNursingNotes },
   vitals: { label: 'Vitals', render: renderVitals },
+  icu: { label: 'ICU chart', render: renderIcuChart, shown: hasIcuChart },
   labs: { label: 'Labs', render: renderLabs },
   radiology: { label: 'Radiology', render: renderRadiology },
   consults: { label: 'Consultations', render: renderConsults },
@@ -27,7 +29,13 @@ export const TABS = {
   timeline: { label: 'Timeline', render: renderTimeline },
 };
 
-export function chartView(ctx, root, { id, tab }) {
+// ICU patients, and anyone with ICU chart data from an earlier stay.
+function hasIcuChart(db, p) {
+  return currentStay(p)?.unit === 'icu'
+    || ['fluids', 'ventSettings', 'infusionRates'].some(list => db.state[list].some(x => x.patientId === p.id));
+}
+
+export function chartView(ctx, root, { id, tab, day }) {
   const { db } = ctx;
   const patient = db.state.patients.find(p => p.id === id);
   if (!patient) {
@@ -38,6 +46,7 @@ export function chartView(ctx, root, { id, tab }) {
   root.append(header(db, patient), headerActions(ctx, patient));
   const nav = el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Patient chart sections' } });
   for (const [k, t] of Object.entries(TABS)) {
+    if (t.shown && !t.shown(db, patient)) continue;
     nav.append(el('a', { cls: 'tab', text: t.label, attrs: { href: `#/patient/${encodeURIComponent(id)}/${k}`, ...(k === key ? { 'aria-current': 'page' } : {}) } }));
   }
   const body = el('section', { cls: 'tab-body', attrs: { 'aria-label': TABS[key].label } });
@@ -45,7 +54,7 @@ export function chartView(ctx, root, { id, tab }) {
   if (patient.dischargedAt && key !== 'timeline') {
     body.append(el('p', { cls: 'notice', text: `Discharged ${fmtDate(patient.dischargedAt)} — chart is read-only.` }));
   }
-  TABS[key].render(ctx, body, patient);
+  TABS[key].render(ctx, body, patient, day);
 }
 
 function header(db, p) {

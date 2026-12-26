@@ -588,6 +588,55 @@ export const STEPS = [
     await page.waitForFunction(() => document.getElementById('app').innerText.includes('Not permitted'));
     check(await page.locator('article.handover-card').count() === 0, 'pharmacist sees handover cards');
   }],
+  ['nurse records hourly obs from the grid', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + '#/unit/icu');
+    await page.waitForSelector('table.board tbody tr');
+    // A stopped clock, so infusion volume and the current hour hold still until the next step ends.
+    await page.evaluate(() => {
+      const { db } = window.__hospital;
+      const t = new Date();
+      window.__now = db.now;
+      db.now = () => new Date(t);
+    });
+    await page.locator('table.board tbody tr td.name a').first().click();
+    await page.click('a.tab:text-is("ICU chart")');
+    await page.waitForSelector('table.icu');
+    const hour = await page.evaluate(() => (window.__hospital.db.now().getHours() + 17) % 24); // column of the current hour
+    await page.locator('table.icu thead button').nth(hour).click();
+    const totalOut = async () => Number(await page.locator('table.icu tr[data-row="total-out"] td.totals').innerText());
+    const before = await totalOut();
+    await page.fill('#icu-hr', '88');
+    await page.fill('#icu-urine', '60');
+    await page.click('button:has-text("Save observations")');
+    const hr = page.locator(`table.icu tr[data-row="hr"] td[data-hour="${hour}"]`);
+    await page.waitForFunction(i => document.querySelector(`table.icu tr[data-row="hr"] td[data-hour="${i}"]`)?.textContent === '88', hour);
+    check((await hr.innerText()) === '88', `HR cell: ${await hr.innerText()}`);
+    check(await totalOut() === before + 60, `total out ${await totalOut()}, was ${before}`);
+  }],
+  ['nurse records fluid and sees totals change', async ({ page }) => {
+    const balance = async () => {
+      const text = await page.locator('table.icu tr[data-row="balance"] td.totals').innerText();
+      check(/^([+−]\d+|0) mL$/.test(text), `balance format: ${text}`);
+      return Number(text.replace('−', '-').replace(' mL', ''));
+    };
+    const before = await balance();
+    await page.click('.icu-panel button:text-is("Fluid")');
+    await page.selectOption('#icu-dir', 'in');
+    await page.selectOption('#icu-category', 'IV fluids');
+    await page.fill('#icu-ml', '250');
+    await page.click('button:has-text("Add fluid")');
+    const row = page.locator('.icu-entry:has-text("IV fluids 250 mL")').first();
+    await row.waitFor();
+    check(await balance() === before + 250, `balance ${await balance()}, was ${before}`);
+    page.once('dialog', d => d.accept());
+    await row.locator('button:text-is("Entered in error")').click();
+    await page.waitForSelector('.icu-entry s:has-text("IV fluids 250 mL")');
+    check(await balance() === before, `balance after void ${await balance()}, was ${before}`);
+    check(/Entered in error by Nurse Brindle Fenn at \d\d:\d\d/.test(await page.locator('.icu-entry:has(s:has-text("IV fluids 250 mL"))').innerText()), 'void line missing');
+    await page.evaluate(() => { window.__hospital.db.now = window.__now; });
+  }],
 ];
 
 async function main() {

@@ -11,8 +11,8 @@ import { news2Chip } from './board.js';
 
 export const VITAL_LABELS = { hr: 'HR', sbp: 'SBP', dbp: 'DBP', rr: 'RR', spo2: 'SpO₂', temp: 'Temp', gcs: 'GCS', pain: 'Pain', uo: 'UO (mL/h)' };
 const CHARTED = ['hr', 'sbp', 'rr', 'spo2'];
-const RASS_VALUES = [4, 3, 2, 1, 0, -1, -2, -3, -4, -5];
-const rassText = n => (n > 0 ? `+${n}` : String(n));
+export const RASS_VALUES = [4, 3, 2, 1, 0, -1, -2, -3, -4, -5];
+export const rassText = n => (n > 0 ? `+${n}` : String(n));
 
 export function renderVitals(ctx, root, patient) {
   const { db, actor } = ctx;

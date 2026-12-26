@@ -39,10 +39,12 @@ export function ageYears(dob, now) {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+export const fmtDayMonth = t => { const d = new Date(t); return `${two(d.getDate())} ${MONTHS[d.getMonth()]}`; };
+
 // `hh:mm` if `t` is on the same local day as `now`, else `dd Mon hh:mm`.
 export function fmtShortTime(t, now) {
   const d = new Date(t);
-  return fmtDate(d) === fmtDate(now) ? hhmm(d) : `${two(d.getDate())} ${MONTHS[d.getMonth()]} ${hhmm(d)}`;
+  return fmtDate(d) === fmtDate(now) ? hhmm(d) : `${fmtDayMonth(d)} ${hhmm(d)}`;
 }
 
 export const hhmm = t => `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
