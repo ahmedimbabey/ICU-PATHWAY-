@@ -78,7 +78,9 @@ export function triageView(ctx, root) {
   const unidentified = input('tr-unidentified', 'checkbox');
   const name = input('tr-name', 'text');
   const nameRow = el('div', { cls: 'form-row' }, ...field('Name', name.id, name));
-  const sex = select('tr-sex', ...SEXES.map(s => option(s)));
+  const sex = select('tr-sex');
+  sex.required = true;
+  fillSex(sex, SEXES, '');
   const dob = input('tr-dob', 'date');
   unidentified.addEventListener('change', () => {
     nameRow.hidden = unidentified.checked;

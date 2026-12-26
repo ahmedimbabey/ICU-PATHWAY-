@@ -741,6 +741,7 @@ export const STEPS = [
     await page.click('a.btn:text-is("Triage")');
     await page.waitForSelector('#tr-name');
     await page.fill('#tr-name', 'Test Arrival');
+    check(await page.inputValue('#tr-sex') === '', 'sex not starting on Choose…');
     await page.selectOption('#tr-sex', 'Female');
     await page.fill('#tr-dob', '1980-01-01');
     check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(await page.inputValue('#tr-arrived')), 'arrival time not prefilled');
@@ -827,7 +828,7 @@ export const STEPS = [
     await page.goto(URL_ + '#/triage');
     await page.check('#tr-unidentified');
     check(await page.locator('#tr-name').isHidden(), 'name not hidden for an unidentified patient');
-    check(await page.inputValue('#tr-sex') === 'Female', 'ticking Unidentified changed the sex');
+    check(await page.inputValue('#tr-sex') === '', 'ticking Unidentified picked a sex');
     await page.selectOption('#tr-sex', 'Unknown');
     await page.uncheck('#tr-unidentified');
     check(await page.inputValue('#tr-sex') === '', 'Unknown not cleared to Choose… when unticked');
