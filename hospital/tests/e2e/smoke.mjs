@@ -449,6 +449,7 @@ export const STEPS = [
     await page.click('#topbar a:text-is("Handover")');
     await page.waitForSelector('article.handover-card');
     check(page.url().endsWith('#/handover/icu'), `expected ICU handover, got ${page.url()}`);
+    check(!/\bnull\b/.test(await page.locator('main').innerText()), 'handover page shows a stray "null"');
     const cards = page.locator('article.handover-card');
     check(await cards.count() === beds, `handover cards ${await cards.count()}, board rows ${beds}`);
     check(/(Day|Night) shift (07:00–19:00|19:00–07:00)/.test(await page.locator('#app').innerText()), 'shift subheading missing');
