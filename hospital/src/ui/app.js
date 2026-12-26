@@ -14,6 +14,7 @@ import { handoverView, handoverPreviousView } from './handover.js';
 import { queueView } from './queues.js';
 import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
+import { triageView } from './er.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
@@ -35,6 +36,7 @@ registerRoute('/queue/:dept', queueView);
 registerRoute('/handover/:unit', handoverView);
 registerRoute('/handover/:unit/previous', handoverPreviousView);
 registerRoute('/admit', admitView);
+registerRoute('/triage', triageView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
 registerRoute('/staff', staffView);

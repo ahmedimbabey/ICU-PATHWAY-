@@ -40,6 +40,24 @@ button,.btn{font:inherit;cursor:pointer}
 .chip.news2-amber,.chip.review{color:var(--warn-fg);background:var(--warn-bg)}
 .chip.news2-red{color:var(--bad);background:var(--bad-bg)}
 .news2-when{display:block;font-size:12px}
+/* CTAS chips keep the same colours in both themes; the text always names the level. */
+.chip.ctas{border-color:transparent;color:#fff}
+.chip.ctas-blue{background:#0b5cad}
+.chip.ctas-red{background:#a4161a}
+.chip.ctas-yellow{background:#ffd400;color:#14181f}
+.chip.ctas-green{background:#1b6e3c}
+.chip.ctas-white{background:#fff;color:#14181f;border-color:#55606e}
+.er-line{margin-top:6px}
+.er-amber{background:var(--warn-bg);color:var(--warn-fg);font-weight:700;padding:0 4px;border-radius:4px}
+.er-red{background:var(--bad-bg);color:var(--bad);font-weight:700;padding:0 4px;border-radius:4px}
+.sepsis-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.er-panel .toolbar{margin:4px 0;gap:8px}
+.er-panel [aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
+.er-panel .form{padding:8px 0}
+.er-row{max-width:360px}
+.form-row:not([hidden]){display:grid;gap:6px}
+.ctas-levels{border:1px solid var(--line);border-radius:8px;margin:0;padding:4px 10px;min-width:0}
+.ctas-levels legend{font-weight:600;font-size:14px}
 /* The ICU board has five more columns: tighter cells, and it scrolls sideways if they still do not fit. */
 @media (min-width:700px){
   .board.icu-board{display:block;overflow-x:auto;font-size:14px}
@@ -143,6 +161,7 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
   body{padding-top:0;background:#fff;color:#000}
   .banner{position:static;border-bottom:1px solid #000}
   #topbar,button,.btn,.tabs,.form input{display:none}
+  .chip.ctas{background:#fff;color:#000;border-color:#000}
   .print-only{display:block}
   .screen-only,[data-not-saved]{display:none}
   article.handover-card{break-inside:avoid}

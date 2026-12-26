@@ -734,6 +734,112 @@ export const STEPS = [
     }
     await card.locator('.rate-row s').waitFor();
   }],
+  ['nurse triages a waiting patient; doctor marks seen and admits to ICU', async ({ page }) => {
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + '#/unit/er');
+    await page.click('a.btn:text-is("Triage")');
+    await page.waitForSelector('#tr-name');
+    await page.fill('#tr-name', 'Test Arrival');
+    await page.selectOption('#tr-sex', 'Female');
+    await page.fill('#tr-dob', '1980-01-01');
+    check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(await page.inputValue('#tr-arrived')), 'arrival time not prefilled');
+    await page.selectOption('#tr-complaint', 'Fever');
+    await page.check('#tr-ctas-2');
+    check(await page.inputValue('#tr-bed') === '', 'bed does not default to Waiting');
+    await page.check('#tr-infection');
+    await page.fill('#tr-v-rr', '24');
+    await page.fill('#tr-v-sbp', '95');
+    await page.click('button:text-is("Save triage")');
+    const header = page.locator('[data-testid="chart-header"]');
+    await header.waitFor();
+    const text = await header.innerText();
+    check(text.includes('CTAS 2 · Emergent') && text.includes('Waiting') && /Not seen \d+\/15 min/.test(text), `header: ${text}`);
+    check(text.includes('Sepsis screen positive (qSOFA 2)'), `banner: ${text}`);
+    const chartUrl = page.url();
+    check(await page.locator('button:text-is("Seen by doctor")').count() === 0, 'nurse offered Seen by doctor');
+
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    await page.goto(chartUrl);
+    await page.click('button:text-is("Seen by doctor")');
+    await header.locator('text=/Seen \\d\\d:\\d\\d by Dr\\. Aldous Quill/').waitFor();
+    await page.click('button:text-is("Admit to ICU")');
+    await header.locator('text=Awaiting ICU bed').waitFor();
+    check(await page.locator('button[aria-pressed="true"]:has-text("Admit to ICU")').count() === 1, 'current decision not marked');
+    await page.click('button:text-is("Start sepsis pathway")');
+    await page.waitForSelector('button:text-is("Start sepsis pathway")', { state: 'detached' });
+    check((await header.innerText()).includes('Sepsis screen positive'), 'banner gone after starting the pathway');
+    // Discharge home offers the existing discharge form.
+    await page.click('button:text-is("Discharge home")');
+    await page.click('section[aria-label="ER"] button:text-is("Discharge…")');
+    await page.waitForSelector('form[aria-label="Discharge patient"] #d-summary');
+  }],
+  ['triage from the chart, an unidentified arrival, bed, identity and left without being seen', async ({ page }) => {
+    const id = await page.evaluate(async () => {
+      const { admitPatient } = await import('/hospital/src/domain/patients.js');
+      const { STAFF } = await import('/hospital/src/roles.js');
+      return admitPatient(window.__hospital.db, STAFF.find(s => s.id === 'adm-1'), {
+        name: 'Untriaged Smoke', sex: 'Male', dob: '1970-01-01', diagnosis: 'Test', attending: 'Dr. Aldous Quill', unit: 'er', bed: 'ER6',
+      }).id;
+    });
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    const header = page.locator('[data-testid="chart-header"]');
+    const panel = page.locator('section[aria-label="ER"]');
+    await panel.waitFor();
+    check((await header.innerText()).includes('Not triaged'), 'untriaged patient not labelled');
+    await panel.locator('button:text-is("Triage")').click();
+    check(await page.inputValue('#tr-arrived') === '', 'arrival time prefilled for an admitted patient');
+    await page.selectOption('#tr-complaint', 'Other');
+    await page.fill('#tr-complaint-other', 'Odd rash');
+    await page.check('#tr-ctas-4');
+    await panel.locator('button:text-is("Save triage")').click();
+    await header.locator('text=CTAS 4 · Less urgent').waitFor();
+    await page.selectOption('#er-level', '3');
+    await panel.locator('button:text-is("Re-triage")').click();
+    await header.locator('text=CTAS 3 · Urgent').waitFor();
+    await panel.locator('button:has-text("Suspected infection")').click();
+    await header.locator('text=Sepsis screen incomplete — record RR, SBP, GCS').waitFor();
+
+    await page.goto(URL_ + '#/triage');
+    await page.check('#tr-unidentified');
+    check(await page.locator('#tr-name').isHidden(), 'name not hidden for an unidentified patient');
+    check(await page.inputValue('#tr-sex') === 'Unknown', 'sex not Unknown');
+    await page.selectOption('#tr-complaint', 'Syncope');
+    await page.check('#tr-ctas-5');
+    await page.locator('#tr-v-hr').pressSequentially('1e');
+    await page.click('button:text-is("Save triage")');
+    check((await page.locator('form .alert').innerText()).includes('Invalid value: HR'), 'half-typed HR not refused');
+    await page.fill('#tr-v-hr', '');
+    await page.click('button:text-is("Save triage")');
+    await header.locator('text=CTAS 5 · Non-urgent').waitFor();
+    check((await header.innerText()).includes('? y'), 'unknown age not shown as ?');
+    await page.selectOption('#er-bed', { index: 0 });
+    await panel.locator('button:text-is("Assign bed")').click();
+    await page.waitForSelector('#er-bed', { state: 'detached' });
+    page.once('dialog', d => d.dismiss());
+    await panel.locator('button:text-is("Left without being seen")').click();
+    check(await panel.count() === 1, 'left without a yes');
+
+    const chartUrl = page.url();
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    await page.goto(chartUrl);
+    await panel.locator('button:text-is("Update identity")').click();
+    await page.fill('#er-name', 'Found Person');
+    await page.selectOption('#er-sex', 'Male');
+    await page.fill('#er-dob', '1960-02-03');
+    await panel.locator('button:text-is("Save identity")').click();
+    await header.locator('h1:text-is("Found Person")').waitFor();
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.accept(); });
+    await panel.locator('button:text-is("Left without being seen")').click();
+    await panel.waitFor({ state: 'detached' });
+    check(asked === 'Record that this patient left without being seen?', `asked: ${asked}`);
+    check(!(await header.innerText()).includes('CTAS'), 'ER line shown after leaving');
+  }],
 ];
 
 async function main() {

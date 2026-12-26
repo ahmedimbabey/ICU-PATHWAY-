@@ -73,6 +73,7 @@ export function admitView(ctx, root) {
 }
 
 // Transfer / Discharge buttons for the chart header; panels open inline in a slot under the buttons.
+// For a user who may discharge, the returned node's openDischarge() opens that panel from elsewhere.
 export function headerActions(ctx, patient) {
   const { db, actor } = ctx;
   const wrap = el('div', { cls: 'header-actions' });
@@ -82,7 +83,15 @@ export function headerActions(ctx, patient) {
   const close = () => clear(slot);
   const buttons = el('div', { cls: 'toolbar' });
   if (can(actor.role, 'transfer')) buttons.append(el('button', { cls: 'btn small', text: 'Transfer', attrs: { type: 'button' }, on: { click: () => open(transferPanel(ctx, patient, close)) } }));
-  if (can(actor.role, 'discharge')) buttons.append(el('button', { cls: 'btn small', text: 'Discharge', attrs: { type: 'button' }, on: { click: () => open(dischargePanel(ctx, patient, close)) } }));
+  if (can(actor.role, 'discharge')) {
+    const openDischarge = () => {
+      const panel = dischargePanel(ctx, patient, close);
+      open(panel);
+      panel.querySelector('textarea').focus();
+    };
+    wrap.openDischarge = openDischarge;
+    buttons.append(el('button', { cls: 'btn small', text: 'Discharge', attrs: { type: 'button' }, on: { click: openDischarge } }));
+  }
   if (buttons.children.length) wrap.append(buttons, slot);
   return wrap;
 }

@@ -85,6 +85,7 @@ export function boardView(ctx, root, { unit }) {
   const discharged = unit === 'discharged';
   const icu = unit === 'icu';
   const toolbar = el('div', { cls: 'toolbar' }, el('h1', { text: UNIT_LABELS[unit] }));
+  if (unit === 'er' && can(actor.role, 'triage')) toolbar.append(el('a', { cls: 'btn', text: 'Triage', attrs: { href: '#/triage' } }));
   if (can(actor.role, 'admit')) toolbar.append(el('a', { cls: 'btn', text: '+ Admit patient', attrs: { href: '#/admit' } }));
   root.append(toolbar);
 

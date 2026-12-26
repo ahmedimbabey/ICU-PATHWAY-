@@ -9,6 +9,7 @@ import { marFor } from '../domain/pharmacy.js';
 import { ordersFor } from '../domain/orders.js';
 import { bundleStatus } from '../domain/bundles.js';
 import { headerActions } from './admin.js';
+import { erHeader, erPanel } from './er.js';
 import { renderOrders, renderMeds } from './chart-meds.js';
 import { renderIcuChart } from './chart-icu.js';
 import { renderBundles } from './chart-bundles.js';
@@ -45,7 +46,8 @@ export function chartView(ctx, root, { id, tab, day }) {
     return;
   }
   const key = Object.hasOwn(TABS, tab) ? tab : 'overview';
-  root.append(header(db, patient), headerActions(ctx, patient));
+  const actions = headerActions(ctx, patient);
+  root.append(header(ctx, patient), actions);
   const nav = el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Patient chart sections' } });
   for (const [k, t] of Object.entries(TABS)) {
     if (t.shown && !t.shown(db, patient)) continue;
@@ -56,10 +58,11 @@ export function chartView(ctx, root, { id, tab, day }) {
   if (patient.dischargedAt && key !== 'timeline') {
     body.append(el('p', { cls: 'notice', text: `Discharged ${fmtDate(patient.dischargedAt)} — chart is read-only.` }));
   }
-  TABS[key].render(ctx, body, patient, day);
+  TABS[key].render({ ...ctx, openDischarge: actions.openDischarge }, body, patient, day);
 }
 
-function header(db, p) {
+function header(ctx, p) {
+  const { db } = ctx;
   const now = db.now();
   const stay = currentStay(p);
   const devices = devicesFor(db, p.id, now);
@@ -76,6 +79,7 @@ function header(db, p) {
       el('span', { text: `Day ${dayNumber(p.admittedAt, p.dischargedAt ? new Date(p.dischargedAt) : now)}` }),
       allergy,
       el('span', { text: `Code status: ${p.codeStatus}` })),
+    erHeader(ctx, p),
     devices.length ? deviceChips(devices) : null,
     p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
 }
@@ -102,6 +106,8 @@ function section(title, ...kids) {
 function renderOverview(ctx, root, p) {
   const { db } = ctx;
   const now = db.now();
+  const er = erPanel(ctx, p, ctx.openDischarge);
+  if (er) root.append(er);
   const problems = p.problems.length
     ? el('ul', {}, ...p.problems.map(x => el('li', { text: x })))
     : el('p', { cls: 'muted', text: 'None recorded' });
