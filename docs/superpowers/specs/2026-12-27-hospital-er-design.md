@@ -154,7 +154,8 @@ An **ER** panel on the overview has these actions:
 - **When it is worked out:** on read, so it is always current. It is shown while the patient is in the ER.
 - **Result:** `positive` / `negative` / `incomplete` / `not valid for age`.
   - It is "incomplete" when infection is suspected but the needed vitals are missing.
-  - Under 16 years, or with an unknown age, it shows `Screen not valid for age` (the controller's call). qSOFA and NEWS2 are adult tools.
+  - Under 16 years it shows `Screen not valid for age`, only when infection is suspected (the controller's call). qSOFA and NEWS2 are adult tools.
+  - With an unknown age (no date of birth), the adult screen runs as normal and its line adds `(age unknown)` (the controller's call, revised after the final review). The sickest unidentified arrivals must not have their screen hidden.
 - **Suspected infection:**
   - Can be ticked or unticked later from the ER panel.
   - Audited as `Suspected infection: yes` / `no`.
