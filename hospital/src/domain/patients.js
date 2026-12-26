@@ -116,6 +116,29 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
   return getPatient(db, patientId);
 }
 
+// Ends the visit: stay, bundles, events, open orders and drafts. Must run inside a commit.
+export function endVisit(st, actor, p, at) {
+  currentStay(p).to = at;
+  p.dischargedAt = at;
+  leaveEr(p, at);
+  endAllBundles(st, p.id, at);
+  for (const o of st.orders) {
+    if (o.patientId !== p.id || !OPEN.includes(o.status)) continue;
+    o.status = 'cancelled';
+    o.cancelledAt = at;
+    o.cancelledBy = { name: actor.name, role: actor.role };
+    o.cancelReason = 'Patient discharged';
+  }
+  for (const o of st.orders) {
+    if (o.patientId !== p.id || o.status !== 'verified' || !o.details.continuous) continue;
+    o.status = 'discontinued';
+    o.discontinuedAt = at;
+    o.discontinuedBy = { name: actor.name, role: actor.role };
+  }
+  for (const e of st.events) if (e.patientId === p.id && e.endedAt === null) e.endedAt = at;
+  st.drafts = st.drafts.filter(d => d.patientId !== p.id);
+}
+
 export function dischargePatient(db, actor, patientId, summaryText) {
   assertCan(actor, 'discharge');
   guardActive(getPatient(db, patientId));
@@ -123,25 +146,7 @@ export function dischargePatient(db, actor, patientId, summaryText) {
   db.commit(actor, 'discharge', patientId, 'Discharged', st => {
     const p = st.patients.find(x => x.id === patientId);
     const at = db.now().toISOString();
-    currentStay(p).to = at;
-    p.dischargedAt = at;
-    leaveEr(p, at);
-    endAllBundles(st, patientId, at);
-    for (const o of st.orders) {
-      if (o.patientId !== patientId || !OPEN.includes(o.status)) continue;
-      o.status = 'cancelled';
-      o.cancelledAt = at;
-      o.cancelledBy = { name: actor.name, role: actor.role };
-      o.cancelReason = 'Patient discharged';
-    }
-    for (const o of st.orders) {
-      if (o.patientId !== patientId || o.status !== 'verified' || !o.details.continuous) continue;
-      o.status = 'discontinued';
-      o.discontinuedAt = at;
-      o.discontinuedBy = { name: actor.name, role: actor.role };
-    }
-    for (const e of st.events) if (e.patientId === patientId && e.endedAt === null) e.endedAt = at;
-    st.drafts = st.drafts.filter(d => d.patientId !== patientId);
+    endVisit(st, actor, p, at);
     st.notes.push({
       id: db.id('n'),
       patientId,

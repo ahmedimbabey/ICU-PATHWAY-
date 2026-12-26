@@ -1,8 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeDb, DOC, NURSE, ADMIN } from './helpers.js';
-import { triagePatient, erStatus } from '../src/domain/er.js';
-import { admitPatient, currentStay, bedText } from '../src/domain/patients.js';
+import { makeDb, DOC, NURSE, ADMIN, PHARM } from './helpers.js';
+import {
+  triagePatient, erStatus, triageExisting, retriage, setSuspectedInfection, markSeen, setDecision,
+  assignErBed, leaveWithoutBeingSeen, updateIdentity, sepsisScreen,
+} from '../src/domain/er.js';
+import { createOrder } from '../src/domain/orders.js';
+import { startEvent } from '../src/domain/bundles.js';
+import { saveDraft } from '../src/domain/drafts.js';
+import { notesFor } from '../src/domain/notes.js';
+import { admitPatient, transferPatient, dischargePatient, getPatient, listUnit, currentStay, bedText } from '../src/domain/patients.js';
 import { vitalsFor, recordVitals } from '../src/domain/vitals.js';
 import { BUNDLES } from '../src/data/bundles.js';
 import { buildDischargeSummary } from '../src/domain/summary.js';
@@ -38,7 +45,7 @@ test('triagePatient creates waiting patient with er record and vitals', () => {
   assert.equal(currentStay(p).unit, 'er');
   assert.equal(currentStay(p).bed, null);
   assert.deepEqual(p.er, {
-    arrivedAt: START.toISOString(), arrivalMode: 'Walk-in', complaint: 'Fever', complaintOther: null, unidentified: false,
+    arrivedAt: START.toISOString(), arrivalMode: 'Walk-in', complaint: 'Fever', complaintOther: null, unidentified: false, identifiedAt: null,
     triages: [{ at: START.toISOString(), by: { name: NURSE.name, role: 'nurse' }, level: 3 }],
     suspectedInfection: true, seenAt: null, seenBy: null, decision: null, leftAt: null, outcome: null,
   });
@@ -201,4 +208,256 @@ test('a waiting patient is labelled Waiting, not "bed null"', () => {
   const summary = buildDischargeSummary(db, p.id);
   assert.match(summary, /ER \(Waiting\) from/);
   assert.doesNotMatch(summary, /null/);
+});
+
+// A fresh db, clock and one triaged patient.
+function arrival(over = {}) {
+  const env = makeDb(START);
+  return { ...env, p: triagePatient(env.db, NURSE, input(over)) };
+}
+const oldStyle = (db, over = {}) => admitPatient(db, ADMIN, {
+  name: 'Old Style', sex: 'Female', dob: '1970-01-01', diagnosis: 'x', attending: 'Dr Q', unit: 'er', bed: 'ER1', ...over,
+});
+
+// State must not change when an action is refused.
+function refused(db, fn, message) {
+  const before = structuredClone(db.state);
+  assert.throws(fn, message);
+  assert.deepEqual(db.state, before);
+}
+
+test('re-triage target applies from arrival', () => {
+  const { db, setNow, p } = arrival({ level: 4 });
+  setNow(plus(10));
+  retriage(db, NURSE, p.id, 2);
+  const s = min => erStatus(getPatient(db, p.id), plus(min));
+  assert.equal(s(12).level, 2);
+  assert.equal(s(12).waitFlag, 'amber');
+  assert.equal(s(16).waitFlag, 'red');
+});
+
+test("retriage keeps history, audits 'Re-triaged: CTAS 4 → 2' and refuses the same level", () => {
+  const { db, setNow, p } = arrival({ level: 4 });
+  setNow(plus(10));
+  const after = retriage(db, DOC, p.id, 2);
+  assert.deepEqual(after.er.triages[1], { at: plus(10).toISOString(), by: { name: DOC.name, role: 'doctor' }, level: 2 });
+  assert.equal(db.state.audit.at(-1).summary, 'Re-triaged: CTAS 4 → 2');
+  refused(db, () => retriage(db, NURSE, p.id, 2), /already CTAS 2/);
+  refused(db, () => retriage(db, NURSE, p.id, 0), /CTAS level/);
+  refused(db, () => retriage(db, ADMIN, p.id, 3), /Not permitted/);
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  refused(db, () => retriage(db, NURSE, p.id, 3), /left the ER/);
+});
+
+test('setSuspectedInfection', () => {
+  const { db, p } = arrival();
+  assert.equal(setSuspectedInfection(db, NURSE, p.id, true).er.suspectedInfection, true);
+  assert.equal(db.state.audit.at(-1).summary, 'Suspected infection: yes');
+  assert.equal(setSuspectedInfection(db, DOC, p.id, false).er.suspectedInfection, false);
+  assert.equal(db.state.audit.at(-1).summary, 'Suspected infection: no');
+  refused(db, () => setSuspectedInfection(db, ADMIN, p.id, true), /Not permitted/);
+  refused(db, () => setSuspectedInfection(db, NURSE, p.id, 'yes'), /true or false/);
+  const old = oldStyle(db);
+  refused(db, () => setSuspectedInfection(db, NURSE, old.id, true), /not been triaged/);
+});
+
+test('markSeen once; sets attending if empty; nurse refused', () => {
+  const { db, setNow, p } = arrival();
+  setNow(plus(20));
+  refused(db, () => markSeen(db, NURSE, p.id), /Not permitted: nurse cannot seen/);
+  const after = markSeen(db, DOC, p.id);
+  assert.equal(after.er.seenAt, plus(20).toISOString());
+  assert.deepEqual(after.er.seenBy, { name: DOC.name, role: 'doctor' });
+  assert.equal(after.attending, DOC.name);
+  assert.equal(db.state.audit.at(-1).summary, 'Seen by doctor');
+  refused(db, () => markSeen(db, DOC, p.id), /already been seen/);
+  const other = triagePatient(db, NURSE, input({ name: 'B' }));
+  db.commit(ADMIN, 'test', other.id, 'set attending', st => { st.patients.find(x => x.id === other.id).attending = 'Dr Q'; });
+  assert.equal(markSeen(db, DOC, other.id).attending, 'Dr Q');
+});
+
+test('setDecision changes until leftAt; boarding reflects latest', () => {
+  const { db, setNow, p } = arrival();
+  const status = min => erStatus(getPatient(db, p.id), plus(min));
+  refused(db, () => setDecision(db, NURSE, p.id, 'ward'), /Not permitted/);
+  refused(db, () => setDecision(db, DOC, p.id, 'morgue'), /Unknown decision/);
+  setNow(plus(30));
+  setDecision(db, DOC, p.id, 'ward');
+  assert.equal(db.state.audit.at(-1).summary, 'ER decision: Admit to Ward');
+  assert.equal(status(40).boarding, 'ward');
+  refused(db, () => setDecision(db, DOC, p.id, 'ward'), /unchanged/);
+  setNow(plus(50));
+  const after = setDecision(db, DOC, p.id, 'icu');
+  assert.deepEqual(after.er.decision, { kind: 'icu', at: plus(50).toISOString(), by: { name: DOC.name, role: 'doctor' } });
+  assert.equal(db.state.audit.at(-1).summary, 'ER decision: Admit to ICU');
+  assert.equal(status(70).boarding, 'icu');
+  assert.equal(status(70).boardingMin, 20);
+  setDecision(db, DOC, p.id, 'home');
+  assert.equal(db.state.audit.at(-1).summary, 'ER decision: Discharge home');
+  assert.equal(status(70).boarding, null);
+  dischargePatient(db, DOC, p.id, 'Home.');
+  refused(db, () => setDecision(db, DOC, p.id, 'ward'), /discharged/);
+  const moved = triagePatient(db, NURSE, input({ name: 'B' }));
+  transferPatient(db, DOC, moved.id, { unit: 'ward', bed: 'W1' });
+  refused(db, () => setDecision(db, DOC, moved.id, 'icu'), /left the ER/);
+});
+
+test('assignErBed from waiting; refuses taken bed and non-waiting patient; nurse allowed', () => {
+  const { db, setNow, p } = arrival();
+  triagePatient(db, NURSE, input({ name: 'B', bed: 'ER1' }));
+  refused(db, () => assignErBed(db, NURSE, p.id, 'ER1'), /occupied/);
+  refused(db, () => assignErBed(db, NURSE, p.id, 'ER99'), { message: 'Unknown ER bed' });
+  refused(db, () => assignErBed(db, NURSE, p.id, null), { message: 'Unknown ER bed' });
+  refused(db, () => assignErBed(db, PHARM, p.id, 'ER3'), /Not permitted/);
+  setNow(plus(15));
+  const after = assignErBed(db, NURSE, p.id, 'ER3');
+  assert.deepEqual(after.stays, [
+    { unit: 'er', bed: null, from: START.toISOString(), to: plus(15).toISOString() },
+    { unit: 'er', bed: 'ER3', from: plus(15).toISOString(), to: null },
+  ]);
+  assert.equal(after.er.leftAt, null);
+  assert.equal(db.state.audit.at(-1).summary, 'Bed assigned: ER3');
+  refused(db, () => assignErBed(db, NURSE, p.id, 'ER4'), /not waiting/);
+});
+
+test('triagePatient refuses a bed outside the ER', () => {
+  const { db } = makeDb(START);
+  refused(db, () => triagePatient(db, NURSE, input({ bed: 'W1' })), { message: 'Unknown ER bed' });
+});
+
+test('leaveWithoutBeingSeen ends the visit like discharge, without a summary', () => {
+  const { db, setNow, p } = arrival();
+  startEvent(db, NURSE, p.id, 'sepsis');
+  const order = createOrder(db, DOC, p.id, { type: 'lab', details: { panel: 'CBC' } });
+  saveDraft(db, DOC, p.id, { kind: 'doctor', type: 'progress', text: 'draft' });
+  assert.ok(db.state.bundleInstances.some(i => i.patientId === p.id && i.endedAt === null));
+  setNow(plus(45));
+  refused(db, () => leaveWithoutBeingSeen(db, ADMIN, p.id), /Not permitted/);
+  const after = leaveWithoutBeingSeen(db, NURSE, p.id);
+  const at = plus(45).toISOString();
+  assert.equal(after.dischargedAt, at);
+  assert.equal(after.er.leftAt, at);
+  assert.equal(after.er.outcome, 'lwbs');
+  assert.equal(currentStay(after), null);
+  assert.equal(after.stays.at(-1).to, at);
+  assert.deepEqual(listUnit(db, 'discharged').map(x => x.id), [p.id]);
+  assert.equal(db.state.orders.find(o => o.id === order.id).status, 'cancelled');
+  assert.ok(db.state.events.every(e => e.endedAt === at));
+  assert.ok(db.state.bundleInstances.every(i => i.endedAt === at));
+  assert.deepEqual(db.state.drafts, []);
+  assert.deepEqual(notesFor(db, p.id, 'doctor'), []);
+  assert.equal(db.state.audit.at(-1).summary, 'Left without being seen');
+  assert.equal(erStatus(after, plus(50)), null);
+  refused(db, () => leaveWithoutBeingSeen(db, NURSE, p.id), /discharged/);
+});
+
+test('leaveWithoutBeingSeen is refused after seen, and without a triage record', () => {
+  const { db, p } = arrival();
+  markSeen(db, DOC, p.id);
+  refused(db, () => leaveWithoutBeingSeen(db, NURSE, p.id), /already been seen/);
+  const old = oldStyle(db);
+  refused(db, () => leaveWithoutBeingSeen(db, NURSE, old.id), /not been triaged/);
+});
+
+test('updateIdentity clears unidentified; audit has no name; numbers never repeat', () => {
+  const unknown = { unidentified: true, name: '', sex: 'Unknown', dob: null };
+  const { db, setNow, p } = arrival(unknown);
+  const real = { name: ' Real Name ', sex: 'Male', dob: '1980-05-06' };
+  refused(db, () => updateIdentity(db, NURSE, p.id, real), /Not permitted/);
+  refused(db, () => updateIdentity(db, DOC, p.id, { ...real, name: ' ' }), /name is required/);
+  refused(db, () => updateIdentity(db, DOC, p.id, { ...real, sex: 'Unknown' }), /sex is required/);
+  refused(db, () => updateIdentity(db, DOC, p.id, { ...real, dob: null }), /date of birth/);
+  refused(db, () => updateIdentity(db, DOC, p.id, { ...real, dob: '2026-12-21' }), /future/);
+  setNow(plus(5));
+  const after = updateIdentity(db, ADMIN, p.id, real);
+  assert.equal(after.name, 'Real Name');
+  assert.equal(after.sex, 'Male');
+  assert.equal(after.dob, '1980-05-06');
+  assert.equal(after.er.unidentified, false);
+  assert.equal(after.er.identifiedAt, plus(5).toISOString());
+  assert.equal(db.state.audit.at(-1).summary, 'Identity updated');
+  assert.doesNotMatch(JSON.stringify(db.state.audit), /Real Name/);
+  refused(db, () => updateIdentity(db, DOC, p.id, real), /not unidentified/);
+  assert.equal(triagePatient(db, NURSE, input({ ...unknown, arrivedAt: plus(5).toISOString() })).name, 'Unknown patient 2');
+});
+
+test('triageExisting for old-style ER patient', () => {
+  const { db, setNow } = makeDb(START);
+  const old = oldStyle(db);
+  const fields = { arrivalMode: 'Ambulance', complaint: 'Chest pain', level: 2 };
+  setNow(plus(30));
+  refused(db, () => triageExisting(db, ADMIN, old.id, fields), /Not permitted/);
+  refused(db, () => triageExisting(db, NURSE, old.id, { ...fields, complaint: 'Other' }), /Describe the complaint/);
+  refused(db, () => triageExisting(db, NURSE, old.id, { ...fields, arrivedAt: plus(31).toISOString() }), /future/);
+  const after = triageExisting(db, NURSE, old.id, { ...fields, suspectedInfection: true });
+  assert.deepEqual(after.er, {
+    arrivedAt: START.toISOString(), arrivalMode: 'Ambulance', complaint: 'Chest pain', complaintOther: null,
+    unidentified: false, identifiedAt: null,
+    triages: [{ at: plus(30).toISOString(), by: { name: NURSE.name, role: 'nurse' }, level: 2 }],
+    suspectedInfection: true, seenAt: null, seenBy: null, decision: null, leftAt: null, outcome: null,
+  });
+  assert.equal(after.diagnosis, 'x');
+  assert.equal(db.state.audit.at(-1).summary, 'Triaged: CTAS 2, Chest pain');
+  refused(db, () => triageExisting(db, NURSE, old.id, fields), /already triaged/);
+  const ward = oldStyle(db, { unit: 'ward', bed: 'W1' });
+  refused(db, () => triageExisting(db, NURSE, ward.id, fields), /not in the ER/);
+});
+
+test('triageExisting defaults arrival to the start of the ER stay, however long ago', () => {
+  const { db, setNow } = makeDb(START);
+  const old = oldStyle(db, { unit: 'ward', bed: 'W1' });
+  setNow(plus(60));
+  transferPatient(db, DOC, old.id, { unit: 'er', bed: 'ER1' });
+  setNow(plus(90));
+  transferPatient(db, DOC, old.id, { unit: 'er', bed: 'ER2' });
+  setNow(plus(20 * 60));
+  const after = triageExisting(db, NURSE, old.id, { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 });
+  assert.equal(after.er.arrivedAt, plus(60).toISOString());
+});
+
+test('sepsisScreen results', () => {
+  const screen = (vitals, over = {}) => {
+    const { db, p } = arrival({ suspectedInfection: true, vitals, ...over });
+    return sepsisScreen(db, p, START);
+  };
+  const normal = { hr: 80, sbp: 120, rr: 16, spo2: 98, temp: 37, gcs: 15 };
+  assert.deepEqual(screen({ rr: 24, sbp: 95 }), { result: 'positive', qsofa: 2, news2: null });
+  assert.deepEqual(screen({ ...normal, rr: 22, spo2: 92, hr: 95 }), { result: 'positive', qsofa: 1, news2: 5 });
+  assert.deepEqual(screen({ ...normal, rr: 21, sbp: 101, gcs: 15 }), { result: 'negative', qsofa: 0, news2: 3 });
+  assert.deepEqual(screen({ rr: 16, sbp: 100, gcs: 14 }), { result: 'positive', qsofa: 2, news2: null });
+  assert.deepEqual(screen({ rr: 24, sbp: 95 }, { suspectedInfection: false }), { result: 'negative', qsofa: 2, news2: null });
+  assert.deepEqual(screen({ hr: 130 }), { result: 'incomplete', qsofa: null, news2: null });
+  assert.deepEqual(screen({ rr: 24 }), { result: 'incomplete', qsofa: 1, news2: null });
+  assert.equal(screen({ rr: 16, sbp: 120, gcs: 15 }).result, 'negative');
+});
+
+test('sepsisScreen takes each value from its latest reading; NEWS2 >= 5 wins over missing values', () => {
+  const { db, setNow, p } = arrival({ suspectedInfection: true, vitals: { rr: 24 } });
+  setNow(plus(10));
+  recordVitals(db, NURSE, p.id, { sbp: 95 });
+  assert.equal(sepsisScreen(db, p, plus(10)).result, 'positive');
+  setNow(plus(20));
+  recordVitals(db, NURSE, p.id, { rr: 16 });
+  assert.deepEqual(sepsisScreen(db, p, plus(20)), { result: 'incomplete', qsofa: 1, news2: null });
+
+  const high = arrival({ suspectedInfection: true, vitals: { rr: 25, hr: 135, sbp: 120, spo2: 98, temp: 37, gcs: 15 } });
+  assert.equal(sepsisScreen(high.db, high.p, START).result, 'positive');
+});
+
+test('sepsisScreen is not valid for age under 16 or unknown', () => {
+  const { db } = makeDb(START);
+  const make = over => triagePatient(db, NURSE, input({ suspectedInfection: true, vitals: { rr: 24, sbp: 95 }, ...over }));
+  const result = over => sepsisScreen(db, make(over), START).result;
+  assert.equal(result({ dob: '2010-12-21' }), 'not valid for age'); // 15
+  assert.equal(result({ dob: '2010-12-20' }), 'positive'); // 16 today
+  assert.equal(result({ unidentified: true, dob: null }), 'not valid for age');
+});
+
+test('sepsisScreen is shown only while the patient is in the ER', () => {
+  const { db, p } = arrival({ suspectedInfection: true });
+  assert.ok(sepsisScreen(db, p, START));
+  assert.equal(sepsisScreen(db, transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' }), START), null);
+  assert.equal(sepsisScreen(db, transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' }), START), null); // that visit is over
+  assert.equal(sepsisScreen(db, leaveWithoutBeingSeen(db, NURSE, triagePatient(db, NURSE, input()).id), START), null);
+  assert.equal(sepsisScreen(db, oldStyle(db, { bed: 'ER2' }), START).result, 'negative');
 });

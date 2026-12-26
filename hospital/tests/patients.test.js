@@ -227,7 +227,8 @@ test('discharge from ER sets er.leftAt', () => {
 test('listUnit puts waiting after bedded', () => {
   const { db } = makeDb();
   arrive(db, { name: 'W-first' });
-  arrive(db, { name: 'Ten', bed: 'ER10' });
+  // ER10 is not a real ER bed (triage refuses it); admit still takes it, which keeps the numeric-order check.
+  admitPatient(db, ADMIN, { name: 'Ten', sex: 'Male', dob: '1980-01-01', diagnosis: 'x', attending: 'Dr Q', unit: 'er', bed: 'ER10' });
   arrive(db, { name: 'W-second' });
   arrive(db, { name: 'Two', bed: 'ER2' });
   assert.deepEqual(listUnit(db, 'er').map(p => p.name), ['Two', 'Ten', 'W-first', 'W-second']);
