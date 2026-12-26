@@ -118,4 +118,5 @@ export function leaveWard(st, patient, at) {
   for (const e of st.escalations) {
     if (e.patientId === patient.id && !e.reviewed && e.endedAt === null) end(e, at, 'left ward');
   }
+  patient.dischargePlan = null;
 }
