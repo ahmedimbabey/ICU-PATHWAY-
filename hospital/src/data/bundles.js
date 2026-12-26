@@ -18,7 +18,19 @@ export const EVENT_TYPES = [
   { id: 'intubated', label: 'Intubated / ventilated' },
   { id: 'central_line', label: 'Central line in place' },
   { id: 'urinary_catheter', label: 'Urinary catheter in place' },
+  { id: 'arterial_line', label: 'Arterial line' },
+  { id: 'feeding_tube', label: 'Feeding tube (NG/OG)' },
 ];
+
+// Events that are lines or tubes. `short` is the board label; a "review" reminder shows from
+// day `reviewAfterDays` in place (placeholder defaults). Sites are fixed, so they can go in the audit log.
+export const DEVICES = {
+  intubated: { short: 'ETT', reviewAfterDays: 7, sites: ['Oral ETT', 'Nasal ETT', 'Tracheostomy'] },
+  central_line: { short: 'CVC', reviewAfterDays: 7, sites: ['R IJ', 'L IJ', 'R subclavian', 'L subclavian', 'R femoral', 'L femoral'] },
+  urinary_catheter: { short: 'IDC', reviewAfterDays: 3, sites: ['Urethral', 'Suprapubic'] },
+  arterial_line: { short: 'Art', reviewAfterDays: 7, sites: ['R radial', 'L radial', 'R femoral', 'L femoral', 'R brachial', 'L brachial'] },
+  feeding_tube: { short: 'NGT', reviewAfterDays: 14, sites: ['NG', 'OG', 'NJ'] },
+};
 
 const placeholders = () => [
   { id: 'i1', text: 'Item 1 (to be defined)' },

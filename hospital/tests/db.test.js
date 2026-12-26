@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDb, emptyState } from '../src/db.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [] });
+const seed = () => ({ version: 1, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [] });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -145,4 +145,13 @@ test('load reseeds state without a handoverNotes array', () => {
   const db = createDb({ storage: fakeStorage(old), now, seed: () => { seeded += 1; return emptyState(); } });
   assert.equal(seeded, 1);
   assert.equal(db.state.seq, 0);
+});
+
+test('state missing fluids/ventSettings/infusionRates reseeds', () => {
+  for (const key of ['fluids', 'ventSettings', 'infusionRates']) {
+    assert.deepEqual(emptyState()[key], [], key);
+    const old = JSON.stringify({ ...emptyState(), [key]: undefined, seq: 7 });
+    const db = createDb({ storage: fakeStorage(old), now, seed: emptyState });
+    assert.equal(db.state.seq, 0, key);
+  }
 });

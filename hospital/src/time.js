@@ -24,3 +24,9 @@ export function windowsBetween(kind, from, to) {
   }
   return out;
 }
+
+// Day 1 = the calendar date of `from` (local time).
+export function dayNumber(from, now) {
+  const midnight = t => new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  return Math.round((midnight(now) - midnight(new Date(from))) / 86_400_000) + 1;
+}

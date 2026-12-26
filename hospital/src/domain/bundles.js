@@ -1,9 +1,10 @@
 import { assertCan } from '../roles.js';
 import { shiftWindow, dayWindow } from '../time.js';
-import { BUNDLES, EVENT_TYPES } from '../data/bundles.js';
+import { BUNDLES, EVENT_TYPES, DEVICES } from '../data/bundles.js';
 import { getPatient, guardActive, currentStay } from './patients.js';
 
 const iso = t => new Date(t).toISOString();
+const MAX_INSERTION_AGE_MS = 14 * 86_400_000;
 const who = actor => ({ name: actor.name, role: actor.role });
 const bundleById = id => BUNDLES.find(b => b.id === id);
 const eventLabel = type => EVENT_TYPES.find(e => e.id === type)?.label ?? type;
@@ -63,7 +64,20 @@ export function endAllBundles(draft, patientId, now) {
   endInstances(activeFor(draft, patientId), iso(now), 'discharge');
 }
 
-export function startEvent(db, actor, patientId, type) {
+// A device may have been inserted before it is charted (placed in theatre, or charted late).
+function checkInsertion(type, site, insertedAt, now) {
+  if (site !== null && !DEVICES[type]?.sites.includes(site)) throw new Error('Unknown site');
+  if (insertedAt === undefined) return;
+  const t = new Date(insertedAt).getTime();
+  if (Number.isNaN(t)) throw new Error('Invalid insertion time');
+  if (t > now.getTime()) throw new Error('Insertion time cannot be in the future');
+  if (t < now.getTime() - MAX_INSERTION_AGE_MS) throw new Error('Insertion time cannot be more than 14 days ago');
+}
+
+// "Central line (R IJ)" with a site, otherwise the event label unchanged.
+const startSummary = (type, site) => (site === null ? eventLabel(type) : `${eventLabel(type).replace(/ in place$/, '')} (${site})`);
+
+export function startEvent(db, actor, patientId, type, { site = null, insertedAt } = {}) {
   assertCan(actor, 'bundleEvent');
   const patient = getPatient(db, patientId);
   guardActive(patient);
@@ -71,10 +85,11 @@ export function startEvent(db, actor, patientId, type) {
   if (db.state.events.some(e => e.patientId === patientId && e.type === type && e.endedAt === null)) {
     throw new Error('Event already active');
   }
+  checkInsertion(type, site, insertedAt, db.now());
   const unit = currentStay(patient).unit;
-  const id = db.commit(actor, 'event-start', patientId, `Event started: ${eventLabel(type)}`, st => {
+  const id = db.commit(actor, 'event-start', patientId, `Event started: ${startSummary(type, site)}`, st => {
     const at = db.now().toISOString();
-    const event = { id: db.id('ev'), patientId, type, at, by: who(actor), endedAt: null };
+    const event = { id: db.id('ev'), patientId, type, at, by: who(actor), endedAt: null, site, insertedAt: insertedAt === undefined ? at : iso(insertedAt) };
     st.events.push(event);
     startInstances(db, st, patientId, BUNDLES.filter(b => b.units.includes(unit) && triggeredBy(b, type)), at);
     return event.id;

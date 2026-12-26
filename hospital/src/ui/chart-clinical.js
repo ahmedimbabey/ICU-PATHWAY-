@@ -3,6 +3,7 @@ import { el, showError, fmtDateTime, orderStatusLabel } from './dom.js';
 import { can } from '../roles.js';
 import { vitalsFor, recordVitals, flagVitals, VITAL_RANGES } from '../domain/vitals.js';
 import { ordersFor } from '../domain/orders.js';
+import { currentStay } from '../domain/patients.js';
 import { LAB_PANELS } from '../domain/catalog.js';
 import { lineChart } from './svgchart.js';
 import { news2 } from '../domain/news2.js';
@@ -10,6 +11,8 @@ import { news2Chip } from './board.js';
 
 export const VITAL_LABELS = { hr: 'HR', sbp: 'SBP', dbp: 'DBP', rr: 'RR', spo2: 'SpO₂', temp: 'Temp', gcs: 'GCS', pain: 'Pain', uo: 'UO (mL/h)' };
 const CHARTED = ['hr', 'sbp', 'rr', 'spo2'];
+const RASS_VALUES = [4, 3, 2, 1, 0, -1, -2, -3, -4, -5];
+const rassText = n => (n > 0 ? `+${n}` : String(n));
 
 export function renderVitals(ctx, root, patient) {
   const { db, actor } = ctx;
@@ -17,10 +20,15 @@ export function renderVitals(ctx, root, patient) {
     const form = el('form', { cls: 'card form vitals-form', attrs: { 'aria-label': 'Record vitals' } });
     const grid = el('div', { cls: 'field-grid' });
     const inputs = {};
+    const inIcu = currentStay(patient).unit === 'icu';
     for (const f of Object.keys(VITAL_RANGES)) {
+      if (f === 'uo' && inIcu) continue; // ICU urine output is charted as a fluid output
       inputs[f] = el('input', { attrs: { id: `v-${f}`, type: 'number', step: 'any', inputmode: 'decimal' } });
       grid.append(el('div', {}, el('label', { attrs: { for: `v-${f}` }, text: VITAL_LABELS[f] }), inputs[f]));
     }
+    inputs.rass = el('select', { attrs: { id: 'v-rass' } },
+      ...['', ...RASS_VALUES].map(n => el('option', { text: n === '' ? '—' : rassText(n), attrs: { value: n } })));
+    grid.append(el('div', {}, el('label', { attrs: { for: 'v-rass' }, text: 'RASS' }), inputs.rass));
     const o2 = el('input', { attrs: { id: 'v-o2', type: 'checkbox' } });
     o2.checked = !!vitalsFor(db, patient.id).at(-1)?.o2; // oxygen usually continues between sets
     form.append(grid, el('label', { cls: 'check', attrs: { for: 'v-o2' } }, o2, 'On oxygen'), el('button', { cls: 'btn', text: 'Record vitals', attrs: { type: 'submit' } }));
@@ -54,13 +62,14 @@ export function renderVitals(ctx, root, patient) {
       const has = typeof s[f] === 'number';
       tr.append(el('td', { cls: flags[f] ? `flag-${flags[f]}` : '', attrs: { 'data-label': VITAL_LABELS[f] }, text: has ? `${s[f]}${flags[f] ? ` ${flags[f]}` : ''}` : '—' }));
     }
-    tr.append(el('td', { attrs: { 'data-label': 'O₂' }, text: s.o2 ? 'Yes' : '—' }),
+    tr.append(el('td', { attrs: { 'data-label': 'RASS' }, text: typeof s.rass === 'number' ? rassText(s.rass) : '—' }),
+      el('td', { attrs: { 'data-label': 'O₂' }, text: s.o2 ? 'Yes' : '—' }),
       el('td', { attrs: { 'data-label': 'NEWS2' } }, news2Chip(news2(s))),
       el('td', { attrs: { 'data-label': 'By' }, text: s.by.name }));
     tbody.append(tr);
   }
   root.append(el('table', { cls: 'board vitals' },
-    el('thead', {}, el('tr', {}, ...['Time', ...fields.map(f => VITAL_LABELS[f]), 'O₂', 'NEWS2', 'By'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
+    el('thead', {}, el('tr', {}, ...['Time', ...fields.map(f => VITAL_LABELS[f]), 'RASS', 'O₂', 'NEWS2', 'By'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
 }
 
 export function renderLabs(ctx, root, patient) {

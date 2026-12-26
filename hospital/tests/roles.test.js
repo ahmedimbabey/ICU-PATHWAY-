@@ -44,3 +44,10 @@ test('nurses and doctors may use the handover', () => {
   assert.equal(can('pharmacist', 'handover'), false);
   assert.equal(can('admin', 'handover'), false);
 });
+
+test('nurses and doctors may record fluids and ventilator settings, and titrate', () => {
+  for (const action of ['fluids', 'ventilator', 'titrate']) {
+    for (const role of ['nurse', 'doctor']) assert.equal(can(role, action), true, `${role} ${action}`);
+    for (const role of ['pharmacist', 'lab', 'admin']) assert.equal(can(role, action), false, `${role} ${action}`);
+  }
+});

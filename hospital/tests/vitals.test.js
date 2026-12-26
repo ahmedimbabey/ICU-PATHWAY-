@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { VITAL_RANGES, flagVitals, recordVitals, vitalsFor } from '../src/domain/vitals.js';
+import { VITAL_RANGES, flagVitals, cleanVitals, assertEntryTime, recordVitals, vitalsFor } from '../src/domain/vitals.js';
+import { news2 } from '../src/domain/news2.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { makeDb, DOC, NURSE, ADMIN, PHARM } from './helpers.js';
 
@@ -86,4 +87,35 @@ test('audit summary lists o2 only when the patient is on oxygen', () => {
   assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr');
   recordVitals(db, NURSE, p.id, { hr: 80, o2: true });
   assert.equal(db.state.audit.at(-1).summary, 'Vitals recorded: hr, o2');
+});
+
+test('rass accepted -5..4 integers, rejects 5, -6, 1.5', () => {
+  const { db } = makeDb();
+  const p = admitPatient(db, DOC, input);
+  for (const rass of [-5, 0, 4]) assert.equal(recordVitals(db, NURSE, p.id, { rass }).rass, rass);
+  for (const rass of [5, -6, 1.5, NaN, '0']) {
+    assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80, rass }), /RASS must be a whole number from -5 to \+4/);
+  }
+  assert.deepEqual(cleanVitals({ hr: 80, rass: null }), { hr: 80 });
+});
+
+test('rass never flagged', () => {
+  assert.deepEqual(flagVitals({ rass: -4 }), {});
+});
+
+test('news2 ignores rass', () => {
+  const set = { rr: 16, spo2: 97, sbp: 120, hr: 80, temp: 37, gcs: 15 };
+  assert.deepEqual(news2({ ...set, rass: -5 }), news2(set));
+});
+
+test('recordVitals with at stores that time; refuses future and older than previous ICU day', () => {
+  const { db } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const p = admitPatient(db, DOC, input);
+  const at = new Date(2026, 11, 19, 7, 0); // start of the previous ICU day
+  assert.equal(recordVitals(db, NURSE, p.id, { hr: 80 }, at).at, at.toISOString());
+  const before = db.state.audit.length;
+  assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80 }, new Date(2026, 11, 20, 8, 1)), { message: 'Time cannot be in the future' });
+  assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80 }, new Date(2026, 11, 19, 6, 59)), { message: 'Entries are limited to the current and previous ICU day' });
+  assert.throws(() => assertEntryTime(db, new Date('x')), { message: 'Invalid time' });
+  assert.equal(db.state.audit.length, before);
 });

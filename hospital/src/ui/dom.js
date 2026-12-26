@@ -1,3 +1,7 @@
+import { dayNumber } from '../time.js';
+
+export { dayNumber }; // Day 1 = admission calendar date
+
 // el(tag, { cls, text, attrs, on }, ...children) → HTMLElement
 export function el(tag, opts = {}, ...kids) {
   const n = document.createElement(tag);
@@ -39,14 +43,6 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function fmtShortTime(t, now) {
   const d = new Date(t);
   return fmtDate(d) === fmtDate(now) ? hhmm(d) : `${two(d.getDate())} ${MONTHS[d.getMonth()]} ${hhmm(d)}`;
-}
-
-// Day 1 = admission calendar date (local time).
-export function dayNumber(admittedAt, now) {
-  const a = new Date(admittedAt);
-  const start = new Date(a.getFullYear(), a.getMonth(), a.getDate());
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((today - start) / 86_400_000) + 1;
 }
 
 export const hhmm = t => `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;

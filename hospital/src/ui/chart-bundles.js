@@ -3,7 +3,7 @@ import { el, fmtDateTime, hhmm, runAction } from './dom.js';
 import { can } from '../roles.js';
 import { bundleStatus, tickItem, endBundle, startEvent, endEvent, startBundle } from '../domain/bundles.js';
 import { currentStay } from '../domain/patients.js';
-import { BUNDLES, EVENT_TYPES } from '../data/bundles.js';
+import { BUNDLES, EVENT_TYPES, DEVICES } from '../data/bundles.js';
 import { shiftWindow } from '../time.js';
 
 
@@ -63,7 +63,7 @@ function eventsPanel(ctx, patient, statuses) {
   }
 
   const free = EVENT_TYPES.filter(t => !active.some(e => e.type === t.id));
-  if (free.length) panel.append(pickRow('Start event', 'event-select', free.map(t => [t.id, t.label]), 'Start', v => startEvent(db, actor, patient.id, v), ctx, panel));
+  if (free.length) panel.append(startEventRow(ctx, patient, free, panel));
 
   const unit = currentStay(patient).unit;
   const running = new Set(statuses.map(s => s.bundle.id));
@@ -73,6 +73,30 @@ function eventsPanel(ctx, patient, statuses) {
 }
 
 const label = type => EVENT_TYPES.find(t => t.id === type)?.label ?? type;
+
+// Start event, with site and insertion time when the chosen event is a line or tube.
+function startEventRow(ctx, patient, free, box) {
+  const site = el('select', { attrs: { id: 'event-site' } });
+  const inserted = el('input', { attrs: { id: 'event-inserted', type: 'datetime-local' } });
+  const device = [
+    el('label', { attrs: { for: 'event-site' }, text: 'Site' }), site,
+    el('label', { attrs: { for: 'event-inserted' }, text: 'Inserted at (blank = now)' }), inserted,
+  ];
+  const row = pickRow('Start event', 'event-select', free.map(t => [t.id, t.label]), 'Start', type => {
+    const opts = DEVICES[type] ? { site: site.value || null, insertedAt: inserted.value ? new Date(inserted.value) : undefined } : {};
+    startEvent(ctx.db, ctx.actor, patient.id, type, opts);
+  }, ctx, box);
+  const type = row.querySelector('select');
+  const sync = () => {
+    for (const n of device) n.hidden = !DEVICES[type.value];
+    site.replaceChildren(...['', ...(DEVICES[type.value]?.sites ?? [])].map(s => el('option', { text: s || '—', attrs: { value: s } })));
+    inserted.value = '';
+  };
+  type.addEventListener('change', sync);
+  sync();
+  type.after(...device);
+  return row;
+}
 
 function pickRow(title, id, options, buttonText, run, ctx, box) {
   const sel = el('select', { attrs: { id } }, ...options.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));

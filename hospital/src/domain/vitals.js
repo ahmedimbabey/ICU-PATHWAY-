@@ -1,5 +1,6 @@
 import { assertCan } from '../roles.js';
 import { getPatient, guardActive } from './patients.js';
+import { dayWindow } from '../time.js';
 
 // [low, high]; null = no bound. uo = urine output, mL/h.
 export const VITAL_RANGES = {
@@ -20,21 +21,43 @@ export function flagVitals(v) {
   return flags;
 }
 
-export function recordVitals(db, actor, patientId, v) {
-  assertCan(actor, 'vitals');
-  guardActive(getPatient(db, patientId));
+// The validated fields of one vitals set. RASS is recorded but never range-flagged.
+export function cleanVitals(v) {
   const clean = {};
   for (const field of Object.keys(VITAL_RANGES)) {
     if (v?.[field] === undefined || v[field] === null) continue;
     if (!isNum(v[field])) throw new Error('Enter at least one valid vital sign');
     clean[field] = v[field];
   }
+  const rass = v?.rass ?? undefined;
+  if (rass !== undefined) {
+    if (!Number.isInteger(rass) || rass < -5 || rass > 4) throw new Error('RASS must be a whole number from -5 to +4');
+    clean.rass = rass;
+  }
   const o2 = v?.o2 ?? undefined;
   if (o2 !== undefined && typeof o2 !== 'boolean') throw new Error('On oxygen must be true or false');
   if (Object.keys(clean).length === 0) throw new Error('Enter at least one valid vital sign');
   if (o2 !== undefined) clean.o2 = o2;
+  return clean;
+}
+
+// ICU entries may be timed in the current or previous ICU day, never in the future.
+export function assertEntryTime(db, t) {
+  const ms = new Date(t).getTime();
+  if (Number.isNaN(ms)) throw new Error('Invalid time');
+  const now = db.now();
+  if (ms > now.getTime()) throw new Error('Time cannot be in the future');
+  const previousDay = dayWindow(new Date(dayWindow(now).start.getTime() - 1));
+  if (ms < previousDay.start.getTime()) throw new Error('Entries are limited to the current and previous ICU day');
+}
+
+export function recordVitals(db, actor, patientId, v, at = db.now()) {
+  assertCan(actor, 'vitals');
+  guardActive(getPatient(db, patientId));
+  const clean = cleanVitals(v);
+  assertEntryTime(db, at);
   const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => {
-    const set = { id: db.id('v'), patientId, at: db.now().toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
+    const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
     st.vitals.push(set);
     return set.id;
   });
