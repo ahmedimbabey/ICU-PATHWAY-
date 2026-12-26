@@ -50,9 +50,10 @@ test('age is unknown without a valid date of birth', () => {
   const now = new Date(2026, 11, 20, 9);
   assert.equal(ageAt('1960-12-21', now), 65);
   assert.equal(ageAt('1960-12-20', now), 66);
-  for (const dob of [null, undefined, '', 'soon', '2026-02-31']) {
+  for (const dob of [null, undefined, '', 'soon', '2026-02-31', '1960-04-02x', ' 1960-04-02', '2026-12-21', '2030-01-01']) {
     assert.equal(ageAt(dob, now), null, String(dob));
     assert.equal(ageYears(dob, now), '?', String(dob));
   }
   assert.equal(ageYears('1960-04-02', now), 66);
+  assert.equal(ageAt('2026-12-20', now), 0);
 });

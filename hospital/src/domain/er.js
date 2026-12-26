@@ -1,6 +1,6 @@
 // Emergency department: triage registration and the live ER status.
 import { assertCan } from '../roles.js';
-import { ageAt } from '../time.js';
+import { parseDob } from '../time.js';
 import { ARRIVAL_MODES, COMPLAINTS, LOS_AMBER_MIN, LOS_RED_MIN, ctasInfo } from '../data/er.js';
 import { addPatient, checkBedFree, getPatient } from './patients.js';
 import { onUnitChange } from './bundles.js';
@@ -29,7 +29,9 @@ function identity(db, input) {
   if (!name) throw new Error('name is required');
   if (!SEXES.includes(input.sex) && !(unidentified && input.sex === 'Unknown')) throw new Error('sex is required');
   const dob = trimmed(input.dob) || null;
-  if (dob === null ? !unidentified : ageAt(dob, db.now()) === null) throw new Error('A valid date of birth is required');
+  const born = parseDob(dob);
+  if (dob === null ? !unidentified : !born) throw new Error('A valid date of birth is required');
+  if (born > db.now()) throw new Error('Date of birth cannot be in the future');
   return { unidentified, name, sex: input.sex, dob };
 }
 
@@ -58,7 +60,7 @@ export function triagePatient(db, actor, input) {
       diagnosis: complaintOther === null ? complaint : `Other: ${complaintOther}`,
       attending: null,
       unit: 'er', bed,
-    }, at);
+    }, arrivedAt); // the stay starts when the patient arrived, not when they were registered
     patient.er = {
       arrivedAt, arrivalMode, complaint, complaintOther, unidentified,
       triages: [{ at, by: { name: actor.name, role: actor.role }, level }],

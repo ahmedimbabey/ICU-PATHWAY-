@@ -33,16 +33,21 @@ export function windowsBetween(kind, from, to) {
   return out;
 }
 
-// Whole years at `now` from a `yyyy-mm-dd` date of birth; null when missing or not a real date.
-export function ageAt(dob, now) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob ?? '');
+// Local midnight of a `yyyy-mm-dd` date of birth; null when missing or not a real date.
+export function parseDob(dob) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob ?? '');
   if (!match) return null;
   const [y, m, d] = match.slice(1).map(Number);
   const born = new Date(y, m - 1, d);
-  if (born.getMonth() !== m - 1 || born.getDate() !== d) return null;
-  let age = now.getFullYear() - y;
-  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
-  return age;
+  return born.getMonth() === m - 1 && born.getDate() === d ? born : null;
+}
+
+// Whole years at `now`; null without a real date of birth, or with one after `now`.
+export function ageAt(dob, now) {
+  const born = parseDob(dob);
+  if (!born || born > now) return null;
+  const before = now.getMonth() < born.getMonth() || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate());
+  return now.getFullYear() - born.getFullYear() - (before ? 1 : 0);
 }
 
 // Day 1 = the calendar date of `from` (local time).

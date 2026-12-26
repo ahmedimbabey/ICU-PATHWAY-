@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { makeDb, DOC, NURSE, ADMIN } from './helpers.js';
 import { triagePatient, erStatus } from '../src/domain/er.js';
 import { admitPatient, currentStay, bedText } from '../src/domain/patients.js';
-import { vitalsFor } from '../src/domain/vitals.js';
+import { vitalsFor, recordVitals } from '../src/domain/vitals.js';
+import { BUNDLES } from '../src/data/bundles.js';
 import { buildDischargeSummary } from '../src/domain/summary.js';
 import { CTAS, LOS_AMBER_MIN, LOS_RED_MIN, ARRIVAL_MODES, COMPLAINTS, ctasInfo } from '../src/data/er.js';
 
@@ -51,11 +52,35 @@ test('triagePatient creates waiting patient with er record and vitals', () => {
 });
 
 test('triage starts the ER admission bundles as admit does', () => {
+  // No real ER bundle starts on admission, so add one for this test.
+  BUNDLES.push({ id: 'test-er-adm', name: 'Test', units: ['er'], trigger: 'admission', frequency: 'shift', status: 'draft', items: [{ id: 'a', text: 'A' }] });
+  try {
+    const { db } = makeDb(START);
+    const p = triagePatient(db, NURSE, input({ arrivedAt: plus(-180).toISOString() }));
+    const mine = db.state.bundleInstances.filter(i => i.patientId === p.id);
+    assert.deepEqual(mine.map(i => [i.bundleId, i.startedAt, i.endedAt]), [['test-er-adm', START.toISOString(), null]]);
+  } finally {
+    BUNDLES.splice(BUNDLES.findIndex(b => b.id === 'test-er-adm'), 1);
+  }
+});
+
+test('a back-dated arrival back-dates the admission and first stay', () => {
   const { db } = makeDb(START);
-  const a = admitPatient(db, ADMIN, { name: 'A', sex: 'F', dob: '1970-01-01', diagnosis: 'x', attending: 'Dr Q', unit: 'er', bed: 'ER1' });
-  const b = triagePatient(db, NURSE, input());
-  const ids = p => db.state.bundleInstances.filter(i => i.patientId === p.id).map(i => i.bundleId);
-  assert.deepEqual(ids(b), ids(a));
+  const p = triagePatient(db, NURSE, input({ arrivedAt: plus(-180).toISOString() }));
+  assert.equal(p.admittedAt, plus(-180).toISOString());
+  assert.equal(p.stays[0].from, plus(-180).toISOString());
+  assert.equal(p.er.triages[0].at, START.toISOString());
+  assert.ok(recordVitals(db, NURSE, p.id, { hr: 90 }, plus(-120)));
+});
+
+test('a date of birth after now is refused', () => {
+  const { db } = makeDb(START);
+  const before = structuredClone(db.state);
+  for (const over of [{ dob: '2026-12-21' }, { dob: '2030-01-01', unidentified: true }]) {
+    assert.throws(() => triagePatient(db, NURSE, input(over)), { message: 'Date of birth cannot be in the future' });
+    assert.deepEqual(db.state, before);
+  }
+  assert.ok(triagePatient(db, NURSE, input({ dob: '2026-12-20' })));
 });
 
 test('triage: no vitals set when none are given; Other text is kept out of the audit', () => {
