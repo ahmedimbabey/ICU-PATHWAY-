@@ -105,11 +105,11 @@ export function recordVent(db, actor, patientId, { mode, fio2, peep, vt, rate, p
   return structuredClone(db.state.ventSettings.find(v => v.id === id));
 }
 
-// Settings in force at `t`: the latest entry of an intubation still active then (same minute: recorded later wins).
+// Settings in force at `t`, to the minute like rate changes: the latest entry of an intubation still active then (same minute: recorded later wins).
 export function ventAt(db, patientId, t) {
   const active = intubationsAt(db, patientId, t);
   const entry = db.state.ventSettings
-    .filter(v => v.patientId === patientId && !v.voidedAt && ms(v.at) <= ms(t)
+    .filter(v => v.patientId === patientId && !v.voidedAt && startOfMinute(v.at) <= ms(t)
       && intubationsAt(db, patientId, v.at).some(e => active.includes(e)))
     .sort((a, b) => startOfMinute(a.at) - startOfMinute(b.at))
     .at(-1);

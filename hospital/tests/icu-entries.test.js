@@ -127,6 +127,14 @@ test('ventAt returns latest non-voided, only while that intubation is active', (
   assert.equal(ventAt(db, p.id, at(11)), null, 'settings from an earlier intubation do not carry over');
 });
 
+test('ventAt compares at minute precision, like rate changes', () => {
+  const { db, p } = setup(new Date(2026, 11, 20, 9, 0, 45));
+  startEvent(db, NURSE, p.id, 'intubated', { insertedAt: at(7) });
+  recordVent(db, NURSE, p.id, vent); // recorded at 09:00:45
+  assert.equal(ventAt(db, p.id, at(9))?.mode, 'SIMV');
+  assert.equal(ventAt(db, p.id, at(8, 59)), null);
+});
+
 test('voidEntry marks, excludes, audits', () => {
   const { db, p, setNow } = setup();
   const f = recordFluid(db, NURSE, p.id, fluid);
