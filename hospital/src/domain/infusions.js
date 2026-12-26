@@ -3,10 +3,13 @@ import { assertCan } from '../roles.js';
 import { getOrder } from './orders.js';
 import { getPatient, guardActive } from './patients.js';
 import { assertEntryTime } from './vitals.js';
+import { startOfMinute } from '../time.js';
 
 const HOUR = 3_600_000;
 const ms = t => new Date(t).getTime();
 const stoppedAt = o => o.discontinuedAt ?? o.cancelledAt ?? null;
+// Rate changes take effect at minute precision.
+const effective = r => startOfMinute(r.at).getTime();
 
 export function isRunning(order, t) {
   if (!order.details.continuous || !order.verifiedAt) return false;
@@ -22,12 +25,14 @@ export const rateEntry = (db, order, at, by, rate) => ({
 export function recordRate(db, actor, orderId, rate, at = db.now()) {
   assertCan(actor, 'titrate');
   const o = getOrder(db, orderId);
-  guardActive(getPatient(db, o.patientId));
+  const patient = getPatient(db, o.patientId);
+  guardActive(patient);
   if (!o.details.continuous) throw new Error('Order is not a continuous infusion');
   if (!Number.isFinite(rate) || rate < 0 || rate > 999) throw new Error('Rate must be a number from 0 to 999 mL/h');
-  assertEntryTime(db, at);
-  if (o.verifiedAt && ms(at) < ms(o.verifiedAt)) throw new Error('Time is before the infusion was verified');
-  if (!isRunning(o, at)) throw new Error('The infusion is not running at that time');
+  if (o.verifiedAt && ms(at) < startOfMinute(o.verifiedAt).getTime()) throw new Error('Time is before the infusion was verified');
+  assertEntryTime(db, at, patient);
+  // The verification minute counts as running, although verification came part-way through it.
+  if (!isRunning(o, Math.max(ms(at), ms(o.verifiedAt ?? at)))) throw new Error('The infusion is not running at that time');
   const id = db.commit(actor, 'rate', o.patientId, `Infusion rate changed: ${o.details.drug}`, st => {
     const entry = rateEntry(db, o, new Date(at).toISOString(), actor, rate);
     st.infusionRates.push(entry);
@@ -52,16 +57,16 @@ export function voidRate(db, actor, rateId) {
   return structuredClone(db.state.infusionRates.find(r => r.id === rateId));
 }
 
-// Every entry of one infusion, voided ones included, oldest first (ties keep recording order).
+// Every entry of one infusion, voided ones included, oldest first (same minute: recording order).
 export function rateHistory(db, orderId) {
   return db.state.infusionRates
     .filter(r => r.orderId === orderId)
-    .sort((a, b) => ms(a.at) - ms(b.at))
+    .sort((a, b) => effective(a) - effective(b))
     .map(r => structuredClone(r));
 }
 
 const liveRates = (db, orderId) => rateHistory(db, orderId).filter(r => !r.voidedAt);
-const entryAt = (db, orderId, t) => liveRates(db, orderId).findLast(r => ms(r.at) <= ms(t)) ?? null;
+const entryAt = (db, orderId, t) => liveRates(db, orderId).findLast(r => effective(r) <= ms(t)) ?? null;
 
 export function rateAt(db, orderId, t) {
   if (!isRunning(getOrder(db, orderId), t)) return null;
@@ -75,8 +80,8 @@ export function infusionVolume(db, orderId, from, to) {
   const start = Math.max(ms(from), ms(o.verifiedAt));
   const end = Math.min(ms(to), ms(db.now()), stoppedAt(o) === null ? Infinity : ms(stoppedAt(o)));
   return liveRates(db, orderId).reduce((total, r, i, all) => {
-    const segStart = Math.max(ms(r.at), start);
-    const segEnd = i + 1 < all.length ? Math.min(ms(all[i + 1].at), end) : end;
+    const segStart = Math.max(effective(r), start);
+    const segEnd = i + 1 < all.length ? Math.min(effective(all[i + 1]), end) : end;
     return total + r.rate * Math.max(0, segEnd - segStart) / HOUR;
   }, 0);
 }

@@ -4,6 +4,7 @@ import { can } from '../roles.js';
 import { createOrder, ordersFor } from '../domain/orders.js';
 import { allergyMatch, marFor, discontinueMed, recordDose } from '../domain/pharmacy.js';
 import { infusionsFor, rateHistory, recordRate, voidRate } from '../domain/infusions.js';
+import { entryWindowStart } from '../time.js';
 import { LAB_PANELS, IMAGING_STUDIES, SPECIALTIES } from '../domain/catalog.js';
 
 const TYPE_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
@@ -166,7 +167,8 @@ function rateRow(ctx, patient, r) {
       el('span', { cls: 'muted', text: ` Entered in error: ${r.voidedBy.name}, ${fmtDateTime(r.voidedAt)}` }));
   }
   const row = el('div', { cls: 'rate-row' }, el('span', { text }));
-  if (!patient.dischargedAt && !r.initial && can(ctx.actor.role, 'titrate')) {
+  const readOnly = patient.dischargedAt || Date.parse(r.at) < entryWindowStart(ctx.db.now()).getTime();
+  if (!readOnly && !r.initial && can(ctx.actor.role, 'titrate')) {
     const btn = el('button', { cls: 'btn small', text: 'Entered in error', attrs: { type: 'button' } });
     btn.addEventListener('click', () => runAction(ctx, row, () => voidRate(ctx.db, ctx.actor, r.id)));
     row.append(' ', btn);

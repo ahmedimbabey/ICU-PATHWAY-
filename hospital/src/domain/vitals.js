@@ -1,6 +1,6 @@
 import { assertCan } from '../roles.js';
 import { getPatient, guardActive } from './patients.js';
-import { dayWindow } from '../time.js';
+import { entryWindowStart, startOfMinute } from '../time.js';
 
 // [low, high]; null = no bound. uo = urine output, mL/h.
 export const VITAL_RANGES = {
@@ -42,20 +42,22 @@ export function cleanVitals(v) {
 }
 
 // ICU entries may be timed in the current or previous ICU day, never in the future.
-export function assertEntryTime(db, t) {
+// Given a patient, nor before they arrived; `precision` rounds the arrival time down to match `t`.
+export function assertEntryTime(db, t, patient, precision = startOfMinute) {
   const ms = new Date(t).getTime();
   if (Number.isNaN(ms)) throw new Error('Invalid time');
   const now = db.now();
   if (ms > now.getTime()) throw new Error('Time cannot be in the future');
-  const previousDay = dayWindow(new Date(dayWindow(now).start.getTime() - 1));
-  if (ms < previousDay.start.getTime()) throw new Error('Entries are limited to the current and previous ICU day');
+  if (ms < entryWindowStart(now).getTime()) throw new Error('Entries are limited to the current and previous ICU day');
+  if (patient && ms < precision(patient.stays[0].from).getTime()) throw new Error('Time cannot be before the patient arrived');
 }
 
 export function recordVitals(db, actor, patientId, v, at = db.now()) {
   assertCan(actor, 'vitals');
-  guardActive(getPatient(db, patientId));
+  const patient = getPatient(db, patientId);
+  guardActive(patient);
   const clean = cleanVitals(v);
-  assertEntryTime(db, at);
+  assertEntryTime(db, at, patient);
   const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => {
     const set = { id: db.id('v'), patientId, at: new Date(at).toISOString(), by: { name: actor.name, role: actor.role }, ...clean };
     st.vitals.push(set);

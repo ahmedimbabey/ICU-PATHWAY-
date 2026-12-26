@@ -109,8 +109,9 @@ test('news2 ignores rass', () => {
 });
 
 test('recordVitals with at stores that time; refuses future and older than previous ICU day', () => {
-  const { db } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const { db, setNow } = makeDb(new Date(2026, 11, 18, 8, 0));
   const p = admitPatient(db, DOC, input);
+  setNow(new Date(2026, 11, 20, 8, 0));
   const at = new Date(2026, 11, 19, 7, 0); // start of the previous ICU day
   assert.equal(recordVitals(db, NURSE, p.id, { hr: 80 }, at).at, at.toISOString());
   const before = db.state.audit.length;
@@ -118,4 +119,11 @@ test('recordVitals with at stores that time; refuses future and older than previ
   assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80 }, new Date(2026, 11, 19, 6, 59)), { message: 'Entries are limited to the current and previous ICU day' });
   assert.throws(() => assertEntryTime(db, new Date('x')), { message: 'Invalid time' });
   assert.equal(db.state.audit.length, before);
+});
+
+test('recordVitals refuses a time before the patient arrived', () => {
+  const { db } = makeDb(new Date(2026, 11, 20, 8, 0));
+  const p = admitPatient(db, DOC, input);
+  assert.throws(() => recordVitals(db, NURSE, p.id, { hr: 80 }, new Date(2026, 11, 20, 7, 59)), { message: 'Time cannot be before the patient arrived' });
+  assert.equal(db.state.vitals.length, 0);
 });

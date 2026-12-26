@@ -13,6 +13,14 @@ export function dayWindow(t) {
   return { start: at(t, first, 7), end: at(t, first + 1, 7) };
 }
 
+export const startOfMinute = t => { const d = new Date(t); d.setSeconds(0, 0); return d; };
+export const startOfHour = t => { const d = new Date(t); d.setMinutes(0, 0, 0); return d; };
+
+// First instant of the previous ICU day: nothing earlier can be entered or marked entered in error.
+export function entryWindowStart(now) {
+  return dayWindow(new Date(dayWindow(now).start.getTime() - 1)).start;
+}
+
 // Windows starting at the one containing `from` and ending no later than `to`.
 export function windowsBetween(kind, from, to) {
   const windowOf = kind === 'shift' ? shiftWindow : dayWindow;

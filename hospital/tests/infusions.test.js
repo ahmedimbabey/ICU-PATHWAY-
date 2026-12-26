@@ -159,3 +159,35 @@ test('recordRate refuses bad time, order, rate and role', () => {
   assert.throws(() => recordRate(h.db, NURSE, h.o.id, 8, at(8, 0, 20)), /current and previous ICU day/);
   assert.equal(h.db.state.infusionRates.length, before);
 });
+
+test('the verification minute is accepted', () => {
+  const h = setup();
+  const o = h.order();
+  h.setNow(new Date(2026, 11, 20, 7, 10, 30));
+  verifyMed(h.db, PHARM, o.id);
+  h.setNow(at(8));
+  assert.throws(() => recordRate(h.db, NURSE, o.id, 8, at(7, 9)), /before the infusion was verified/);
+  recordRate(h.db, NURSE, o.id, 8, at(7, 10));
+  assert.equal(rateAt(h.db, o.id, new Date(2026, 11, 20, 7, 10, 30)), 8);
+  assert.equal(infusionVolume(h.db, o.id, at(7), at(8)), 8 * (49.5 / 60));
+});
+
+test('two rates in the same minute: the later recorded one wins', () => {
+  const h = running();
+  h.setNow(new Date(2026, 11, 20, 7, 30, 40));
+  const first = recordRate(h.db, NURSE, h.o.id, 8); // timed now, 07:30:40
+  h.setNow(at(8));
+  const second = recordRate(h.db, NURSE, h.o.id, 10, at(7, 30));
+  assert.deepEqual(rateHistory(h.db, h.o.id).slice(1).map(r => r.id), [first.id, second.id]);
+  assert.equal(rateAt(h.db, h.o.id, at(7, 30)), 10);
+  assert.equal(rateAt(h.db, h.o.id, at(7, 45)), 10);
+  assert.equal(infusionVolume(h.db, h.o.id, at(7), at(8)), 7.5);
+});
+
+test('recordRate refuses a time before the patient arrived', () => {
+  const h = running();
+  h.setNow(at(8));
+  // Verified before arrival cannot happen through the app; force it to reach the arrival check.
+  h.db.state.orders.find(o => o.id === h.o.id).verifiedAt = at(6).toISOString();
+  assert.throws(() => recordRate(h.db, NURSE, h.o.id, 8, at(6, 59)), { message: 'Time cannot be before the patient arrived' });
+});
