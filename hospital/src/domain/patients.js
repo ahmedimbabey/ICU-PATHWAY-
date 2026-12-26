@@ -1,5 +1,6 @@
 import { assertCan } from '../roles.js';
 import { onUnitChange, endAllBundles } from './bundles.js';
+import { leaveWard } from './obs.js';
 
 const UNITS = ['er', 'ward', 'icu'];
 const OPEN = ['ordered', 'requested', 'pending'];
@@ -116,6 +117,7 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
   db.commit(actor, 'transfer', patientId, `Transferred to ${unit} ${bed}`, st => {
     const p = st.patients.find(x => x.id === patientId);
     const at = db.now().toISOString();
+    if (currentStay(p).unit === 'ward' && unit !== 'ward') leaveWard(st, p, at);
     currentStay(p).to = at;
     p.stays.push({ unit, bed, from: at, to: null });
     if (unit === 'er') returnToEr(p);
@@ -127,6 +129,7 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
 
 // Ends the visit: stay, bundles, events, open orders and drafts. Must run inside a commit.
 export function endVisit(st, actor, p, at) {
+  if (currentStay(p).unit === 'ward') leaveWard(st, p, at);
   currentStay(p).to = at;
   p.dischargedAt = at;
   leaveEr(p, at);

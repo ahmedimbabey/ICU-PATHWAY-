@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'hospital-prototype:v1';
 
-export const emptyState = () => ({ version: 2, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [] });
+export const emptyState = () => ({ version: 3, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [] });
 
 const isValid = s => Object.entries(emptyState()).every(([k, v]) =>
   Array.isArray(v) ? Array.isArray(s[k]) : k !== 'seq' || (typeof s.seq === 'number' && Number.isFinite(s.seq)));

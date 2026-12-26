@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDb, emptyState } from '../src/db.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 2, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [] });
+const seed = () => ({ version: 3, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [] });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -170,5 +170,20 @@ test('a stored version-1 state is replaced by the seed', () => {
   const db = createDb({ storage, now, seed });
   assert.deepEqual(db.state, seed());
   assert.deepEqual(JSON.parse(storage.data), seed());
-  assert.equal(emptyState().version, 2);
+  assert.equal(emptyState().version, 3);
+});
+
+test('a stored version-2 state is replaced by the seed', () => {
+  const storage = fakeStorage(JSON.stringify({ ...seed(), version: 2, seq: 7 }));
+  const db = createDb({ storage, now, seed });
+  assert.deepEqual(db.state, seed());
+});
+
+test('emptyState has the ward arrays, and a state missing one reseeds', () => {
+  for (const key of ['obsOverrides', 'escalations', 'riskAssessments']) {
+    assert.deepEqual(emptyState()[key], [], key);
+    const old = JSON.stringify({ ...emptyState(), [key]: undefined, seq: 7 });
+    const db = createDb({ storage: fakeStorage(old), now, seed: emptyState });
+    assert.equal(db.state.seq, 0, key);
+  }
 });

@@ -61,3 +61,13 @@ test('ER permissions', () => {
     for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
   }
 });
+
+test('ward permissions', () => {
+  const table = {
+    obsFrequency: ['doctor'], escalate: ['nurse', 'doctor'], escalationReview: ['doctor'],
+    riskAssessment: ['nurse', 'doctor'], edd: ['doctor'], dischargeChecklist: ['nurse', 'doctor'],
+  };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});
