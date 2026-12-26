@@ -104,7 +104,16 @@ Clicking an hour cell, or an **Add entry** button, opens a small form under the 
 - **Rate change:**
   - Fields: choose a running continuous infusion, then the new rate in mL/h. A rate of 0 means paused.
   - Recorded at a time, defaulting to now.
-- **Vitals and RASS:** recorded in the existing Vitals tab, which gains a RASS field. The grid offers a link to it.
+- **Hourly observations** (added after the user noted that ICU vitals and urine output are recorded hourly):
+  - This is the form's first and default kind.
+  - Fields for one hour: HR, SBP, DBP, RR, SpO₂, Temp, GCS, RASS, On oxygen, and Urine (mL).
+  - Saved in one step: the vitals as a vitals set timed at that hour (the current time if it is the current hour, otherwise the hour's start), and the urine as a fluid output entry for that hour.
+  - At least one field is required.
+  - The vitals also appear in the Vitals tab and NEWS2 as usual.
+- **Missing hours:**
+  - The grid marks each finished hour of the viewed day (its end has passed) where the patient was in the ICU at the hour's start but has no vitals set, or no urine entry. Voided entries do not count.
+  - Shown as a small "missing" marker in that hour's vitals or urine cell. The current hour is never marked.
+- **Vitals tab:** it keeps working as before and gains a RASS field. The grid also links to it.
 - **Urine in the ICU** (controller's call): urine is recorded once, as a fluid output entry in the grid. While a patient is in the ICU, the Vitals form hides the UO (mL/h) field. Earlier UO values still show in the Vitals tab but are not counted in the balance. Outside the ICU, UO stays as it is today.
 
 The form's time cannot be in the future, and cannot be outside the day being viewed.
