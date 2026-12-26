@@ -457,7 +457,93 @@ test('sepsisScreen is shown only while the patient is in the ER', () => {
   const { db, p } = arrival({ suspectedInfection: true });
   assert.ok(sepsisScreen(db, p, START));
   assert.equal(sepsisScreen(db, transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' }), START), null);
-  assert.equal(sepsisScreen(db, transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' }), START), null); // that visit is over
+  // Back in the ER it is a new, untriaged visit: the old infection tick does not carry over.
+  assert.equal(sepsisScreen(db, transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' }), START).result, 'negative');
   assert.equal(sepsisScreen(db, leaveWithoutBeingSeen(db, NURSE, triagePatient(db, NURSE, input()).id), START), null);
   assert.equal(sepsisScreen(db, oldStyle(db, { bed: 'ER2' }), START).result, 'negative');
+});
+
+test('discharge is refused while the patient is boarding in the ER', () => {
+  for (const kind of ['ward', 'icu']) {
+    const { db, p } = arrival();
+    setDecision(db, DOC, p.id, kind);
+    refused(db, () => dischargePatient(db, DOC, p.id, 'Home.'), { message: 'Change the ER decision to discharge home first' });
+    setDecision(db, DOC, p.id, 'home');
+    assert.ok(dischargePatient(db, DOC, p.id, 'Home.').dischargedAt);
+  }
+  const undecided = arrival();
+  assert.ok(dischargePatient(undecided.db, DOC, undecided.p.id, 'Home.').dischargedAt);
+  // Once on the ward, the old ER decision no longer matters.
+  const { db, p } = arrival();
+  setDecision(db, DOC, p.id, 'ward');
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  assert.ok(dischargePatient(db, DOC, p.id, 'Home.').dischargedAt);
+});
+
+test('coming back to the ER archives the old visit and can be triaged again', () => {
+  const { db, setNow, p } = arrival({ suspectedInfection: true });
+  setNow(plus(30));
+  const onWard = transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  setNow(plus(90));
+  const back = transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' });
+  assert.equal(back.er, null);
+  assert.deepEqual(back.erVisits, [onWard.er]);
+  assert.equal(erStatus(back, plus(90)), null);
+  const again = triageExisting(db, NURSE, p.id, { arrivalMode: 'Referral', complaint: 'Syncope', level: 2 });
+  assert.equal(again.er.arrivedAt, plus(90).toISOString());
+  assert.equal(again.er.suspectedInfection, false);
+  assert.equal(erStatus(again, plus(95)).level, 2);
+  // A second round keeps both visits, and a bed change inside the ER archives nothing.
+  assert.equal(transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER2' }).erVisits.length, 1);
+  transferPatient(db, DOC, p.id, { unit: 'icu', bed: 'ICU1' });
+  assert.equal(transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' }).erVisits.length, 2);
+});
+
+test('an unidentified patient stays unidentified across a return visit', () => {
+  const unknown = { unidentified: true, name: '', sex: 'Unknown', dob: null };
+  const { db, p } = arrival(unknown);
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' });
+  assert.equal(triagePatient(db, NURSE, input(unknown)).name, 'Unknown patient 2');
+  const real = { name: 'Real Name', sex: 'Male', dob: '1980-05-06' };
+  const again = triageExisting(db, NURSE, p.id, { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 });
+  assert.equal(again.er.unidentified, true);
+  const named = updateIdentity(db, DOC, p.id, real);
+  assert.equal(named.er.unidentified, false);
+  assert.equal(triagePatient(db, NURSE, input(unknown)).name, 'Unknown patient 3');
+});
+
+test('identity can be updated after a return to the ER, before triaging again', () => {
+  const { db, p } = arrival({ unidentified: true, name: '', sex: 'Unknown', dob: null });
+  transferPatient(db, DOC, p.id, { unit: 'ward', bed: 'W1' });
+  transferPatient(db, DOC, p.id, { unit: 'er', bed: 'ER1' });
+  const named = updateIdentity(db, DOC, p.id, { name: 'Real Name', sex: 'Male', dob: '1980-05-06' });
+  assert.equal(named.name, 'Real Name');
+  assert.equal(named.erVisits[0].unidentified, false);
+  refused(db, () => updateIdentity(db, DOC, p.id, { name: 'B', sex: 'Male', dob: '1980-05-06' }), /not unidentified/);
+});
+
+test('setSuspectedInfection refuses a no-op', () => {
+  const { db, p } = arrival();
+  refused(db, () => setSuspectedInfection(db, NURSE, p.id, false), /unchanged/);
+  setSuspectedInfection(db, NURSE, p.id, true);
+  refused(db, () => setSuspectedInfection(db, NURSE, p.id, true), /unchanged/);
+});
+
+test('leaveWithoutBeingSeen is refused once a decision exists', () => {
+  const { db, p } = arrival();
+  setDecision(db, DOC, p.id, 'home');
+  refused(db, () => leaveWithoutBeingSeen(db, NURSE, p.id), { message: 'Patient has been seen' });
+});
+
+test('ER actions are refused on a discharged patient', () => {
+  const { db, p } = arrival();
+  const old = oldStyle(db);
+  dischargePatient(db, DOC, p.id, 'Home.');
+  dischargePatient(db, DOC, old.id, 'Home.');
+  const gone = { message: 'Patient is discharged' };
+  refused(db, () => retriage(db, NURSE, p.id, 2), gone);
+  refused(db, () => markSeen(db, DOC, p.id), gone);
+  refused(db, () => assignErBed(db, NURSE, p.id, 'ER3'), gone);
+  refused(db, () => triageExisting(db, NURSE, old.id, { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 }), gone);
 });

@@ -83,6 +83,14 @@ function leaveEr(patient, at) {
   if (patient.er && patient.er.leftAt === null) patient.er.leftAt = at;
 }
 
+// A return to the ER is a new visit: the finished record is archived and the patient shows as not triaged.
+// Must run inside the commit that moves the patient into the ER.
+function returnToEr(patient) {
+  if (!patient.er?.leftAt) return;
+  (patient.erVisits ??= []).push(patient.er);
+  patient.er = null;
+}
+
 export function admitPatient(db, actor, input) {
   assertCan(actor, 'admit');
   for (const f of REQUIRED) if (blank(input[f])) throw new Error(`${f} is required`);
@@ -110,7 +118,8 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
     const at = db.now().toISOString();
     currentStay(p).to = at;
     p.stays.push({ unit, bed, from: at, to: null });
-    if (unit !== 'er') leaveEr(p, at);
+    if (unit === 'er') returnToEr(p);
+    else leaveEr(p, at);
     onUnitChange(db, st, p, at, actor);
   });
   return getPatient(db, patientId);
@@ -141,7 +150,12 @@ export function endVisit(st, actor, p, at) {
 
 export function dischargePatient(db, actor, patientId, summaryText) {
   assertCan(actor, 'discharge');
-  guardActive(getPatient(db, patientId));
+  const patient = getPatient(db, patientId);
+  guardActive(patient);
+  // Someone admitted but still in the ER is boarding, not going home.
+  if (currentStay(patient).unit === 'er' && ['ward', 'icu'].includes(patient.er?.decision?.kind)) {
+    throw new Error('Change the ER decision to discharge home first');
+  }
   if (blank(summaryText)) throw new Error('Discharge summary is required');
   db.commit(actor, 'discharge', patientId, 'Discharged', st => {
     const p = st.patients.find(x => x.id === patientId);

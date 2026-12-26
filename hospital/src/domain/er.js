@@ -67,12 +67,15 @@ function cleanPerson(db, input, name, partial) {
   return { name, sex: input.sex, dob };
 }
 
+// Every ER visit on the patient, oldest first; the current one, if triaged, is last.
+const erRecords = p => [...(p.erVisits ?? []), p.er].filter(Boolean);
+
 // An unidentified arrival is numbered and may have an unknown sex and no date of birth.
 function identity(db, input) {
   const unidentified = input.unidentified === true;
   // Identified patients still count, so a number is never used twice.
   const name = unidentified
-    ? `Unknown patient ${db.state.patients.filter(p => p.er && (p.er.unidentified || p.er.identifiedAt)).length + 1}`
+    ? `Unknown patient ${db.state.patients.filter(p => erRecords(p).some(er => er.unidentified || er.identifiedAt)).length + 1}`
     : trimmed(input.name);
   return { unidentified, ...cleanPerson(db, input, name, unidentified) };
 }
@@ -126,9 +129,10 @@ export function triageExisting(db, actor, patientId, input) {
   if (patient.er) throw new Error('Patient is already triaged');
   const triage = cleanTriage(input);
   const arrivedAt = trimmed(input.arrivedAt) ? checkArrival(input.arrivedAt, db.now()) : erStayStart(patient);
+  const unidentified = erRecords(patient).at(-1)?.unidentified === true; // carried over from an earlier visit
   db.commit(actor, 'triage', patientId, triageSummary(triage), st => {
     st.patients.find(p => p.id === patientId).er = erRecord(actor, triage, {
-      arrivedAt, at: db.now().toISOString(), unidentified: false, suspectedInfection: input.suspectedInfection,
+      arrivedAt, at: db.now().toISOString(), unidentified, suspectedInfection: input.suspectedInfection,
     });
   });
   return getPatient(db, patientId);
@@ -163,8 +167,9 @@ export function retriage(db, actor, patientId, level) {
 
 export function setSuspectedInfection(db, actor, patientId, value) {
   assertCan(actor, 'triage');
-  openVisit(db, patientId);
+  const { er } = openVisit(db, patientId);
   if (typeof value !== 'boolean') throw new Error('Suspected infection must be true or false');
+  if (er.suspectedInfection === value) throw new Error('Suspected infection is unchanged');
   return commitPatient(db, actor, 'suspected-infection', patientId, `Suspected infection: ${value ? 'yes' : 'no'}`, p => {
     p.er.suspectedInfection = value;
   });
@@ -209,7 +214,9 @@ export function assignErBed(db, actor, patientId, bed) {
 // Ends the visit as discharge does, but with no discharge summary.
 export function leaveWithoutBeingSeen(db, actor, patientId) {
   assertCan(actor, 'lwbs');
-  if (openVisit(db, patientId).er.seenAt) throw new Error('Patient has already been seen');
+  const { er } = openVisit(db, patientId);
+  if (er.seenAt) throw new Error('Patient has already been seen');
+  if (er.decision) throw new Error('Patient has been seen'); // a decision means a doctor saw them
   return commitPatient(db, actor, 'lwbs', patientId, 'Left without being seen', (p, at, st) => {
     endVisit(st, actor, p, at);
     p.er.outcome = 'lwbs';
@@ -221,12 +228,13 @@ export function updateIdentity(db, actor, patientId, input) {
   assertCan(actor, 'identity');
   const patient = getPatient(db, patientId);
   guardActive(patient);
-  if (!patient.er?.unidentified) throw new Error('Patient is not unidentified');
+  if (!erRecords(patient).at(-1)?.unidentified) throw new Error('Patient is not unidentified');
   const person = cleanPerson(db, input, trimmed(input.name), false);
   return commitPatient(db, actor, 'identity', patientId, 'Identity updated', (p, at) => {
     Object.assign(p, person);
-    p.er.unidentified = false;
-    p.er.identifiedAt = at;
+    const er = erRecords(p).at(-1);
+    er.unidentified = false;
+    er.identifiedAt = at;
   });
 }
 
