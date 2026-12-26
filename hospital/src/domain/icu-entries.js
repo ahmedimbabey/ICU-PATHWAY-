@@ -31,8 +31,10 @@ function activePatient(db, patientId) {
   return patient;
 }
 
-function assertAmount(ml) {
-  if (!Number.isInteger(ml) || ml < 1 || ml > 5000) throw new Error('Amount must be a whole number from 1 to 5000 mL');
+// Urine alone may be 0: an anuric hour has to be charted.
+function assertAmount(dir, category, ml) {
+  const min = dir === 'out' && category === 'Urine' ? 0 : 1;
+  if (!Number.isInteger(ml) || ml < min || ml > 5000) throw new Error(`Amount must be a whole number from ${min} to 5000 mL`);
 }
 
 // `db.id` must be called inside a commit.
@@ -44,7 +46,7 @@ export function recordFluid(db, actor, patientId, { dir, category, ml, hour }) {
   assertCan(actor, 'fluids');
   const patient = activePatient(db, patientId);
   if (!Object.hasOwn(FLUIDS, dir) || !FLUIDS[dir].includes(category)) throw new Error('Unknown fluid category');
-  assertAmount(ml);
+  assertAmount(dir, category, ml);
   const start = startOfHour(hour);
   assertEntryTime(db, start, patient, startOfHour);
   const id = db.commit(actor, 'fluid', patientId, `Fluid recorded: ${dir}, ${category}, ${ml} mL`, st => {
@@ -65,7 +67,7 @@ export function recordHourlyObs(db, actor, patientId, { hour, vitals, urineMl })
   if (hasUrine) assertCan(actor, 'fluids');
   const patient = activePatient(db, patientId);
   const clean = hasVitals ? cleanVitals(vitals) : null;
-  if (hasUrine) assertAmount(urineMl);
+  if (hasUrine) assertAmount('out', 'Urine', urineMl);
   const start = startOfHour(hour);
   assertEntryTime(db, start, patient, startOfHour);
 

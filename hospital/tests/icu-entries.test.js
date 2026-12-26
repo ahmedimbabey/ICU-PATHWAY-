@@ -199,7 +199,7 @@ test('recordHourlyObs refuses empty or invalid input without writing anything', 
     unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), ...empty }), /Enter at least one observation/);
   }
   unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), vitals: { o2: true } }), /valid vital sign/);
-  unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), vitals: { hr: 80 }, urineMl: 0 }), /Amount must be/);
+  unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), vitals: { hr: 80 }, urineMl: 5001 }), /Amount must be/);
   unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(10), urineMl: 50 }), /future/);
 });
 
@@ -227,4 +227,19 @@ test('discharged patient read-only', () => {
   unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), urineMl: 50 }), /discharged/);
   unchanged(db, () => voidEntry(db, NURSE, 'fluid', f.id), /discharged/);
   unchanged(db, () => voidEntry(db, NURSE, 'ventilator', v.id), /discharged/);
+});
+
+test('an anuric hour is chartable: urine accepts 0 mL, other categories do not', () => {
+  const { db, p } = setup();
+  assert.equal(recordFluid(db, NURSE, p.id, { dir: 'out', category: 'Urine', ml: 0, hour: at(7) }).ml, 0);
+  assert.equal(db.state.audit.at(-1).summary, 'Fluid recorded: out, Urine, 0 mL');
+  recordHourlyObs(db, NURSE, p.id, { hour: at(8), urineMl: 0 });
+  assert.equal(db.state.fluids.at(-1).ml, 0);
+  assert.equal(db.state.audit.at(-1).summary, 'Hourly observations recorded: urine');
+  unchanged(db, () => recordFluid(db, NURSE, p.id, { ...fluid, ml: 0 }), /from 1 to 5000 mL/);
+  unchanged(db, () => recordFluid(db, NURSE, p.id, { dir: 'out', category: 'Drain', ml: 0, hour: at(7) }), /from 1 to 5000 mL/);
+  for (const ml of [-1, 0.5, 5001]) {
+    unchanged(db, () => recordFluid(db, NURSE, p.id, { dir: 'out', category: 'Urine', ml, hour: at(7) }), /from 0 to 5000 mL/);
+    unchanged(db, () => recordHourlyObs(db, NURSE, p.id, { hour: at(8), urineMl: ml }), /from 0 to 5000 mL/);
+  }
 });
