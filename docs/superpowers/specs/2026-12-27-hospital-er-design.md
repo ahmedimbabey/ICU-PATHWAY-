@@ -139,7 +139,7 @@ An **ER** panel on the overview has these actions:
 |---|---|---|
 | **Re-triage** (change level) | triage permission | Audit: `Re-triaged: CTAS 3 → 2` |
 | **Seen by doctor** | doctors only | Once only. Sets `attending` if empty. |
-| **Decision** | doctors | Discharge home, Admit to Ward, or Admit to ICU. Can be changed until the patient leaves. |
+| **Decision** | doctors | Discharge home, Admit to Ward, or Admit to ICU. Can be changed until the patient leaves. A decision on a patient not yet marked seen also records them as seen by that doctor (the controller's call). |
 | **Assign bed** | nurse, doctor, admin | Choose a free ER bed for a waiting patient. |
 | **Start sepsis pathway** | nurse, doctor | Shown when the screen is positive and no sepsis event is active. |
 | **Left without being seen** | nurse, doctor | The controller's call. Only before "Seen by doctor". Ends the stay without a discharge summary, in one commit: sets `er.leftAt` and `er.outcome = 'lwbs'`, plus `dischargedAt`, and cancels open orders, bundles and events as discharge does. The patient moves to the Discharged list, labelled "Left without being seen". Audit: `Left without being seen`. |
