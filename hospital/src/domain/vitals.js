@@ -1,6 +1,9 @@
 import { assertCan } from '../roles.js';
 import { getPatient, guardActive } from './patients.js';
 import { entryWindowStart, startOfMinute } from '../time.js';
+import { activeOverride, endForDeterioration, news2Interval } from './obs.js';
+import { openEscalationLevel, raisesEscalation } from './escalation.js';
+import { news2 } from './news2.js';
 
 // [low, high]; null = no bound. uo = urine output, mL/h.
 export const VITAL_RANGES = {
@@ -65,7 +68,19 @@ export function recordVitals(db, actor, patientId, v, at = db.now()) {
   guardActive(patient);
   const clean = cleanVitals(v);
   assertEntryTime(db, at, patient);
-  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => addVitalsSet(db, st, actor, patientId, clean, at).id);
+  // A doctor's less frequent obs override does not outlast a deterioration.
+  const override = activeOverride(db, patient, db.now());
+  const score = news2(clean);
+  const relaxed = score && override?.intervalMin > news2Interval(score);
+  const id = db.commit(actor, 'vitals', patientId, `Vitals recorded: ${Object.keys(clean).filter(k => k !== 'o2' || clean.o2).join(', ')}`, st => {
+    const before = relaxed ? openEscalationLevel(db, patient) : null;
+    const set = addVitalsSet(db, st, actor, patientId, clean, at);
+    if (relaxed && raisesEscalation(before, openEscalationLevel(db, patient))) {
+      endForDeterioration(st, override.id, db.now().toISOString());
+      db.log(actor, 'obs-frequency-ended', patientId, 'Obs frequency override ended: deterioration');
+    }
+    return set.id;
+  });
   return structuredClone(db.state.vitals.find(x => x.id === id));
 }
 

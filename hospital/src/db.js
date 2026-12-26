@@ -50,6 +50,17 @@ export function createDb({ storage, now, seed, rollback = true }) {
       state.seq += 1;
       return `${prefix}-${state.seq}`;
     },
+    // Adds one audit entry. Must run inside a commit; commit() already logs its own action.
+    log(actor, action, patientId, summary) {
+      state.audit.push({
+        id: db.id('a'),
+        at: now().toISOString(),
+        actor: { name: actor.name, role: actor.role },
+        action,
+        patientId,
+        summary,
+      });
+    },
     commit(actor, action, patientId, summary, mutate) {
       const live = state;
       const draft = rollback ? structuredClone(live) : live;
@@ -57,14 +68,7 @@ export function createDb({ storage, now, seed, rollback = true }) {
       let result;
       try {
         result = mutate(draft);
-        draft.audit.push({
-          id: db.id('a'),
-          at: now().toISOString(),
-          actor: { name: actor.name, role: actor.role },
-          action,
-          patientId: (typeof patientId === 'function' ? patientId(result) : patientId) ?? null,
-          summary,
-        });
+        db.log(actor, action, (typeof patientId === 'function' ? patientId(result) : patientId) ?? null, summary);
       } catch (e) {
         state = live;
         throw e;

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeDb, DOC, NURSE } from './helpers.js';
+import { makeDb, emptyState, DOC, NURSE } from './helpers.js';
+import { createDb } from '../src/db.js';
 import {
   wardStayStart, news2Interval, activeOverride, setObsOverride, cancelObsOverride, obsStatus,
 } from '../src/domain/obs.js';
@@ -73,6 +74,10 @@ test('news2Interval', () => {
   assert.equal(interval({ rr: 26 }), 60); // single 3, total 3
   assert.equal(interval({ rr: 22, hr: 115, temp: 38.5 }), 60); // 5
   assert.equal(interval({ rr: 26, hr: 135, temp: 38.5 }), 15); // 7
+  assert.equal(interval({ hr: 95 }), 240); // 1
+  assert.equal(interval({ rr: 22, hr: 115 }), 240); // 4, no single 3
+  assert.equal(interval({ rr: 26, hr: 95 }), 60); // single 3, total 4
+  assert.equal(interval({ rr: 22, hr: 115, temp: 39.5 }), 60); // 6
 });
 
 test('wardStayStart: the ward arrival, unchanged by a bed move within the ward', () => {
@@ -186,6 +191,18 @@ test('cancel ends the override', () => {
   assert.equal(activeOverride(db, getPatient(db, id), db.now()), null);
   assert.deepEqual([db.state.obsOverrides[0].endedAt, db.state.obsOverrides[0].endedReason], [iso(5), 'cancelled']);
   assert.throws(() => cancelObsOverride(db, DOC, id), { message: 'No obs frequency override to cancel' });
+});
+
+test('cancel judges the override at a single instant', () => {
+  let clock = START;
+  let step = 0;
+  const db = createDb({ storage: null, now: () => { const t = clock; clock = new Date(t.getTime() + step); return t; }, seed: emptyState });
+  const { id } = admit(db);
+  setObsOverride(db, DOC, id, override({ durationMin: 240 }));
+  clock = plus(239);
+  step = 60_000; // the override runs out on the second look at the clock
+  cancelObsOverride(db, DOC, id);
+  assert.equal(db.state.obsOverrides[0].endedReason, 'cancelled');
 });
 
 test('override refusals leave nothing behind', () => {

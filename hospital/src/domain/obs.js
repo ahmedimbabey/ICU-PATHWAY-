@@ -37,7 +37,7 @@ function end(override, at, reason) {
   override.endedReason = reason;
 }
 
-function onWard(db, patientId) {
+export function onWard(db, patientId) {
   const patient = getPatient(db, patientId);
   guardActive(patient);
   if (currentStay(patient).unit !== 'ward') throw new Error('Patient is not on the ward');
@@ -73,9 +73,9 @@ export function setObsOverride(db, actor, patientId, { intervalMin, durationMin,
 export function cancelObsOverride(db, actor, patientId) {
   assertCan(actor, 'obsFrequency');
   const patient = onWard(db, patientId);
-  if (!activeOverride(db, patient, db.now())) throw new Error('No obs frequency override to cancel');
+  const now = db.now();
+  if (!activeOverride(db, patient, now)) throw new Error('No obs frequency override to cancel');
   db.commit(actor, 'obs-frequency-cancel', patientId, 'Obs frequency override cancelled', st => {
-    const now = db.now();
     end(liveOverride(st, patientId, now), now.toISOString(), 'cancelled');
   });
 }
@@ -105,9 +105,17 @@ export function obsStatus(db, patient, now) {
   };
 }
 
+// Ends an override because the patient got worse. Must run inside a commit.
+export function endForDeterioration(st, overrideId, at) {
+  end(st.obsOverrides.find(o => o.id === overrideId), at, 'deterioration');
+}
+
 // Everything that ends with the ward stay. Must run inside the commit that takes the patient off the ward.
 export function leaveWard(st, patient, at) {
   for (const o of st.obsOverrides) {
     if (o.patientId === patient.id && isLive(o, new Date(at))) end(o, at, 'left ward');
+  }
+  for (const e of st.escalations) {
+    if (e.patientId === patient.id && !e.reviewed && e.endedAt === null) end(e, at, 'left ward');
   }
 }
