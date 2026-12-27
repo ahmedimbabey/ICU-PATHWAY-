@@ -104,7 +104,7 @@ all shown on the ward board, the chart and handover, with ward sample data.
 
    Tested in Task 2.
 3. **A relaxed override, then deterioration:** an 8-hourly override followed by a NEWS2 7 set gives a 15-min interval, ends the override and writes the audit line. A tighter override survives. Tested in Task 2.
-4. **Risk-due boundaries:** exactly at arrival + 24 h it is due; at +26 h it is overdue. Redo intervals are measured from the last assessment. Re-arriving on the ward resets to arrival + 24 h. Tested in Task 3.
+4. **Risk-due boundaries:** exactly at arrival + 24 h it is due; more than 120 min past (+1561 min) it is overdue. Redo intervals are measured from the last assessment. Re-arriving on the ward resets to arrival + 24 h. Tested in Task 3.
 5. **Leaving the ward clears state:** the discharge plan clears, escalations end, overrides end. A patient sent to the ICU and back starts afresh, and history is kept. Tested in Tasks 1–3.
 
 ---
