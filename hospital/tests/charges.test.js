@@ -367,3 +367,78 @@ test('totals by group in display order, lines by date then group, and nothing is
   assert.equal(total, 6290);
   assert.ok(groups.every(g => PRICE_GROUPS.some(p => p.id === g.id)));
 });
+
+test('every line has a unique key, with its case and its unit stay', () => {
+  const s = setup();
+  s.db.state.stock.theatre = { gown: 20 };
+  const order = medOrder(s);
+  verifyMed(s.db, PHARM, order.id);
+  recordDose(s.db, NURSE, order.id, { outcome: 'given' });
+  recordDose(s.db, NURSE, order.id, { outcome: 'given' });
+  const drip = infusion(s);
+  verifyMed(s.db, PHARM, drip.id);
+  const lab = createOrder(s.db, DOC, s.pid, { type: 'lab', details: { panel: 'CBC' } });
+  resultLab(s.db, LAB, lab.id, Object.fromEntries(LAB_PANELS.CBC.map(t => [t.code, 1])));
+  const c = theatreCase(s);
+  tickPhase(s, c, 'signIn');
+  const caseUse = logSupply(s.db, THEATRE_NURSE, s.pid, { itemId: 'gown', qty: 1, caseId: c.id });
+  tickPhase(s, c, 'timeOut');
+  tickPhase(s, c, 'signOut');
+  record(s, c).recovery = { arrivedAt: iso(20, 8) };
+  const bedUse = logSupply(s.db, NURSE, s.pid, { itemId: 'gown', qty: 1 });
+  assignEquipment(s.db, NURSE, s.pid, 'PUMP-01');
+  const [assignment] = assignmentsFor(s.db, s.pid);
+  s.db.state.procedures.push({ id: 'pr-1', patientId: s.pid, procedureId: 'cvc', status: 'done', done: { endAt: iso(20, 9) } });
+  s.db.state.histology.push({ id: 'hr-1', patientId: s.pid });
+  s.db.state.specimens.push(
+    { id: 'sp-1', requestId: 'hr-1', frozen: true, received: { at: iso(20, 10) }, frozenResult: { at: iso(20, 11) } });
+  s.setNow(local(21, 9));
+  transferPatient(s.db, DOC, s.pid, { unit: 'ward', bed: '9' });
+  s.setNow(local(23, 9));
+  transferPatient(s.db, DOC, s.pid, { unit: 'icu', bed: '2' });
+  s.setNow(local(24, 9));
+
+  const { lines } = bill(s);
+  const keys = lines.map(l => l.key);
+  assert.equal(new Set(keys).size, keys.length);
+  const doses = s.db.state.doses.map(d => `dose|${d.id}`);
+  assert.deepEqual([...keys].sort(), [
+    `bed:icu|${iso(20, 8)}`, `bed:ward|${iso(21, 9)}`, `bed:icu|${iso(23, 9)}`,
+    `order|${lab.id}`, ...doses, `inf|${drip.id}`, 'proc|pr-1',
+    ...['op:lap_chole', 'theatre:time', 'anaes:General', 'recovery'].map(code => `case|${c.id}|${code}`),
+    'specimen|sp-1|histo:specimen', 'specimen|sp-1|histo:frozen',
+    `sup|${caseUse}`, `sup|${bedUse}`, `eq|${assignment.id}`,
+  ].sort());
+  const caseKeys = keys.filter(k => k.startsWith('case|') || k === `sup|${caseUse}`);
+  for (const line of lines) {
+    assert.equal(line.caseId, caseKeys.includes(line.key) ? c.id : null, line.key);
+    assert.equal(line.stayFrom, line.key.startsWith('bed:') ? line.key.split('|')[1] : null, line.key);
+  }
+});
+
+test('an ER visit is keyed on its arrival, or on the stay if never triaged', () => {
+  const s = setup({ unit: 'er' });
+  s.setNow(local(20, 9));
+  transferPatient(s.db, DOC, s.pid, { unit: 'er', bed: '2' });
+  transferPatient(s.db, DOC, s.pid, { unit: 'ward', bed: '9' });
+  s.setNow(local(21, 11));
+  transferPatient(s.db, DOC, s.pid, { unit: 'er', bed: '1' });
+  s.patient().erVisits = [{ arrivedAt: iso(18, 9), leftAt: iso(18, 12) }];
+  assert.deepEqual(of(s, 'visit:er').map(l => l.key),
+    [`visit:er|${iso(18, 9)}`, `visit:er|${iso(20, 8)}`, `visit:er|${iso(21, 11)}`]);
+});
+
+test('an open stay keeps its key as it grows', () => {
+  const s = setup();
+  assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
+  const drip = infusion(s);
+  verifyMed(s.db, PHARM, drip.id);
+  const before = bill(s).lines;
+  const [assignment] = assignmentsFor(s.db, s.pid);
+  assert.deepEqual(before.map(l => l.key).sort(), [`bed:icu|${iso(20, 8)}`, `eq|${assignment.id}`, `inf|${drip.id}`].sort());
+  s.setNow(local(23, 9));
+  const after = bill(s).lines;
+  assert.deepEqual(after.map(l => l.key), before.map(l => l.key));
+  assert.deepEqual(before.map(l => l.qty), [1, 1, 1]);
+  assert.ok(after.every(l => l.qty > 1), JSON.stringify(after.map(l => l.qty)));
+});

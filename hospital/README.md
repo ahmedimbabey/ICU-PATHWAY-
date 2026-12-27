@@ -37,6 +37,7 @@ Sign in with a staff ID and password; what you can do depends on the account's r
 | A8001 | Dr. Linus Carrow | Anaesthetist |
 | T8101 | Nurse Wren Hollow | Theatre nurse |
 | H4101 | Dr. Mira Osk | Pathologist |
+| F7001 | Finance Nadia Crane | Finance |
 
 The admin has a **Staff** page to add staff and reset passwords.
 
@@ -53,6 +54,7 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
 | Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases; logging supplies on a chart |
 | Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
+| Finance | See each patient's charges |
 
 Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, and the pathologist on the Histopathology queue. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.
 
@@ -201,7 +203,7 @@ The **Supplies & equipment** tab of a chart lists what has been used on the pati
 
 Prices are in Egyptian pounds (`EGP 1,234`, whole pounds). They are invented sample prices. The admin edits them on the **Prices** page.
 
-The **Charges** tab of a chart (admin only) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits (triaged or not), resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery (an operation signed in but not signed out before discharge bills theatre time up to discharge and the anaesthetic only), histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
+The **Charges** tab of a chart (admin and finance) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits (triaged or not), resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery (an operation signed in but not signed out before discharge bills theatre time up to discharge and the anaesthetic only), histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
 
 Invoices, insurance, pre-approval, payments and a finance login come in part 2.
 
@@ -267,7 +269,7 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 ## Known limits
 
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
-- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 15 demo accounts and removes added ones.
+- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 16 demo accounts and removes added ones.
 - The app is meant for one tab at a time. When another tab saves, this one reloads and redraws, losing anything typed but not saved (the longer forms, such as consent, the operation note and specimen reports, are left open with a notice until saved or cancelled); a change made on out-of-date data is refused (**Changed in another tab — reloaded**).
 - Bundle contents are drafts and placeholders. Not for clinical use.
 - The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.

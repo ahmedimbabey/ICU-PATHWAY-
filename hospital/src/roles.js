@@ -13,6 +13,7 @@ export const ROLES = [
   { id: 'anaesthetist', label: 'Anaesthetist' },
   { id: 'theatre_nurse', label: 'Theatre nurse' },
   { id: 'pathologist', label: 'Pathologist' },
+  { id: 'finance', label: 'Finance' },
 ];
 
 // The roles held by doctors. `isDoctor` takes a staff record or a role id.
@@ -36,6 +37,7 @@ export const STAFF = [
   { id: 'ana-1', loginId: 'A8001', name: 'Dr. Linus Carrow', role: 'anaesthetist' },
   { id: 'thn-1', loginId: 'T8101', name: 'Nurse Wren Hollow', role: 'theatre_nurse' },
   { id: 'pat-1', loginId: 'H4101', name: 'Dr. Mira Osk', role: 'pathologist' },
+  { id: 'fin-1', loginId: 'F7001', name: 'Finance Nadia Crane', role: 'finance' },
 ];
 
 const PERMISSIONS = {
@@ -91,7 +93,13 @@ const PERMISSIONS = {
   restock: ['admin'],
   equipment: ['nurse', ...DOCTOR_ROLES],
   prices: ['admin'],
-  viewCharges: ['admin'],
+  viewCharges: ['admin', 'finance'],
+  insurance: ['finance'],
+  preapproval: ['finance'],
+  invoice: ['finance'],
+  payment: ['finance'],
+  adjustBill: ['finance'],
+  viewAccounts: ['finance', 'admin'],
 };
 
 export function can(role, action) {

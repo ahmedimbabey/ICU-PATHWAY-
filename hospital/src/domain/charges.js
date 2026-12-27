@@ -27,7 +27,10 @@ const groupIndex = id => PRICE_GROUPS.findIndex(g => g.id === id);
 const started = (from, to, unit) => Math.max(1, Math.ceil((Date.parse(to) - Date.parse(from)) / unit));
 // Started 24-hour days from one time to another, at least one: how equipment is charged.
 export const startedDays = (from, to) => started(from, to, DAY);
-const charge = (code, date, sourceId, qty = 1) => ({ code, date, sourceId, qty });
+// `key` names a line for as long as its source exists, however much its quantity grows. `extra` holds the case a line
+// belongs to and the start of a bed line's unit stay.
+const charge = (key, code, date, sourceId, qty = 1, { caseId = null, stayFrom = null } = {}) =>
+  ({ key, code, date, sourceId, qty, caseId, stayFrom });
 
 // One entry per unbroken time in a unit: a change of bed within it is not a new stay.
 function unitStays(stays) {
@@ -43,7 +46,8 @@ function unitStays(stays) {
 // A day for each local midnight in the unit, at least one.
 const bedDays = (patient, now) => unitStays(patient.stays)
   .filter(s => Object.hasOwn(BED_CODES, s.unit))
-  .map(s => charge(BED_CODES[s.unit], s.from, patient.id, Math.max(1, dayNumber(s.from, new Date(s.to ?? now)) - 1)));
+  .map(s => charge(`${BED_CODES[s.unit]}|${s.from}`, BED_CODES[s.unit], s.from, patient.id,
+    Math.max(1, dayNumber(s.from, new Date(s.to ?? now)) - 1), { stayFrom: s.from }));
 
 // One for each ER record, and one for each ER stay that was never triaged. A record belongs to the stay it left:
 // its leftAt is that stay's end, and neither is set while the patient is still there.
@@ -51,12 +55,13 @@ function erVisits(patient) {
   const records = [...(patient.erVisits ?? []), patient.er].filter(Boolean);
   const untriaged = unitStays(patient.stays)
     .filter(s => s.unit === 'er' && !records.some(er => (er.leftAt ?? null) === s.to));
-  return [...records.map(er => er.arrivedAt), ...untriaged.map(s => s.from)].map(at => charge('visit:er', at, patient.id));
+  return [...records.map(er => er.arrivedAt), ...untriaged.map(s => s.from)]
+    .map(at => charge(`visit:er|${at}`, 'visit:er', at, patient.id));
 }
 
 const orders = list => list.filter(o => o.status === DONE_ORDER[o.type]?.[0]).map(o => {
   const [, prefix, key] = DONE_ORDER[o.type];
-  return charge(key ? `${prefix}:${o.details[key]}` : prefix, o.resultedAt, o.id);
+  return charge(`order|${o.id}`, key ? `${prefix}:${o.details[key]}` : prefix, o.resultedAt, o.id);
 });
 
 // Local days on which a continuous infusion ran at any moment: from verification until it stopped.
@@ -71,18 +76,21 @@ function infusionDays(order, now) {
 }
 
 const infusions = (list, now) => list.filter(o => o.type === 'med')
-  .map(o => charge('med:infusion', o.verifiedAt, o.id, infusionDays(o, now)))
+  .map(o => charge(`inf|${o.id}`, 'med:infusion', o.verifiedAt, o.id, infusionDays(o, now)))
   .filter(c => c.qty > 0);
 
-const doses = list => list.filter(d => d.outcome === 'given').map(d => charge('med:dose', d.at, d.id));
+const doses = list => list.filter(d => d.outcome === 'given')
+  .map(d => charge(`dose|${d.id}`, 'med:dose', d.at, d.id));
 
 const procedures = list => list.filter(p => p.status === 'done')
-  .map(p => charge(`proc:${p.procedureId}`, p.done.endAt, p.id));
+  .map(p => charge(`proc|${p.id}`, `proc:${p.procedureId}`, p.done.endAt, p.id));
+
+const caseCharge = (c, code, date, qty) => charge(`case|${c.id}|${code}`, code, date, c.id, qty, { caseId: c.id });
 
 // Theatre time from sign in to `end`, and the anaesthetic.
 const inTheatre = (c, end) => [
-  charge('theatre:time', end, c.id, started(c.who.signIn.completeAt, end, HALF_HOUR)),
-  charge(`anaes:${c.anaesthesiaType}`, end, c.id),
+  caseCharge(c, 'theatre:time', end, started(c.who.signIn.completeAt, end, HALF_HOUR)),
+  caseCharge(c, `anaes:${c.anaesthesiaType}`, end),
 ];
 
 // Billed once signed out. The operation is the one the note says was performed, where there is a note. A case still
@@ -93,29 +101,35 @@ function caseCharges(c, dischargedAt) {
   if (!signedOut) return c.who.signIn.completeAt && dischargedAt ? inTheatre(c, dischargedAt) : [];
   const performed = c.note?.operationPerformed ?? c.operationId;
   return [
-    ...(performed === ABANDONED_BEFORE_START ? [] : [charge(`op:${performed}`, signedOut, c.id)]),
+    ...(performed === ABANDONED_BEFORE_START ? [] : [caseCharge(c, `op:${performed}`, signedOut)]),
     ...inTheatre(c, signedOut),
-    ...(c.recovery?.arrivedAt ? [charge('recovery', c.recovery.arrivedAt, c.id)] : []),
+    ...(c.recovery?.arrivedAt ? [caseCharge(c, 'recovery', c.recovery.arrivedAt)] : []),
   ];
 }
 
+const specimenCharge = (s, code, date) => charge(`specimen|${s.id}|${code}`, code, date, s.id);
+
 const specimens = list => list.flatMap(s => [
-  ...(s.received ? [charge('histo:specimen', s.received.at, s.id)] : []),
-  ...(s.frozen && s.frozenResult ? [charge('histo:frozen', s.frozenResult.at, s.id)] : []),
+  ...(s.received ? [specimenCharge(s, 'histo:specimen', s.received.at)] : []),
+  ...(s.frozen && s.frozenResult ? [specimenCharge(s, 'histo:frozen', s.frozenResult.at)] : []),
 ]);
 
-const supplies = list => list.filter(u => !u.reversed).map(u => charge(`sup:${u.itemId}`, u.at, u.id, u.qty));
+const supplies = list => list.filter(u => !u.reversed)
+  .map(u => charge(`sup|${u.id}`, `sup:${u.itemId}`, u.at, u.id, u.qty, { caseId: u.caseId }));
 
 // Each started 24 hours of an assignment; an open one counts to now.
 const equipment = (items, patientId, now) => items.flatMap(item => item.assignments
   .filter(a => a.patientId === patientId && !a.reversed)
-  .map(a => charge(`eq:${item.type}`, a.from, a.id, startedDays(a.from, a.to ?? now.toISOString()))));
+  .map(a => charge(`eq|${a.id}`, `eq:${item.type}`, a.from, a.id, startedDays(a.from, a.to ?? now.toISOString()))));
 
-function priced(db, { code, date, sourceId, qty }) {
+function priced(db, { key, code, date, sourceId, qty, caseId, stayFrom }) {
   const entry = db.state.prices.find(p => p.code === code);
   const name = (entry ?? STARTING_PRICES.find(p => p.code === code))?.name ?? code;
   const unitPrice = entry?.price ?? null;
-  return { date, group: groupOf(code), code, name, qty, unitPrice, amount: (unitPrice ?? 0) * qty, priced: !!entry, sourceId };
+  return {
+    key, date, group: groupOf(code), code, name, qty, unitPrice, amount: (unitPrice ?? 0) * qty, priced: !!entry, sourceId,
+    caseId, stayFrom,
+  };
 }
 
 const sum = lines => lines.reduce((total, line) => total + line.amount, 0);

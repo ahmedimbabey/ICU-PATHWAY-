@@ -24,7 +24,7 @@ test('assertCan throws for a forbidden action', () => {
 
 test('ROLES and STAFF cover every role', () => {
   assert.deepEqual(ROLES.map(r => r.id), ['doctor', 'nurse', 'pharmacist', 'lab', 'radiology', 'consultant', 'admin',
-    'surgeon', 'anaesthetist', 'theatre_nurse', 'pathologist']);
+    'surgeon', 'anaesthetist', 'theatre_nurse', 'pathologist', 'finance']);
   for (const r of ROLES) assert.ok(STAFF.some(s => s.role === r.id));
   const cons = STAFF.filter(s => s.role === 'consultant').map(s => s.specialty);
   assert.deepEqual(cons, ['Cardiology', 'Nephrology', 'Infectious Diseases']);
@@ -115,9 +115,24 @@ test('isDoctor takes a staff record or a role', () => {
 test('supply, equipment and price permissions', () => {
   const table = {
     logSupply: ['nurse', 'theatre_nurse', ...DOCTORS], restock: ['admin'], equipment: ['nurse', ...DOCTORS],
-    prices: ['admin'], viewCharges: ['admin'],
+    prices: ['admin'], viewCharges: ['admin', 'finance'],
   };
   for (const [action, allowed] of Object.entries(table)) {
     for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
   }
+});
+
+test('finance permissions', () => {
+  const table = {
+    viewCharges: ['admin', 'finance'], viewAccounts: ['finance', 'admin'], insurance: ['finance'],
+    preapproval: ['finance'], invoice: ['finance'], payment: ['finance'], adjustBill: ['finance'],
+  };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});
+
+test('the finance account', () => {
+  assert.deepEqual(ROLES.find(r => r.id === 'finance'), { id: 'finance', label: 'Finance' });
+  assert.deepEqual(STAFF.find(s => s.id === 'fin-1'), { id: 'fin-1', loginId: 'F7001', name: 'Finance Nadia Crane', role: 'finance' });
 });
