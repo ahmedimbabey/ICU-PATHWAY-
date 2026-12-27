@@ -10,6 +10,7 @@ import { recordOperationNote } from '../src/domain/surgery-note.js';
 import { planProcedure, linkConsent, tickTimeout, recordDone, abandonProcedure } from '../src/domain/procedures.js';
 import { signConsent } from '../src/domain/consent.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
+import { triagePatient, leaveWithoutBeingSeen } from '../src/domain/er.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { STAFF, can, isDoctor } from '../src/roles.js';
 import { PREOP_CHECKLIST, WHO_CHECKLIST } from '../src/data/theatre.js';
@@ -381,7 +382,7 @@ test('not sent before sign out, and the queue groups oldest first', () => {
   receive(s, a);
   assert.deepEqual(ids(), [[f1.id], [f2.id], [a.requestId, f2.requestId]]);
   report(s, { id: a.requestId });
-  assert.deepEqual(ids(), [[], [f2.id], [f2.requestId]]);
+  assert.deepEqual(ids(), [[], [f2.id, f1.id], [f2.requestId]]);
   refused(s, () => frozen(s, f1), 'The report is already written');
 });
 
@@ -454,4 +455,68 @@ test('a discharged patient is read-only for the team; lab and pathologist carry 
   report(s, request(s));
   addHistologyAddendum(s.db, PATH, a.requestId, 'x');
   refused(s, () => reviewHistology(s.db, DOC, a.requestId), gone);
+});
+
+test('discharge mid-operation or mid-procedure sends what was taken, so it can be received and reported', () => {
+  const s = setup();
+  const c = theatreCase(s);
+  const a = log(s, c);
+  const p = biopsy(s);
+  const b = logP(s, p);
+  // Another patient's specimen is not touched.
+  const other = theatreCase(s, { pid: s.admit() });
+  const x = log(s, other);
+  s.clock(10 * MIN);
+  const before = s.db.state.audit.length;
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.deepEqual(audits(s, before), ['Discharged', 'Specimens sent']);
+  assert.deepEqual(histologyFor(s.db, s.pid).flatMap(r => r.specimens.map(y => y.sentAt)), [at(10 * MIN), at(10 * MIN)]);
+  assert.equal(specimensFor(s.db, { kind: 'case', id: other.id })[0].sentAt, null);
+  assert.deepEqual(histologyQueue(s.db).toReceive.map(y => y.specimen.id), [a.id, b.id]);
+  for (const sp of [a, b]) receive(s, sp);
+  for (const req of histologyFor(s.db, s.pid)) report(s, req, { urgent: true });
+  assert.deepEqual(histologyFor(s.db, s.pid).map(r => !!r.report), [true, true]);
+  assert.equal(x.sentAt, null);
+});
+
+test('discharge with nothing unsent logs no sending', () => {
+  const s = setup();
+  log(s, theatreCase(s), { frozen: true });
+  const before = s.db.state.audit.length;
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.deepEqual(audits(s, before), ['Discharged']);
+});
+
+test('a discharged patient asks for no review', () => {
+  const s = setup();
+  const p = biopsy(s);
+  const a = logP(s, p);
+  done(s, p);
+  receive(s, a);
+  report(s, request(s), { urgent: true });
+  assert.deepEqual(status(s).chips, ['Histology reported — review', 'Urgent histology']);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.deepEqual(status(s), { label: 'Reported', chips: [] });
+});
+
+test('an unreceived frozen section stays with the lab after the report is written', () => {
+  const s = setup();
+  const c = theatreCase(s);
+  const f = log(s, c, { frozen: true });
+  signOut(s, c);
+  report(s, request(s));
+  assert.deepEqual(histologyQueue(s.db).toReceive.map(y => y.specimen.id), [f.id]);
+  assert.deepEqual(histologyQueue(s.db).frozen, []);
+});
+
+test('leaving without being seen sends unsent specimens too', () => {
+  const s = setup();
+  const pid = triagePatient(s.db, NURSE, {
+    name: 'Walk In', sex: 'Female', dob: '1970-01-01', arrivalMode: 'Walk-in', complaint: 'Back pain', level: 3, arrivedAt: at(0),
+  }).id;
+  logP(s, biopsy(s, { pid }));
+  const before = s.db.state.audit.length;
+  leaveWithoutBeingSeen(s.db, NURSE, pid);
+  assert.deepEqual(audits(s, before), ['Left without being seen', 'Specimens sent']);
+  assert.ok(histologyFor(s.db, pid)[0].specimens[0].sentAt);
 });

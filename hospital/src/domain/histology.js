@@ -9,6 +9,7 @@ import { procedureInfo } from '../data/procedures.js';
 import { SPECIMEN_SITES, CONTAINERS, FROZEN_RESULTS, RECEIPT_PROBLEMS, FROZEN_TARGET_MIN } from '../data/histology.js';
 import { getPatient, guardActive } from './patients.js';
 import { listStaff } from './staff.js';
+import { sendUnsent } from './specimen-send.js';
 
 const MINUTE = 60_000;
 const LATE_HOURS = 2;
@@ -79,11 +80,8 @@ export function specimenFields(st, source) {
 
 // Sends the source's unsent specimens. Must run inside a commit, through its `afterLog`.
 export function sendSpecimens(db, st, actor, source, at, afterLog) {
-  const unsent = logged(st, source).filter(s => !s.sentAt);
-  if (!unsent.length) return;
-  unsent.forEach(s => { s.sentAt = at; });
-  const { patientId } = requestFor(st, source);
-  afterLog(() => db.log(actor, 'specimens-sent', patientId, 'Specimens sent'));
+  const request = requestFor(st, source);
+  if (request) sendUnsent(db, st, actor, request.patientId, r => r.id === request.id, at, afterLog);
 }
 
 // The surgeons who can be told a case's frozen result: its surgeon, and any surgeon who has taken part in it.
@@ -350,7 +348,8 @@ function statusLabel(request, list) {
 export function histologyStatus(db, request, now) {
   const list = specimensOf(db.state, request.id);
   const waiting = list.filter(s => awaitingFrozen(request, s));
-  const unreviewed = !!request.report && !request.reviewed;
+  // Nobody is asked to review once the patient has left hospital: the team can no longer write.
+  const unreviewed = !!request.report && !request.reviewed && !getPatient(db, request.patientId).dischargedAt;
   const chips = [
     !request.report && 'Histology pending',
     waiting.length && 'Frozen section pending',
@@ -374,8 +373,8 @@ export function histologyQueue(db) {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return {
     frozen: structuredClone(sent.filter(x => awaitingFrozen(x.request, x.specimen))),
-    // A frozen section joins these once its rapid result is out.
-    toReceive: structuredClone(sent.filter(({ specimen: s }) => !s.received && (!s.frozen || s.frozenResult))),
+    // A frozen section joins these once its rapid result is out, or the report has closed the question.
+    toReceive: structuredClone(sent.filter(({ specimen: s, request }) => !s.received && (!s.frozen || s.frozenResult || request.report))),
     toReport: toReport.map(r => withSpecimens(st, r)),
   };
 }

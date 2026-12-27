@@ -1,6 +1,7 @@
 import { assertCan } from '../roles.js';
 import { onUnitChange, endAllBundles } from './bundles.js';
 import { leaveWard } from './obs.js';
+import { sendUnsent } from './specimen-send.js';
 
 const UNITS = ['er', 'ward', 'icu'];
 const OPEN = ['ordered', 'requested', 'pending'];
@@ -127,8 +128,10 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
   return getPatient(db, patientId);
 }
 
-// Ends the visit: stay, bundles, events, open orders and drafts. Must run inside a commit.
-export function endVisit(st, actor, p, at) {
+// Ends the visit: stay, bundles, events, open orders and drafts, and sends specimens not yet sent, so that they
+// can still be received and reported. Must run inside a commit, through its `afterLog`.
+export function endVisit(db, st, actor, p, at, afterLog) {
+  sendUnsent(db, st, actor, p.id, r => r.patientId === p.id, at, afterLog);
   if (currentStay(p).unit === 'ward') leaveWard(st, p, at);
   currentStay(p).to = at;
   p.dischargedAt = at;
@@ -160,10 +163,10 @@ export function dischargePatient(db, actor, patientId, summaryText) {
     throw new Error('Change the ER decision to discharge home first');
   }
   if (blank(summaryText)) throw new Error('Discharge summary is required');
-  db.commit(actor, 'discharge', patientId, 'Discharged', st => {
+  db.commit(actor, 'discharge', patientId, 'Discharged', (st, afterLog) => {
     const p = st.patients.find(x => x.id === patientId);
     const at = db.now().toISOString();
-    endVisit(st, actor, p, at);
+    endVisit(db, st, actor, p, at, afterLog);
     st.notes.push({
       id: db.id('n'),
       patientId,

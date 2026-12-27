@@ -152,8 +152,8 @@ function openVisit(db, patientId) {
 
 // One commit that changes the patient; `change` gets the draft patient, the time and the draft state.
 function commitPatient(db, actor, action, patientId, summary, change) {
-  db.commit(actor, action, patientId, summary, st => {
-    change(st.patients.find(p => p.id === patientId), db.now().toISOString(), st);
+  db.commit(actor, action, patientId, summary, (st, afterLog) => {
+    change(st.patients.find(p => p.id === patientId), db.now().toISOString(), st, afterLog);
   });
   return getPatient(db, patientId);
 }
@@ -226,8 +226,8 @@ export function leaveWithoutBeingSeen(db, actor, patientId) {
   assertCan(actor, 'lwbs');
   const { er } = openVisit(db, patientId);
   if (er.seenAt) throw new Error('Patient has already been seen');
-  return commitPatient(db, actor, 'lwbs', patientId, 'Left without being seen', (p, at, st) => {
-    endVisit(st, actor, p, at);
+  return commitPatient(db, actor, 'lwbs', patientId, 'Left without being seen', (p, at, st, afterLog) => {
+    endVisit(db, st, actor, p, at, afterLog);
     p.er.outcome = 'lwbs';
   });
 }
