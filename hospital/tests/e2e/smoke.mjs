@@ -62,6 +62,18 @@ async function signOut(page) {
   await page.waitForSelector('#login-id');
 }
 
+async function noStrayValues(page, where) {
+  const text = await page.locator('#app').innerText();
+  check(!/\b(null|undefined|NaN)\b/.test(text), `bad text on the ${where}`);
+}
+
+async function noSidewaysScroll(page, where) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 800 });
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${where} scrolls sideways`);
+  await page.setViewportSize(size);
+}
+
 export const STEPS = [
   ['banner is shown', async ({ page }) => {
     const t = await page.locator('#banner').innerText();
@@ -2227,6 +2239,96 @@ export const STEPS = [
     await done.getByLabel('None', { exact: true }).check();
     await done.locator('button:text-is("Save record")').click();
     await card.locator('[data-block="specimens"] tbody tr:has-text("Sent")').waitFor();
+    await page.evaluate(() => window.__hospital.db.reset());
+    await signOut(page);
+  }],
+  ['nurse logs supplies and reverses it, and assigns and returns a pump', async ({ page }) => {
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await page.evaluate(() => window.__hospital.db.reset());
+    const id = await idByName(page, 'Maribel Tashe'); // on the ICU
+    const stock = () => page.evaluate(() => window.__hospital.db.state.stock.icu.dressing_pack);
+    const before = await stock();
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + `#/patient/${id}/supplies`);
+    const supplies = page.locator('section[data-block="supplies"]');
+    await supplies.locator('button:text-is("Log item")').click();
+    const form = supplies.locator('form[aria-label="Log item"]');
+    await form.getByLabel('Item').selectOption('dressing_pack');
+    await form.getByLabel('Quantity').fill('2');
+    await form.locator('button:text-is("Save item")').click();
+    await supplies.locator('button[aria-label="Reverse Dressing pack ×2"]').waitFor();
+    check(await stock() === before - 2, `stock after use: ${await stock()}, was ${before}`);
+    await supplies.locator('button[aria-label="Reverse Dressing pack ×2"]').click();
+    await supplies.locator('.chip:text-is("Reversed")').waitFor();
+    check(await stock() === before, `stock after reversal: ${await stock()}, was ${before}`);
+
+    const equipment = page.locator('section[data-block="equipment"]');
+    await equipment.locator('button:text-is("Assign equipment")').click();
+    const assign = equipment.locator('form[aria-label="Assign equipment"]');
+    await assign.getByLabel('Type').selectOption('pump');
+    const pump = await assign.getByLabel('Free item').locator('option').first().getAttribute('value');
+    await assign.locator('button:text-is("Assign")').click();
+    await equipment.locator(`button[aria-label="Return ${pump}"]`).waitFor();
+    await page.click('#topbar a:text-is("Equipment")');
+    await page.locator('#app h1:text-is("Equipment")').waitFor();
+    const row = page.locator(`table.board tbody tr:has(td[data-label="Item"] > div:text-is("${pump}"))`);
+    check((await row.innerText()).includes('Maribel Tashe'), `equipment row: ${await row.innerText()}`);
+    await row.locator(`button[aria-label="Return ${pump}"]`).click();
+    await row.getByText('Free', { exact: true }).waitFor();
+    await noStrayValues(page, 'equipment page');
+    await page.goto(URL_ + `#/patient/${id}/supplies`);
+    await equipment.locator('td[data-label="Returned"]').first().waitFor();
+    await noStrayValues(page, 'supplies tab');
+    await signOut(page);
+  }],
+  ['theatre nurse logs a suture on a signed-in case', async ({ page }) => {
+    const id = await idByName(page, 'Maribel Tashe');
+    const stock = () => page.evaluate(() => window.__hospital.db.state.stock.theatre.suture_absorbable);
+    const before = await stock();
+    await signInAs(page, 'T8101');
+    await page.goto(URL_ + `#/patient/${id}/surgery`);
+    const block = page.locator('[data-case]:has(h3:has-text("Laparotomy")) [data-block="items"]');
+    await block.locator('button:text-is("Log item")').click();
+    await block.getByLabel('Item', { exact: true }).selectOption('suture_absorbable');
+    await block.locator('button:text-is("Save item")').click();
+    await block.locator('tbody tr:has-text("Suture (absorbable)")').waitFor();
+    check(await stock() === before - 1, `theatre stock: ${await stock()}, was ${before}`);
+    await noStrayValues(page, 'items used block');
+    await noSidewaysScroll(page, 'surgery tab with items');
+    await signOut(page);
+  }],
+  ['admin restocks and edits a price', async ({ page }) => {
+    const count = () => page.evaluate(() => window.__hospital.db.state.stock.ward.dressing_pack);
+    const before = await count();
+    await signInAs(page, 'A9001');
+    await page.click('#topbar a:text-is("Stock")');
+    await page.locator('.chip:text-is("Low")').first().waitFor();
+    await page.locator('button:text-is("Restock")').click();
+    const form = page.locator('form[aria-label="Restock"]');
+    await form.getByLabel('Store').selectOption('ward');
+    await form.getByLabel('Item').selectOption('dressing_pack');
+    await form.getByLabel('Quantity').fill('25');
+    await form.locator('button:text-is("Add to stock")').click();
+    await form.waitFor({ state: 'detached' });
+    check(await count() === before + 25, `ward stock: ${await count()}, was ${before}`);
+    await noStrayValues(page, 'stock page');
+    await noSidewaysScroll(page, 'stock page');
+
+    await page.click('#topbar a:text-is("Prices")');
+    const price = page.locator('form[aria-label="Price: ICU bed"]');
+    await price.locator('input').fill('1.5');
+    await price.locator('button').click();
+    await price.locator('p.alert:has-text("whole number")').waitFor();
+    await price.locator('input').fill('6500');
+    await price.locator('button').click();
+    await page.locator('td[data-label="Price"]:has-text("EGP 6,500")').waitFor();
+    await noStrayValues(page, 'prices page');
+    await noSidewaysScroll(page, 'prices page');
+    await page.click('#topbar a:text-is("Equipment")');
+    await page.locator('#app h1:text-is("Equipment")').waitFor();
+    await page.locator('table.board tbody tr').first().waitFor();
+    check(await page.locator('#app button').count() === 0, 'admin can change equipment');
+    await noSidewaysScroll(page, 'equipment page');
     await page.evaluate(() => window.__hospital.db.reset());
     await signOut(page);
   }],

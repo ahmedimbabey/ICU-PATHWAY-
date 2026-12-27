@@ -64,6 +64,7 @@ export function runAction(ctx, box, fn) {
 const UNSAVED = [
   'Operation note', 'Add addendum', 'Discussed with patient after surgery', 'Take consent', 'Emergency consent',
   'Record done', 'Log specimen', 'Clinical details', 'Histology report', 'Histology addendum',
+  'Log item', 'Assign equipment', 'Restock',
 ].map(t => `form[aria-label="${t}"]`).concat('form[data-dirty]').join(', ');
 export const hasUnsaved = own => [...document.querySelectorAll(UNSAVED)].some(f => f !== own);
 // Ask before redrawing over such a form, other than `own`, the one being saved.

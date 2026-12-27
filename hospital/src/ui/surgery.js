@@ -4,6 +4,7 @@ import { el, showError, runAction, mayRedraw, inputValue, fmtDate, fmtDayMonth, 
 import { consentForm, caseEmergencyConsentForm, STATE_LABEL } from './consent.js';
 import { button, actionForm, reasonForm, consentHref } from './procedures.js';
 import { specimensBlock } from './histology.js';
+import { caseItemsBlock } from './supplies.js';
 import { specimenFields } from '../domain/histology.js';
 import { can, isDoctor } from '../roles.js';
 import { SIDES } from '../data/procedures.js';
@@ -227,6 +228,8 @@ function caseCard(ctx, patient, c) {
   if (open || Object.values(c.who).some(p => Object.keys(p.ticks).length)) card.append(whoBlock(ctx, c, readiness, open));
   const specimens = specimensBlock(ctx, patient, { kind: 'case', id: c.id });
   if (specimens) card.append(specimens);
+  const items = caseItemsBlock(ctx, c);
+  if (items) card.append(items);
   if (c.note) card.append(noteBlock(ctx, c, open));
   if (c.recovery) card.append(recoveryRecord(c));
   if (open) card.append(...nextActions(ctx, patient, c));

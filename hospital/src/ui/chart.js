@@ -17,6 +17,7 @@ import { renderBundles } from './chart-bundles.js';
 import { renderProcedures, procedureChips } from './procedures.js';
 import { renderSurgery, surgeryChips } from './surgery.js';
 import { histologyChips } from './histology.js';
+import { renderSupplies } from './supplies.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
@@ -33,6 +34,7 @@ export const TABS = {
   orders: { label: 'Orders', render: renderOrders },
   procedures: { label: 'Procedures', render: renderProcedures },
   surgery: { label: 'Surgery', render: renderSurgery },
+  supplies: { label: 'Supplies & equipment', render: renderSupplies },
   bundles: { label: 'Bundles', render: renderBundles },
   timeline: { label: 'Timeline', render: renderTimeline },
 };

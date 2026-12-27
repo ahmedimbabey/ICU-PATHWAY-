@@ -61,6 +61,16 @@ const view = item => {
   };
 };
 
+// Copies of every assignment of any item to the patient, newest first. `latest` marks the item's last one,
+// the only one that can still be reversed.
+export const assignmentsFor = (db, patientId) => db.state.equipment
+  .flatMap(item => item.assignments.map((a, i) => ({
+    ...structuredClone(a), itemId: item.id, label: EQUIPMENT_TYPES[item.type]?.label ?? item.type,
+    latest: i === item.assignments.length - 1,
+  })))
+  .filter(a => a.patientId === patientId)
+  .reverse().sort((a, b) => Date.parse(b.from) - Date.parse(a.from));
+
 export const equipmentList = db => db.state.equipment.map(view);
 export const equipmentFor = (db, patientId) => equipmentList(db).filter(i => i.patientId === patientId);
 export const freeItems = (db, type) => equipmentList(db).filter(i => i.type === type && i.patientId === null);
