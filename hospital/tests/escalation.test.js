@@ -282,7 +282,10 @@ test("relaxed override (480) ended by a NEWS2 7 set with audit 'Obs frequency ov
   assert.equal(obsStatus(t.db, getPatient(t.db, t.id), t.db.now()).intervalMin, 15);
   assert.equal(endedAudits(t).length, 1);
   const [entry] = endedAudits(t);
-  assert.deepEqual([entry.patientId, entry.actor, entry.at], [t.id, { name: NURSE.name, role: 'nurse' }, iso(30)]);
+  assert.deepEqual([entry.patientId, entry.actor, entry.at], [t.id, { name: 'System', role: 'system' }, iso(30)]);
+  // The system's entry follows the vitals entry that caused it.
+  const [vitals, ended] = t.db.state.audit.slice(-2);
+  assert.deepEqual([vitals.action, vitals.actor.name, ended.action], ['vitals', NURSE.name, 'obs-frequency-ended']);
   assert.equal(new Set(t.db.state.audit.map(a => a.id)).size, t.db.state.audit.length);
 });
 

@@ -14,7 +14,7 @@ import { obsStatus } from '../domain/obs.js';
 import { escalationStatus } from '../domain/escalation.js';
 import { riskStatus } from '../domain/risk.js';
 import { dischargePlanStatus } from '../domain/discharge-plan.js';
-import { obsText, escalationText, riskChips, dischargeText } from './ward.js';
+import { obsText, escalationText, escalationFlag, riskChips, dischargeText } from './ward.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -89,12 +89,11 @@ function wardSummary(rows) {
 }
 
 // Board cells under WARD_HEADS, in order.
-function wardCells({ obs, escalation, risk, plan }) {
-  const late = escalation.informedLate || escalation.reviewLate;
+function wardCells({ obs, escalation, risk, plan }, now) {
   const chips = riskChips(risk);
   return [
-    el('div', {}, flagged(obs.flag, obsText(obs))),
-    el('div', {}, flagged(late ? 'red' : null, escalationText(escalation))),
+    el('div', {}, flagged(obs.flag, obsText(obs, now))),
+    el('div', {}, flagged(escalationFlag(escalation), escalationText(escalation))),
     el('div', {}, chips.length ? el('div', { cls: 'chips' }, ...chips) : el('span', { text: '—' })),
     el('div', { text: dischargeText(plan) }),
   ];
@@ -231,7 +230,7 @@ export function boardView(ctx, root, { unit }) {
       cell('Diagnosis', plain(p.diagnosis)),
       cell(discharged ? 'Discharged' : 'Day', discharged ? dischargedCell(p) : plain(String(dayNumber(p.admittedAt, now)))),
       discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
-      ...(ward ? wardCells(row).map((content, i) => cell(WARD_HEADS[i], content)) : []),
+      ...(ward ? wardCells(row, now).map((content, i) => cell(WARD_HEADS[i], content)) : []),
       ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
       cell('Attending', plain(p.attending ?? '—')),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),

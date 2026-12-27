@@ -8,7 +8,7 @@ import { UNIT_LABELS, news2Chip, dripText, deviceChips, ventUncharted } from './
 import { TRENDS } from './chart.js';
 import { VITAL_LABELS, rassText } from './chart-clinical.js';
 import { ctasChip, duration, flagged, dispositionText, sepsisText } from './er.js';
-import { obsText, escalationText } from './ward.js';
+import { obsText, escalationText, escalationFlag, askedText } from './ward.js';
 import { RISK_TOOLS, intervalLabel } from '../data/ward.js';
 
 const TAB_LABELS = { er: 'ER', ward: 'Ward', icu: 'ICU' };
@@ -106,8 +106,8 @@ function wardField({ obs, escalation, review, risk, plan }, now) {
   const at = t => fmtShortTime(t, now);
   let frequency = 'On arrival';
   if (obs.intervalMin !== null) frequency = intervalLabel(obs.intervalMin);
-  if (obs.override) frequency += ` (${obs.override.setBy.name})`;
-  const due = obs.flag === 'ok' ? '' : ` · ${obsText(obs)}`;
+  if (obs.override) frequency += ` (${obs.override.setBy.name})${askedText(obs)}`;
+  const due = obs.flag === 'ok' ? '' : ` · ${obsText(obs, now)}`;
   let escalated = 'None';
   if (escalation.open) escalated = escalationText(escalation);
   else if (review) escalated = `Reviewed ${at(review.at)} — ${review.outcome.toLowerCase()}`;
@@ -123,7 +123,7 @@ function wardField({ obs, escalation, review, risk, plan }, now) {
   ];
   return el('div', { cls: 'handover-ward' }, field('Ward',
     labelled('Obs', flagged(obs.flag, `${frequency} · next due ${at(obs.dueAt)}${due}`)),
-    labelled('Escalation', flagged(escalation.informedLate || escalation.reviewLate ? 'red' : null, escalated)),
+    labelled('Escalation', flagged(escalationFlag(escalation), escalated)),
     labelled('Risk', levels.join(' · ')),
     labelled('Discharge', discharge.join(' · '))));
 }

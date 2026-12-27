@@ -18,6 +18,7 @@ import { escalationStatus } from '../src/domain/escalation.js';
 import { riskStatus } from '../src/domain/risk.js';
 import { dischargePlanStatus } from '../src/domain/discharge-plan.js';
 import { handoverFor } from '../src/domain/handover.js';
+import { shiftWindow } from '../src/time.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -200,7 +201,7 @@ test('seed has ER data', () => {
 
 test('seed has ward data', () => {
   // Around the clock: midnight and both shift changes included.
-  for (const now of [...NOWS, new Date(2026, 11, 21, 0, 10), new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 23, 59)]) {
+  for (const now of [...NOWS, new Date(2026, 11, 21, 0, 10), new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 23, 59)]) {
     const db = dbAt(now);
     const ward = listUnit(db, 'ward').map(p => ({
       p, obs: obsStatus(db, p, now), esc: escalationStatus(db, p, now), risk: riskStatus(db, p, now), plan: dischargePlanStatus(p, now),
@@ -225,7 +226,27 @@ test('seed has ward data', () => {
     assert.ok(exEr.p.er.decision.kind === 'ward' && exEr.p.stays.some(s => s.unit === 'er'));
     // The smoke test builds on this patient having no discharge plan or escalation.
     assert.equal(ward.find(r => r.p.name === 'Juniper Cask').p.dischargePlan ?? null, null);
+
+    // The review is on the handover of the shift it falls in: the previous one, early in a shift.
+    const { shift } = handoverFor(db, 'ward', now);
+    const reviews = when => handoverFor(db, 'ward', when).patients.filter(c => c.ward.review).map(c => c.patient.name);
+    const reviewedAt = Date.parse(ward.find(r => !r.esc.open && r.esc.lastReviewed).esc.lastReviewed.reviewed.at);
+    const current = reviewedAt >= shift.start.getTime();
+    assert.deepEqual(reviews(now), current ? ['Cedric Holloway'] : [], `current at ${now}`);
+    assert.deepEqual(reviews(new Date(shift.start.getTime() - 1)), current ? [] : ['Cedric Holloway'], `previous at ${now}`);
+    if (now.getTime() === shiftWindow(now).start.getTime()) assert.equal(current, false);
+
+    // The risk answers fit each patient.
+    const answer = (name, tool, item) => ward.find(r => r.p.name === name).risk.tools[tool].last.answers[item];
+    for (const r of ward) {
+      const age = now.getFullYear() - Number(r.p.dob.slice(0, 4));
+      assert.equal(r.risk.tools.padua.last.answers.age70, age >= 70 ? 1 : 0, `${r.p.name} age ${age}`);
+    }
+    assert.equal(answer('Juniper Cask', 'padua', 'obesity'), 1);
+    assert.equal(answer('Hollis Brandt', 'padua', 'heartRespFailure'), 1);
+    assert.equal(answer('Perdita Wexcombe', 'padua', 'infectionRheum'), 1);
+    assert.equal(answer('Agnes Thornbury', 'padua', 'traumaSurgery'), 1);
+    assert.equal(answer('Agnes Thornbury', 'morse', 'mental'), 1);
+    assert.equal(answer('Bertram Oakes', 'morse', 'aid'), 1);
   }
-  const reviewed = handoverFor(dbAt(NOWS[0]), 'ward', NOWS[0]).patients.filter(c => c.ward.review);
-  assert.equal(reviewed.length, 1);
 });

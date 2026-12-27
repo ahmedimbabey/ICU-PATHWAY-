@@ -1,3 +1,6 @@
+// The author of audit entries the app writes by itself. Not a staff account, and granted nothing.
+export const SYSTEM = { id: 'system', name: 'System', role: 'system' };
+
 export const ROLES = [
   { id: 'doctor', label: 'Doctor' },
   { id: 'nurse', label: 'Nurse' },

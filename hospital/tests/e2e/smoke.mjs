@@ -1133,7 +1133,7 @@ export const STEPS = [
     await page.waitForSelector('.handover-ward');
     check(await page.locator('.handover-ward').count() === 8, 'ward blocks on the handover');
     const text = await page.locator('main').innerText();
-    for (const part of ['Obs:', 'Escalation:', 'Risk:', 'Discharge:', 'Morse 85 High', 'EDD Today']) check(text.includes(part), `handover lacks ${part}`);
+    for (const part of ['Obs:', 'Escalation:', 'Risk:', 'Discharge:', 'Morse 45 High', 'EDD Today']) check(text.includes(part), `handover lacks ${part}`);
     check(!/\b(null|undefined|NaN)\b/.test(text), 'bad text on the ward handover');
   }],
 ];

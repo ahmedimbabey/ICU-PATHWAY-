@@ -172,40 +172,40 @@ const ROWS = [
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Pneumonia', { n: 4, ev: 24 })] },
 ];
 
-// Risk answers as the chosen option of each item, in the order of data/ward.js.
-const MORSE_LOW = [0, 1, 0, 0, 0, 0];
-const MORSE_MODERATE = [0, 1, 0, 1, 0, 0];
-const MORSE_HIGH = [1, 1, 1, 1, 1, 0];
-const BRADEN_NONE = [3, 3, 3, 3, 3, 2];
-const BRADEN_MILD = [2, 2, 2, 2, 1, 1];
-const BRADEN_HIGH = [1, 1, 1, 1, 1, 1];
-const PADUA_LOW = [];
-const PADUA_HIGH = [0, 0, 1, 0, 0, 1];
-const MUST_LOW = [];
-const MUST_MEDIUM = [1];
-
 // Ward care of the current ward patients; every time is in minutes before now.
 // obs [[ago, vitals]]: the latest sets, in place of the regular ones from the first of them on.
-// risk: answers per tool, assessed 5 h ago unless riskAgo says otherwise.
+// risk: the chosen option of each item, in the order of data/ward.js, fitting the patient; assessed 5 h ago
+// unless riskAgo says otherwise. In that order:
+//   morse: history, secondary diagnosis, aid, IV, gait, mental status
+//   braden: sensory, moisture, activity, mobility, nutrition, friction
+//   padua: cancer, previous VTE, reduced mobility, thrombophilia, trauma or surgery, age ≥70,
+//          heart or respiratory failure, MI or stroke, infection, obesity, hormones
+//   must: BMI, weight loss, acutely ill
 // escalation: { informed, reviewed: [ago, outcome] }. override: [ago, interval, duration, reason].
 // plan: edd [set, days from today], fit, ticked (how much of the checklist: 'all' or 'half').
 const WARD = {
-  'Hollis Brandt': { risk: { morse: MORSE_MODERATE, braden: BRADEN_MILD, padua: PADUA_HIGH, must: MUST_LOW }, riskAgo: { braden: 30 * 60 },
-    plan: { edd: [48 * 60, -1] } },
+  'Hollis Brandt': {
+    risk: { morse: [0, 1, 0, 1, 1, 0], braden: [3, 2, 1, 2, 2, 1], padua: [0, 0, 1, 0, 0, 1, 1], must: [0, 0, 0] },
+    riskAgo: { braden: 30 * 60 }, plan: { edd: [48 * 60, -1] } },
   'Perdita Wexcombe': { obs: [[40, [104, 112, 68, 22, 94, 38.4, 15, 2, null]]], escalation: { informed: 25 },
-    risk: { morse: MORSE_HIGH, braden: BRADEN_MILD, padua: PADUA_HIGH, must: MUST_MEDIUM } },
-  'Juniper Cask': { risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_LOW } },
+    risk: { morse: [0, 1, 0, 1, 1, 0], braden: [3, 2, 1, 2, 1, 1], padua: [0, 0, 1, 0, 0, 1, 1, 0, 1], must: [0, 1, 0] } },
+  'Juniper Cask': {
+    risk: { morse: [0, 1, 0, 1, 0, 0], braden: [3, 3, 2, 3, 2, 2], padua: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1], must: [0, 0, 0] } },
   'Alaric Dunmore': { obs: [[50, [82, 150, 92, 18, 96, 36.7, 15, 1, 40]]], override: [170, 120, 1440, 'Clinical concern'],
-    risk: { morse: MORSE_MODERATE, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_MEDIUM } },
+    risk: { morse: [0, 1, 0, 1, 0, 0], braden: [3, 3, 2, 3, 1, 2], padua: [], must: [0, 0, 0] } },
   'Agnes Thornbury': { obs: [[330, [92, 118, 70, 18, 96, 36.8, 15, 3, null]]],
-    risk: { morse: MORSE_HIGH, braden: BRADEN_HIGH, padua: PADUA_HIGH, must: MUST_MEDIUM }, plan: { edd: [200, 5] } },
+    risk: { morse: [1, 1, 0, 0, 2, 1], braden: [2, 1, 1, 1, 1, 0], padua: [0, 0, 1, 0, 1, 1], must: [0, 1, 0] },
+    plan: { edd: [200, 5] } },
   'Cedric Holloway': { obs: [[300, [115, 122, 76, 22, 95, 37.0, 15, 0, null]], [180, [94, 124, 76, 21, 96, 36.9, 15, 0, null]]],
     escalation: { informed: 285, reviewed: [250, 'Continue current plan'] },
-    risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_HIGH, must: MUST_LOW }, plan: { edd: [200, 1] } },
-  'Nadia Fenton': { risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_LOW },
+    risk: { morse: [0, 1, 0, 0, 0, 0], braden: [3, 3, 2, 3, 2, 2], padua: [0, 0, 0, 0, 0, 0, 0, 0, 1], must: [0, 0, 0] },
+    plan: { edd: [200, 1] } },
+  'Nadia Fenton': {
+    risk: { morse: [0, 0, 0, 0, 0, 0], braden: [3, 3, 3, 3, 2, 2], padua: [0, 0, 0, 0, 1, 0, 0, 0, 1], must: [0, 0, 0] },
     plan: { edd: [200, 0], fit: true, ticked: 'all' } },
   'Bertram Oakes': { obs: [[300, [92, 124, 72, 18, 96, 36.8, 15, 0, null]]],
-    risk: { morse: MORSE_MODERATE, braden: BRADEN_MILD, padua: PADUA_LOW, must: MUST_LOW }, plan: { edd: [200, 0], ticked: 'half' } },
+    risk: { morse: [0, 1, 1, 0, 1, 0], braden: [3, 2, 2, 2, 2, 1], padua: [0, 0, 0, 0, 0, 1, 0, 0, 1], must: [0, 0, 0] },
+    plan: { edd: [200, 0], ticked: 'half' } },
 };
 
 // Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.

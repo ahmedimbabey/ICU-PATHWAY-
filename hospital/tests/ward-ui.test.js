@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { obsText, escalationText, dischargeText, riskChips } from '../src/ui/ward.js';
+import { obsText, escalationText, escalationFlag, askedText, dischargeText, riskChips } from '../src/ui/ward.js';
 import { wardRows, wardCounts } from '../src/ui/board.js';
 import { makeDb, NURSE, DOC, ADMIN } from './helpers.js';
 import { admitPatient } from '../src/domain/patients.js';
@@ -13,11 +13,13 @@ globalThis.document = { createElement: () => ({ setAttribute() {}, append() {} }
 const at = (h, m = 0) => new Date(2026, 11, 20, h, m).toISOString();
 
 test('obsText: due time, due soon and overdue', () => {
-  assert.equal(obsText({ flag: 'ok', minutesToDue: 90, dueAt: at(14) }), 'Due 14:00');
-  assert.equal(obsText({ flag: 'amber', minutesToDue: 20, dueAt: at(14) }), 'Due in 20 min');
-  assert.equal(obsText({ flag: 'red', minutesToDue: -45, dueAt: at(14) }), 'Overdue 45 min');
-  assert.equal(obsText({ flag: 'red', minutesToDue: -65, dueAt: at(14) }), 'Overdue 1 h 05');
-  assert.equal(obsText(null), '—');
+  const now = new Date(2026, 11, 20, 12);
+  assert.equal(obsText({ flag: 'ok', minutesToDue: 90, dueAt: at(14) }, now), 'Due 14:00');
+  assert.equal(obsText({ flag: 'ok', minutesToDue: 900, dueAt: new Date(2026, 11, 21, 3).toISOString() }, now), 'Due 21 Dec 03:00');
+  assert.equal(obsText({ flag: 'amber', minutesToDue: 20, dueAt: at(14) }, now), 'Due in 20 min');
+  assert.equal(obsText({ flag: 'red', minutesToDue: -45, dueAt: at(14) }, now), 'Overdue 45 min');
+  assert.equal(obsText({ flag: 'red', minutesToDue: -65, dueAt: at(14) }, now), 'Overdue 1 h 05');
+  assert.equal(obsText(null, now), '—');
 });
 
 test('escalationText: level, step and minutes open', () => {
@@ -74,4 +76,23 @@ test('ward rows: emergency, urgent, overdue obs, then bed order; summary counts'
   const rows = wardRows(db, ['W1', 'W2', 'W3', 'W4', 'W5', 'W6'].map(bed => db.state.patients.find(p => p.name === bed)), now);
   assert.deepEqual(rows.map(r => r.p.id), [emergency, urgent, overdue, overdue2, quiet, quiet2]);
   assert.deepEqual(wardCounts(rows), { obsOverdue: 2, escalationsOpen: 2, riskDue: 0, homeToday: 1 });
+});
+
+test('escalationFlag: once informed, red follows the review target only', () => {
+  const flag = (informed, informedLate, reviewLate) => escalationFlag({ open: true, informed, informedLate, reviewLate });
+  assert.equal(flag(null, false, false), null);
+  assert.equal(flag(null, true, false), 'red');
+  assert.equal(flag({ at: at(9) }, true, false), null);
+  assert.equal(flag({ at: at(9) }, true, true), 'red');
+  assert.equal(escalationFlag({ open: false }), null);
+});
+
+test('askedText: only when an override is less frequent than NEWS2 asks', () => {
+  const status = (intervalMin, total, part = 2) => ({ override: { intervalMin }, score: { total, parts: { rr: part } } });
+  assert.equal(askedText(status(720, 6)), ' · NEWS2 6 asks Hourly');
+  assert.equal(askedText(status(480, 1)), ' · NEWS2 1 asks 4-hourly');
+  assert.equal(askedText(status(60, 6)), '');
+  assert.equal(askedText(status(15, 8)), '');
+  assert.equal(askedText({ override: null, score: { total: 6, parts: {} } }), '');
+  assert.equal(askedText({ override: { intervalMin: 720 }, score: null }), '');
 });

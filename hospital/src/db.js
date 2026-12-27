@@ -63,15 +63,19 @@ export function createDb({ storage, now, seed, rollback = true }) {
         summary,
       });
     },
+    // `mutate(draft, afterLog)`: what is passed to afterLog() runs once this action has been logged, still
+    // inside the commit, so that its audit entries follow this one.
     commit(actor, action, patientId, summary, mutate) {
       const live = state;
       const draft = rollback ? structuredClone(live) : live;
       state = draft; // so db.id() inside mutate advances the draft's counter
       let result;
+      const followUps = [];
       committing = true;
       try {
-        result = mutate(draft);
+        result = mutate(draft, fn => followUps.push(fn));
         db.log(actor, action, (typeof patientId === 'function' ? patientId(result) : patientId) ?? null, summary);
+        followUps.forEach(fn => fn());
       } catch (e) {
         state = live;
         throw e;

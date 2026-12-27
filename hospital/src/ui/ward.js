@@ -6,18 +6,30 @@ import {
   ESCALATION, RISK_TOOLS, DISCHARGE_CHECKLIST, EDD_MAX_DAYS, OVERRIDE_INTERVALS, OVERRIDE_DURATIONS, OVERRIDE_REASONS,
   intervalLabel,
 } from '../data/ward.js';
-import { obsStatus, setObsOverride, cancelObsOverride } from '../domain/obs.js';
+import { obsStatus, setObsOverride, cancelObsOverride, news2Interval } from '../domain/obs.js';
 import { escalationStatus, recordInformed, recordReviewed } from '../domain/escalation.js';
 import { recordRisk, riskHistory, riskStatus } from '../domain/risk.js';
 import { setEdd, setMedicallyFit, setChecklistItem, dischargePlanStatus } from '../domain/discharge-plan.js';
 import { listStaff, findStaff } from '../domain/staff.js';
 import { currentStay } from '../domain/patients.js';
 
-// `Due 14:00`, `Due in 20 min` or `Overdue 45 min`.
-export function obsText(status) {
+// `Due 14:00` (with the day when not today), `Due in 20 min` or `Overdue 45 min`.
+export function obsText(status, now) {
   if (!status) return '—';
   if (status.flag === 'red') return `Overdue ${duration(-status.minutesToDue)}`;
-  return status.flag === 'amber' ? `Due in ${status.minutesToDue} min` : `Due ${hhmm(status.dueAt)}`;
+  return status.flag === 'amber' ? `Due in ${status.minutesToDue} min` : `Due ${fmtShortTime(status.dueAt, now)}`;
+}
+
+// ` · NEWS2 6 asks Hourly` when a doctor's override is less frequent than the latest set asks, else ''.
+export function askedText({ override, score }) {
+  if (!override || !score) return '';
+  const asked = news2Interval(score);
+  return override.intervalMin > asked ? ` · NEWS2 ${score.total} asks ${intervalLabel(asked)}` : '';
+}
+
+// 'red' when the step still awaited is late: once the doctor is informed, only the review can be.
+export function escalationFlag({ informed, informedLate, reviewLate }) {
+  return reviewLate || (!informed && informedLate) ? 'red' : null;
 }
 
 const levelLabel = level => ESCALATION.levels[level].label;
@@ -98,11 +110,11 @@ function obsPart(ctx, p, status, now) {
   let head = 'Obs due on arrival';
   if (override) {
     const until = override.until ? `until ${fmtShortTime(override.until, now)}` : 'until cancelled';
-    head = `${intervalLabel(override.intervalMin)} (${override.setBy.name}, ${until})`;
+    head = `${intervalLabel(override.intervalMin)} (${override.setBy.name}, ${until})${askedText(status)}`;
   } else if (status.score) head = `${intervalLabel(status.intervalMin)} (NEWS2 ${status.score.total})`;
   const last = status.lastAt ? `last ${fmtShortTime(status.lastAt, now)}` : 'no complete set on this ward stay';
   let line = `${head} · ${last} · due ${fmtShortTime(status.dueAt, now)}`;
-  if (status.flag !== 'ok') line += ` · ${obsText(status)}`;
+  if (status.flag !== 'ok') line += ` · ${obsText(status, now)}`;
 
   const slot = el('div', {});
   const section = part('Obs', el('p', {}, flagged(status.flag, line)));
