@@ -14,6 +14,7 @@ import { wardPanel, riskCard } from './ward.js';
 import { renderOrders, renderMeds } from './chart-meds.js';
 import { renderIcuChart } from './chart-icu.js';
 import { renderBundles } from './chart-bundles.js';
+import { renderProcedures, procedureChips } from './procedures.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
@@ -28,6 +29,7 @@ export const TABS = {
   consults: { label: 'Consultations', render: renderConsults },
   meds: { label: 'Medications', render: renderMeds },
   orders: { label: 'Orders', render: renderOrders },
+  procedures: { label: 'Procedures', render: renderProcedures },
   bundles: { label: 'Bundles', render: renderBundles },
   timeline: { label: 'Timeline', render: renderTimeline },
 };
@@ -71,6 +73,7 @@ function header(ctx, p) {
   const allergy = p.allergies.length
     ? el('span', { cls: 'allergy-text', text: `Allergies: ${p.allergies.join(', ')}` })
     : el('span', { cls: 'muted', text: 'No known allergies' });
+  const procedures = procedureChips(db, p, now);
   return el('header', { cls: 'chart-header', attrs: { 'data-testid': 'chart-header' } },
     el('h1', { text: p.name }),
     el('div', { cls: 'facts' },
@@ -82,6 +85,7 @@ function header(ctx, p) {
       el('span', { text: `Code status: ${p.codeStatus}` })),
     erHeader(ctx, p),
     devices.length ? deviceChips(devices) : null,
+    procedures.length ? el('div', { cls: 'chips', attrs: { 'data-testid': 'procedure-chips' } }, ...procedures) : null,
     p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
 }
 

@@ -8,7 +8,7 @@ import { listStaff } from '../domain/staff.js';
 
 const [PATIENT, , SUBSTITUTE, EMERGENCY] = CONSENT_TYPES;
 const LISTS = [['risks', 'Risks'], ['benefits', 'Benefits'], ['alternatives', 'Alternatives']];
-const STATE_LABEL = { valid: 'Valid', withdrawn: 'Withdrawn', used: 'Used', discharged: 'No longer valid (discharged)', expired: 'Expired' };
+export const STATE_LABEL = { valid: 'Valid', withdrawn: 'Withdrawn', used: 'Used', discharged: 'No longer valid (discharged)', expired: 'Expired' };
 
 // A labelled control. The ids are unique per form, so two forms can be open at once.
 let formCount = 0;
@@ -29,7 +29,25 @@ function pad(key, label) {
   const p = signaturePad({ label });
   p.el.setAttribute('data-pad', key);
   p.label = () => p.el.getAttribute('aria-label');
+  const notice = el('p', { cls: 'notice', attrs: { role: 'status' } });
+  notice.hidden = true;
+  p.el.append(notice);
+  // Signing again, or pressing Clear, answers the notice.
+  p.el.addEventListener('pointerdown', e => { if (e.target.closest('canvas')) notice.hidden = true; });
+  p.el.addEventListener('click', e => { if (e.target.closest('button')) notice.hidden = true; });
+  p.notice = notice;
   return p;
+}
+
+// Clears the pads because what was signed, or who signs, changed; says so next to each one that had ink.
+function clearSigned(pads) {
+  for (const p of pads) {
+    const had = p.value() || p.tooLong();
+    p.clear();
+    if (!had) continue;
+    p.notice.textContent = `The details changed, so this signature was cleared: ${p.label()}.`;
+    p.notice.hidden = false;
+  }
 }
 
 // The signature, or a message saying which pad is missing it.
@@ -52,7 +70,8 @@ function formShell(title, submitText, onCancel) {
   return { form, actions };
 }
 
-export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel } = {}) {
+// `fixed` holds the procedure and side to those given: the form opened from a procedure record.
+export function consentForm(ctx, patient, { procedureId, side, fixed = false, onSaved, onCancel } = {}) {
   const { db, actor } = ctx;
   const row = fields('consent');
   const { form, actions } = formShell('Take consent', 'Save consent', onCancel);
@@ -87,9 +106,6 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
   const interpreterRows = el('div', { cls: 'form-row' },
     row('Interpreter name', 'interpreter-name', interpreterName), row('Language', 'language', language));
   const doctorPad = pad('doctor', `Doctor’s signature — ${actor.name}`);
-  const cleared = el('p', { cls: 'notice', text: 'The details changed, so the signatures were cleared.', attrs: { role: 'status' } });
-  cleared.hidden = true;
-
   const info = () => procedureInfo(procedure.value);
   const written = () => info().consent === 'written';
   // The tick counts only where it is offered; one left over from another procedure is ignored.
@@ -107,10 +123,6 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
   }
 
   // A signature is given for what was on the screen: a change to that needs signing again.
-  function clearSigned(pads) {
-    if (pads.some(p => p.value() || p.tooLong())) cleared.hidden = false;
-    for (const p of pads) p.clear();
-  }
   const allPads = [consenterPad, witnessPad, interpreterPad, doctorPad];
 
   function fillProcedure() {
@@ -146,12 +158,13 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
     row('Consent type', 'type', type), dmRows,
     row('Patient has capacity to consent', 'capacity', capacity),
     check('Interpreter used', interpreted), interpreterRows,
-    unableRow, cleared, consenterRows,
+    unableRow, consenterRows,
     witnessTitle, row('Witness is a staff member', 'witness-staff', witnessStaff), witnessNameRow, witnessPad.el,
     interpreterPad.el, doctorPad.el, actions);
 
   fillProcedure();
   if (side && info().sides) sideSelect.value = side;
+  if (fixed) procedure.disabled = sideSelect.disabled = true;
   consenterName.value = patient.name;
   sync();
 
@@ -202,7 +215,7 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
   reason.addEventListener('change', sync);
   second.addEventListener('change', () => {
     // The drawing belongs to whoever was named when it was made.
-    secondPad.clear();
+    clearSigned([secondPad]);
     const name = doctors.find(s => s.id === second.value)?.name;
     secondPad.setLabel(name ? `Second doctor’s signature — ${name}` : 'Second doctor’s signature');
   });
@@ -284,7 +297,7 @@ export function consentPageView(ctx, root, { id }) {
   if (!consent) { notFound(root); return; }
   const patient = ctx.db.state.patients.find(p => p.id === consent.patientId);
   root.append(el('h1', { text: `Consent — ${patient.name}` }),
-    el('p', {}, el('a', { text: 'Back to chart', attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/overview` } })),
+    el('p', {}, el('a', { text: 'Back to chart', attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/procedures` } })),
     consentView(ctx, consent));
 }
 

@@ -98,7 +98,10 @@ function startEventRow(ctx, patient, free, box) {
     startEvent(ctx.db, ctx.actor, patient.id, type, opts);
   }, ctx, box);
   const type = row.querySelector('select');
+  const rowLabel = row.querySelector('label[for="event-select"]');
   const sync = () => {
+    // A line or tube the team inserts goes through the Procedures tab; this records one already there.
+    rowLabel.textContent = DEVICES[type.value] ? 'Record device already in place' : 'Start event';
     for (const n of device) n.hidden = !DEVICES[type.value];
     site.replaceChildren(...['', ...(DEVICES[type.value]?.sites ?? [])].map(s => el('option', { text: s || '—', attrs: { value: s } })));
     inserted.value = '';

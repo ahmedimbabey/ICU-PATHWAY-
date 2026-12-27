@@ -42,6 +42,21 @@ async function draw(page, pad) {
   await page.mouse.up();
 }
 
+const idByName = (page, name) => page.evaluate(n => window.__hospital.db.state.patients.find(p => p.name === n).id, name);
+
+// Plans a procedure through the domain, as the signed-in doctor, and opens the patient's Procedures tab.
+async function planOnTab(page, patientId, input) {
+  const procId = await page.evaluate(async ({ patientId, input }) => {
+    const { db } = window.__hospital;
+    const { planProcedure } = await import('/hospital/src/domain/procedures.js');
+    const actor = db.state.staff.find(s => s.id === 'doc-1');
+    return planProcedure(db, actor, patientId, { urgency: 'Elective', indication: 'Smoke', ...input }).id;
+  }, { patientId, input });
+  await page.goto(URL_ + '#/');
+  await page.goto(URL_ + `#/patient/${patientId}/procedures`);
+  return page.locator(`[data-procedure="${procId}"]`);
+}
+
 async function signOut(page) {
   await page.click('#topbar button:has-text("Sign out")');
   await page.waitForSelector('#login-id');
@@ -1151,14 +1166,16 @@ export const STEPS = [
   ['doctor takes written consent with on-screen signatures', async ({ page }) => {
     if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
     await signInAs(page, 'D1001');
-    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
-    await page.goto(URL_ + `#/patient/${id}/overview`);
-    await page.click('.header-actions button:text-is("Consent")');
+    const id = await idByName(page, 'Juniper Cask');
     const form = page.locator('form[aria-label="Take consent"]');
-    await form.getByLabel('Procedure', { exact: true }).selectOption('cvc');
+    const cvc = await planOnTab(page, id, { procedureId: 'cvc', side: 'Right' });
+    await cvc.locator('button:text-is("Take consent")').click();
     check(!(await form.getByLabel('Side').locator('option').allInnerTexts()).includes('Bilateral'), 'Bilateral offered for a central line');
-    await form.getByLabel('Procedure', { exact: true }).selectOption('chest_drain');
-    await form.getByLabel('Side').selectOption('Right');
+    const card = await planOnTab(page, id, { procedureId: 'chest_drain', side: 'Right' });
+    await card.locator('button:text-is("Take consent")').click();
+    check(await form.getByLabel('Procedure', { exact: true }).inputValue() === 'chest_drain'
+      && await form.getByLabel('Procedure', { exact: true }).isDisabled(), 'procedure not fixed to the card');
+    check(await form.getByLabel('Side').inputValue() === 'Right' && await form.getByLabel('Side').isDisabled(), 'side not fixed to the card');
     await form.getByLabel('Consent type').selectOption('Patient');
     await form.getByLabel('Patient has capacity to consent').selectOption('yes');
     const pad = name => form.locator(`[data-pad="${name}"]`);
@@ -1179,6 +1196,10 @@ export const STEPS = [
     await draw(page, pad('doctor')); // locked: nothing changes
     await form.locator('button:text-is("Save consent")').click();
 
+    // Saving links the consent to the procedure it was taken from.
+    await card.locator('text=Ready for time-out').waitFor();
+    check(await page.evaluate(() => window.__hospital.db.state.procedures.at(-1).consentId === window.__hospital.db.state.consents.at(-1).id), 'consent not linked');
+    await page.locator(`a[aria-label^="View consent: Chest drain"]`).click();
     const view = page.locator('[data-testid="consent"]');
     await view.locator('svg.signature').first().waitFor();
     check(await view.locator('svg.signature').count() === 3, `view signatures: ${await view.locator('svg.signature').count()}`);
@@ -1213,13 +1234,13 @@ export const STEPS = [
   }],
   ['a signature is cleared when what was signed or who signs changes, and only then', async ({ page }) => {
     await signInAs(page, 'D1001');
-    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
-    await page.goto(URL_ + `#/patient/${id}/overview`);
-    await page.click('.header-actions button:text-is("Consent")');
+    const id = await idByName(page, 'Juniper Cask');
+    const card = await planOnTab(page, id, { procedureId: 'lumbar_puncture' });
+    await card.locator('button:text-is("Take consent")').click();
     const form = page.locator('form[aria-label="Take consent"]');
     const pad = name => form.locator(`[data-pad="${name}"]`);
     const ink = name => pad(name).locator('canvas').evaluate(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v));
-    await form.getByLabel('Procedure', { exact: true }).selectOption('lumbar_puncture');
+    const notices = () => form.locator('[data-pad] .notice').filter({ visible: true }).allInnerTexts();
     await form.getByLabel('Interpreter used').check();
 
     // Edit a box, then sign and press Done without clicking anywhere else first.
@@ -1245,28 +1266,54 @@ export const STEPS = [
     await draw(page, pad('witness'));
     await form.getByLabel('Witness is a staff member').selectOption('nur-1');
     check(!(await ink('witness')), 'witness staff change kept the signature');
+
+    // Naming a decision-maker clears the consenter pad only, and says so next to that pad.
+    await form.getByLabel('Consent type').selectOption('Substitute decision-maker');
+    for (const label of ['Decision-maker name', 'Relationship to patient']) {
+      for (const name of ['consenter', 'witness', 'interpreter', 'doctor']) {
+        await pad(name).locator('button:text-is("Clear")').click();
+        await draw(page, pad(name));
+      }
+      check((await notices()).length === 0, `notice left after signing again: ${await notices()}`);
+      await form.getByLabel(label).fill('Someone');
+      check(!(await ink('consenter')) && await ink('doctor'), `${label} change did not clear just the consenter pad`);
+      const shown = await notices();
+      check(shown.length === 1 && shown[0].includes('Consenter’s signature') && await pad('consenter').locator('.notice').isVisible(),
+        `${label} notice: ${shown}`);
+    }
   }],
-  ['verbal consent and unable-to-sign consent are saved; a nurse sees no Consent button', async ({ page }) => {
-    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
+  ['verbal consent and unable-to-sign consent are saved; a nurse cannot take consent', async ({ page }) => {
+    const id = await idByName(page, 'Juniper Cask');
     const form = page.locator('form[aria-label="Take consent"]');
     const pad = name => form.locator(`[data-pad="${name}"]`);
-    const open = async procedure => {
-      await page.goto(URL_ + `#/patient/${id}/overview`);
-      await page.click('.header-actions button:text-is("Consent")');
-      await form.getByLabel('Procedure', { exact: true }).selectOption(procedure);
+    const open = async procedureId => {
+      const card = await planOnTab(page, id, { procedureId });
+      await card.locator('button:text-is("Take consent")').click();
       await form.getByLabel('Patient has capacity to consent').selectOption('yes');
     };
     const save = async () => {
+      const before = await page.evaluate(() => window.__hospital.db.state.consents.length);
       await form.locator('button:text-is("Save consent")').click();
-      await page.locator('[data-testid="consent"]').waitFor();
+      await page.waitForFunction(n => window.__hospital.db.state.consents.length > n, before);
       return page.evaluate(() => window.__hospital.db.state.consents.at(-1));
     };
 
-    // A tick left over from a written procedure does not apply to a verbal one.
-    await open('lumbar_puncture');
+    // A tick left over from a written procedure does not apply to a verbal one. Only a form that is not
+    // tied to a procedure can change procedure, so it is mounted directly.
+    await page.evaluate(async patientId => {
+      const { db } = window.__hospital;
+      const { consentForm } = await import('/hospital/src/ui/consent.js');
+      const actor = db.state.staff.find(s => s.id === 'doc-1');
+      const patient = db.state.patients.find(p => p.id === patientId);
+      document.getElementById('app').replaceChildren(consentForm({ db, actor, rerender() {} }, patient, {}));
+    }, id);
+    await form.getByLabel('Procedure', { exact: true }).selectOption('lumbar_puncture');
+    await form.getByLabel('Consent type').selectOption('Patient');
     await form.getByLabel('Patient unable to sign (has capacity)').check();
     await form.getByLabel('Procedure', { exact: true }).selectOption('urinary_catheter');
     check((await form.locator('h3').innerText()).toLowerCase() === 'witness (optional)', 'stale unable-to-sign tick');
+
+    await open('urinary_catheter');
     check(!(await pad('consenter').isVisible()), 'consenter pad for verbal consent');
     await draw(page, pad('doctor'));
     const verbal = await save();
@@ -1286,24 +1333,18 @@ export const STEPS = [
 
     await signOut(page);
     await signInAs(page, 'N2001');
-    await page.goto(URL_ + `#/patient/${id}/overview`);
-    await page.locator('[data-testid="chart-header"]').waitFor();
-    check(await page.locator('.header-actions button:text-is("Consent")').count() === 0, 'nurse sees a Consent button');
+    await page.goto(URL_ + `#/patient/${id}/procedures`);
+    await page.locator('[data-procedure]').first().waitFor();
+    for (const name of ['Take consent', 'Link consent', 'Emergency consent', 'Plan procedure', 'Record done', 'Abandon', 'Withdraw']) {
+      check(await page.locator(`main button:text-is("${name}")`).count() === 0, `nurse sees ${name}`);
+    }
     await signOut(page);
   }],
   ['pad clears and unlocks; emergency consent is co-signed by a second doctor', async ({ page }) => {
     await signInAs(page, 'D1001');
-    // No screen offers emergency consent until the Procedures tab, so the form is mounted directly.
-    const procId = await page.evaluate(async () => {
-      const { db } = window.__hospital;
-      const { planProcedure } = await import('/hospital/src/domain/procedures.js');
-      const { emergencyConsentForm } = await import('/hospital/src/ui/consent.js');
-      const actor = db.state.staff.find(s => s.id === 'doc-1');
-      const patient = db.state.patients.find(p => p.name === 'Juniper Cask');
-      const proc = planProcedure(db, actor, patient.id, { procedureId: 'intubation', urgency: 'Emergency', indication: 'Airway' });
-      document.getElementById('app').replaceChildren(emergencyConsentForm({ db, actor, rerender() {} }, proc, { onSaved() {} }));
-      return proc.id;
-    });
+    const card = await planOnTab(page, await idByName(page, 'Juniper Cask'), { procedureId: 'intubation', urgency: 'Emergency' });
+    const procId = await card.getAttribute('data-procedure');
+    await card.locator('button:text-is("Emergency consent")').click();
     const form = page.locator('form[aria-label="Emergency consent"]');
     await form.getByLabel('Reason', { exact: true }).selectOption('Life-threatening emergency');
     const second = await form.getByLabel('Second doctor', { exact: true }).locator('option').allInnerTexts();
@@ -1323,6 +1364,182 @@ export const STEPS = [
     await page.waitForFunction(i => window.__hospital.db.state.procedures.find(p => p.id === i).consentId, procId);
     const saved = await page.evaluate(() => window.__hospital.db.state.consents.at(-1));
     check(saved.secondDoctor.id === 'doc-2' && saved.secondDoctor.signature.paths.length === 1, 'second doctor signature');
+    await card.locator('text=Ready for time-out').waitFor();
+  }],
+  ['procedure gate end to end', async ({ page }) => {
+    await page.locator('#topbar button:has-text("Sign out")').waitFor();
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForFunction(() => !window.__hospital.db.state.procedures.some(p => p.indication === 'Smoke'));
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await signInAs(page, 'D1001');
+    const id = await page.evaluate(() => {
+      const { state } = window.__hospital.db;
+      return state.patients.find(p => !p.dischargedAt && p.stays.at(-1).unit === 'icu'
+        && !state.procedures.some(x => x.patientId === p.id)
+        && !state.events.some(e => e.patientId === p.id && e.type === 'central_line' && !e.endedAt)).id;
+    });
+    const tab = URL_ + `#/patient/${id}/procedures`;
+    const card = page.locator('article[data-procedure]').filter({ hasText: 'Central venous catheter' }).first();
+    const boxes = card.locator('fieldset input[type=checkbox]');
+    const header = page.locator('[data-testid="chart-header"]');
+    const locked = async () => {
+      await card.locator('text=Consent pending — time-out locked').waitFor();
+      check(await boxes.count() === 7, `time-out items: ${await boxes.count()}`);
+      for (const box of await boxes.all()) check(await box.isDisabled(), 'time-out item enabled without consent');
+    };
+    const planCvc = async () => {
+      await page.goto(tab);
+      await page.click('main button:text-is("Plan procedure")');
+      const plan = page.locator('form[aria-label="Plan procedure"]');
+      await plan.getByLabel('Procedure', { exact: true }).selectOption('cvc');
+      await plan.getByLabel('Side').selectOption('Right');
+      check(!(await plan.getByLabel('Site').locator('option').allInnerTexts()).includes('L IJ'), 'left site offered for the right side');
+      await plan.getByLabel('Site').selectOption('R IJ');
+      await plan.getByLabel('Indication').fill('Vasopressors');
+      await plan.locator('button:text-is("Save plan")').click();
+      await card.waitFor();
+    };
+    const takeConsent = async () => {
+      await card.locator('button:text-is("Take consent")').click();
+      const form = card.locator('form[aria-label="Take consent"]');
+      await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+      await form.getByLabel('Witness name').fill('Robin Cask');
+      for (const name of ['consenter', 'witness', 'doctor']) await draw(page, form.locator(`[data-pad="${name}"]`));
+      await form.locator('button:text-is("Save consent")').click();
+      await card.locator('text=Ready for time-out').waitFor();
+    };
+
+    await planCvc();
+    await locked();
+    await header.locator('text=Procedure planned: Central venous catheter · consent pending').waitFor();
+    await takeConsent();
+    await header.locator('text=Consent valid: Central venous catheter').waitFor();
+    for (const box of await boxes.all()) check(!(await box.isDisabled()), 'time-out item disabled with consent');
+
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(tab);
+    await card.waitFor();
+    for (let i = 0; i < 7; i++) {
+      await boxes.nth(i).click();
+      await page.waitForFunction(n => {
+        const p = window.__hospital.db.state.procedures.at(-1);
+        return Object.keys(p.timeout?.ticks ?? {}).length === n;
+      }, i + 1);
+    }
+    await card.locator('text=Time-out done').waitFor();
+    for (const box of await boxes.all()) check(await box.isDisabled() && await box.isChecked(), 'completed time-out not locked');
+    check(await card.locator('button:text-is("Record done")').count() === 0, 'nurse sees Record done');
+
+    await signOut(page);
+    await signInAs(page, 'D1001');
+    await page.goto(tab);
+    await card.locator('button:text-is("Record done")').click();
+    const done = card.locator('form[aria-label="Record done"]');
+    check(await done.getByLabel('Operator').inputValue() === 'doc-1', 'operator does not default to the signed-in doctor');
+    check(await done.getByLabel('Site').inputValue() === 'R IJ', 'site not prefilled');
+    for (const label of ['Start', 'End']) {
+      check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(await done.getByLabel(label, { exact: true }).inputValue()), `${label} not prefilled`);
+    }
+    const inPlace = done.getByLabel('Device in place');
+    check(await inPlace.inputValue() === 'yes', 'device in place does not default to yes');
+    await done.getByLabel('Failed attempt').check();
+    check(await inPlace.inputValue() === 'no', 'failed attempt left the device in place');
+    await done.getByLabel('Failed attempt').uncheck();
+    check(await inPlace.inputValue() === 'yes', 'device in place not restored');
+    await done.locator('button:text-is("Save record")').click();
+    check((await done.locator('p[role="alert"]').innerText()).includes('complications'), 'no complications accepted');
+    await done.getByLabel('None', { exact: true }).check();
+    await done.getByLabel('Specimens sent').selectOption('no');
+    await done.getByLabel('Technique').fill('Seldinger');
+    await done.locator('button:text-is("Save record")').click();
+    await page.waitForFunction(() => window.__hospital.db.state.procedures.at(-1).status === 'done');
+    const closed = page.locator('article[data-procedure]').filter({ hasText: 'Central venous catheter' });
+    check(await closed.locator('.chip:text-is("Done")').count() === 1, 'card does not show Done');
+    check(await closed.locator('button').count() === 0, 'closed procedure has buttons');
+    await page.goto(URL_ + `#/patient/${id}/bundles`);
+    await page.waitForSelector('text=/CVC R IJ d\\d+/');
+    // Recording a line or tube directly is labelled as such; other events are not.
+    const events = page.locator('#event-select');
+    const label = page.locator('label[for="event-select"]');
+    const free = await events.locator('option').evaluateAll(o => o.map(x => x.value));
+    for (const [type, text] of [['arterial_line', 'Record device already in place'], ['feeding_tube', 'Record device already in place'], ['sepsis', 'Start event']]) {
+      if (!free.includes(type)) continue;
+      await events.selectOption(type);
+      check(await label.innerText() === text, `${type} label: ${await label.innerText()}`);
+    }
+    check(free.includes('arterial_line') || free.includes('feeding_tube'), 'no free device event to check');
+
+    // A consent withdrawn before the time-out locks it again.
+    await planCvc();
+    await takeConsent();
+    const consents = page.locator('[data-consent]').last();
+    await consents.locator('button:text-is("Withdraw")').click();
+    const withdraw = consents.locator('form[aria-label="Withdraw consent"]');
+    await withdraw.getByLabel('Reason').selectOption('Patient withdrew');
+    page.once('dialog', d => d.accept());
+    await withdraw.locator('button:text-is("Withdraw consent")').click();
+    await consents.locator('text=Withdrawn').first().waitFor();
+    await locked();
+  }],
+  ['link an existing consent, abandon, narrow screen, and a read-only discharged chart', async ({ page }) => {
+    const id = await idByName(page, 'Juniper Cask');
+    const card = await planOnTab(page, id, { procedureId: 'lumbar_puncture' });
+    check(await card.locator('button:text-is("Link consent")').count() === 0, 'Link consent offered with nothing to link');
+    check(await card.locator('button:text-is("Emergency consent")').count() === 0, 'Emergency consent on an elective procedure');
+    await page.evaluate(async patientId => {
+      const { db } = window.__hospital;
+      const { signConsent, squiggle } = await import('/hospital/src/domain/consent.js');
+      const actor = db.state.staff.find(s => s.id === 'doc-1');
+      signConsent(db, actor, patientId, {
+        procedureId: 'lumbar_puncture', type: 'Patient', capacity: true, risks: [], benefits: [], alternatives: [],
+        consenter: { name: 'A', signature: squiggle(1) }, witness: { name: 'B', signature: squiggle(2) }, doctorSignature: squiggle(3),
+      });
+    }, id);
+    await page.reload();
+    await page.goto(URL_ + `#/patient/${id}/procedures`);
+    await card.waitFor();
+    await card.locator('button:text-is("Link consent")').click();
+    const link = card.locator('form[aria-label="Link consent"]');
+    check(await link.locator('option').count() === 1, 'wrong consents offered');
+    await link.locator('button:text-is("Link")').click();
+    await card.locator('text=Ready for time-out').waitFor();
+
+    // A phone-width screen: the pad shrinks to fit, and strokes still land where they are drawn.
+    const other = await planOnTab(page, id, { procedureId: 'paracentesis' });
+    await page.setViewportSize({ width: 320, height: 700 });
+    await other.locator('button:text-is("Take consent")').click();
+    const pad = other.locator('[data-pad="doctor"]');
+    await draw(page, pad);
+    const size = await pad.locator('canvas').evaluate(c => {
+      const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let right = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i]) right = Math.max(right, ((i - 3) / 4) % c.width);
+      const r = c.getBoundingClientRect();
+      return { right: right / c.width, edge: r.right, width: r.width, page: document.documentElement.scrollWidth };
+    });
+    check(size.page <= 320 && size.edge <= 320, `overflow at 320 px: ${JSON.stringify(size)}`);
+    check(size.right > 0.87 && size.right < 0.93, `stroke mapped wrongly: ${size.right}`);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    check((await pad.locator('canvas').boundingBox()).width >= 300, 'pad narrower than 300 px on a wide screen');
+
+    await other.locator('button:text-is("Abandon")').click();
+    const abandon = other.locator('form[aria-label="Abandon procedure"]');
+    await abandon.getByLabel('Reason').selectOption('No longer indicated');
+    page.once('dialog', d => d.accept());
+    await abandon.locator('button:text-is("Abandon procedure")').click();
+    await page.locator('article[data-procedure] >> text=No longer indicated').waitFor();
+
+    await page.evaluate(async patientId => {
+      const { db } = window.__hospital;
+      const { dischargePatient } = await import('/hospital/src/domain/patients.js');
+      dischargePatient(db, db.state.staff.find(s => s.id === 'doc-1'), patientId, 'Home');
+    }, id);
+    await page.reload();
+    await card.locator('.chip:text-is("Not done — discharged")').waitFor();
+    check(await page.locator('.tab-body button, .tab-body input, .tab-body select').count() === 0, 'controls on a discharged chart');
+    check(await page.locator('[data-testid="chart-header"] .chip.procedure').count() === 0, 'procedure chips after discharge');
   }],
 ];
 

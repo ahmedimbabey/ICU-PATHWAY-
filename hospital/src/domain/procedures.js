@@ -71,6 +71,11 @@ function checkSideSite(procedureId, side, site) {
   }
 }
 
+// The consents that could be linked to `proc` now, oldest first.
+export function linkableConsents(db, proc, now) {
+  return structuredClone(db.state.consents.filter(c => c.id !== proc.consentId && !consentProblem(db, proc, c, now)));
+}
+
 // The time-out confirms the consent, so a change of consent starts the time-out again.
 function setConsent(proc, consentId) {
   Object.assign(proc, { consentId, status: 'planned', timeout: null });

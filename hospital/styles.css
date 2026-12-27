@@ -143,9 +143,9 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .handover-card .form{padding:12px 0 4px}
 .print-only{display:none}
 /* Signature pads and drawn signatures. The pad must not scroll the page under a finger or stylus. */
-.sigpad{display:grid;gap:4px;justify-items:start}
+.sigpad{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;justify-items:start}
 .sigpad-label{font-weight:600;font-size:14px}
-.sigpad canvas{display:block;width:100%;min-width:300px;max-width:480px;aspect-ratio:5/2;touch-action:none;cursor:crosshair;background:#fff;border:2px dashed var(--line);border-radius:8px}
+.sigpad canvas{display:block;width:100%;min-width:min(300px,100%);max-width:480px;aspect-ratio:5/2;touch-action:none;cursor:crosshair;background:#fff;border:2px dashed var(--line);border-radius:8px}
 .sigpad.locked canvas{cursor:default;border-style:solid;border-color:var(--ok)}
 .sigpad .toolbar{margin:0;gap:8px}
 .sigpad p{margin:0}
@@ -154,6 +154,17 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 .consent-signature{margin:10px 0;break-inside:avoid}
 .consent-signature p{margin:2px 0}
 .consent-view{overflow-wrap:anywhere}
+/* Procedures tab. Forms sit inside cards and must fit a phone-width screen. */
+.form{grid-template-columns:minmax(0,1fr)}
+.form-row:not([hidden]){grid-template-columns:minmax(0,1fr)}
+.chip.procedure{white-space:normal}
+.procedure-card p,.consent-row p{margin:4px 0}
+.procedure-card .form,.consent-row .form{padding:8px 0;border:0;margin:0}
+.procedure-card,.consent-row{overflow-wrap:anywhere}
+.checklist{border:1px solid var(--line);border-radius:8px;margin:6px 0;padding:4px 10px;min-width:0}
+.checklist legend{font-weight:600;font-size:14px}
+.checklist label.check{display:flex;align-items:center;gap:8px;min-height:48px}
+.checklist input{width:22px;height:22px;flex:none}
 /* ICU chart: a wide sheet that scrolls sideways, with the row labels fixed. */
 .icu-days h2{margin:0;flex:1 1 100%;text-transform:none;letter-spacing:0}
 .icu-scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
