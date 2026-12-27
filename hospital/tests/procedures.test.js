@@ -81,7 +81,7 @@ test('planProcedure validates its input', () => {
   const { db, pid } = setup();
   const bad = [
     [{ procedureId: 'nope' }, 'Unknown procedure'], [{ side: null }, 'Choose a side'], [{ site: 'Elbow' }, 'Unknown site'],
-    [{ procedureId: 'chest_drain', site: 'R IJ' }, 'Unknown site'], [{ procedureId: 'lumbar_puncture', site: null }, 'This procedure has no side'],
+    [{ procedureId: 'chest_drain', site: 'R IJ' }, 'Unknown site'], [{ procedureId: 'lumbar_puncture', site: null }, 'No side for this procedure or operation'],
     [{ indication: ' ' }, 'Indication is required'], [{ urgency: 'Soon' }, 'Unknown urgency'],
   ];
   for (const [extra, message] of bad) unchanged(db, () => plan(db, pid, extra), message);

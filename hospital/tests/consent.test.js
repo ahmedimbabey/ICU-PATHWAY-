@@ -198,7 +198,7 @@ test('type, capacity and decision-maker rules', () => {
 test('side, procedure and text lists are validated', () => {
   refused(written({ side: null }), 'Choose a side');
   refused(written({ side: 'Up' }), 'Choose a side');
-  refused(verbal({ side: 'Left' }), 'This procedure has no side');
+  refused(verbal({ side: 'Left' }), 'No side for this procedure or operation');
   refused(written({ procedureId: 'nope' }), 'Unknown procedure');
   refused(written({ procedureId: 'iv_cannula', side: null }), 'This procedure does not need consent');
   refused(written({ risks: 'Bleeding' }), 'risks must be a list of text');
@@ -360,7 +360,7 @@ test('surgical consent: Left, Right or Bilateral when the operation has sides, o
   assert.equal(signConsent(db, SURGEON, pid, surgical({ side: 'Bilateral' })).side, 'Bilateral');
   assert.equal(signConsent(db, SURGEON, pid, surgical({ procedureId: 'lap_chole', side: null, additional: [] })).side, null);
   refusedBy(SURGEON, surgical({ side: null }), 'Choose a side');
-  refusedBy(SURGEON, surgical({ procedureId: 'lap_chole' }), 'This procedure has no side');
+  refusedBy(SURGEON, surgical({ procedureId: 'lap_chole' }), 'No side for this procedure or operation');
 });
 
 test('surgical consent is refused for others, for unknown operations and for bad input', () => {
@@ -371,7 +371,7 @@ test('surgical consent is refused for others, for unknown operations and for bad
   refusedBy(SURGEON, surgical({ additional: undefined }), 'additional must be a list of text');
   refusedBy(SURGEON, surgical({ consenter: null }), 'Consenter name and signature are required');
   refusedBy(SURGEON, surgical({ witness: null }), 'Witness name and signature are required');
-  refusedBy(SURGEON, surgical({ type: CONSENT_TYPES[3] }), 'Emergency consent is recorded from the emergency procedure');
+  refusedBy(SURGEON, surgical({ type: CONSENT_TYPES[3] }), 'Emergency consent is recorded from the theatre case');
 });
 
 test('an anaesthetist signs anaesthesia consent', () => {
@@ -421,4 +421,10 @@ test('an emergency surgical consent is not judged by the procedure records', () 
   const c = signConsent(db, SURGEON, pid, surgical());
   Object.assign(db.state.consents[0], { type: CONSENT_TYPES[3] });
   assert.equal(consentState(db, db.state.consents.find(x => x.id === c.id), later(CONSENT_VALID_DAYS * DAY)), 'valid');
+});
+
+test('emergency type refused with the wording for its kind', () => {
+  const emergency = { type: CONSENT_TYPES[3], capacity: false };
+  refusedBy(SURGEON, surgical(emergency), 'Emergency consent is recorded from the theatre case');
+  refusedBy(ANAES, anaesthesia(emergency), 'Emergency consent is recorded from the theatre case');
 });

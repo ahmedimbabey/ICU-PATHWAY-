@@ -80,7 +80,7 @@ function textList(value, label) {
 
 export function sideFor(procedure, side) {
   if (!procedure.sides) {
-    if (side) throw new Error('This procedure has no side');
+    if (side) throw new Error('No side for this procedure or operation');
     return null;
   }
   if (!SIDES.includes(side)) throw new Error('Choose a side');
@@ -106,6 +106,7 @@ export function addConsent(db, st, fields) {
 const KINDS = {
   procedure: {
     permission: 'consent',
+    emergencyFrom: 'the emergency procedure',
     subject(input) {
       const procedure = procedureInfo(input.procedureId);
       if (procedure.consent === 'none') throw new Error('This procedure does not need consent');
@@ -118,6 +119,7 @@ const KINDS = {
   // `procedureId` is an operation id.
   surgical: {
     permission: 'surgicalConsent',
+    emergencyFrom: 'the theatre case',
     subject(input) {
       const operation = operationInfo(input.procedureId);
       const side = sideFor(operation, input.side);
@@ -127,6 +129,7 @@ const KINDS = {
   },
   anaesthesia: {
     permission: 'anaesthesiaConsent',
+    emergencyFrom: 'the theatre case',
     subject({ anaesthesiaType }) {
       if (!ANAESTHESIA_TYPES.includes(anaesthesiaType)) throw new Error('Unknown anaesthesia type');
       if (anaesthesiaType === 'Local') throw new Error('Local anaesthesia does not need consent');
@@ -142,7 +145,7 @@ export function signConsent(db, actor, patientId, input) {
   guardActive(getPatient(db, patientId));
   const subject = KINDS[kind].subject(input);
   const { type, capacity } = input;
-  if (type === EMERGENCY) throw new Error('Emergency consent is recorded from the emergency procedure');
+  if (type === EMERGENCY) throw new Error(`Emergency consent is recorded from ${KINDS[kind].emergencyFrom}`);
   if (!CONSENT_TYPES.includes(type)) throw new Error('Unknown consent type');
   if (typeof capacity !== 'boolean') throw new Error('Say whether the patient has capacity');
   if (type === PATIENT && !capacity) throw new Error('A patient without capacity cannot consent');
@@ -191,7 +194,8 @@ export function withdrawConsent(db, actor, consentId, reason) {
 
 // 'valid' | 'withdrawn' | 'used' | 'discharged' | 'expired', the first that applies in that order. An
 // emergency procedure consent serves only the procedure it was recorded from: once that is closed, or linked to
-// another consent, it is 'used' (the record is done) or 'expired'.
+// another consent, it is 'used' (the record is done) or 'expired'. An emergency case consent likewise serves only
+// its theatre case: once that is cancelled, or holds another emergency consent, it is 'expired'.
 export function consentState(db, consent, now) {
   if (consent.withdrawn) return 'withdrawn';
   if (consent.usedBy) return 'used';
@@ -199,6 +203,10 @@ export function consentState(db, consent, now) {
     const record = db.state.procedures.find(p => p.id === consent.forProcedureRecord);
     if (record?.status === 'done') return 'used';
     if (record?.status === 'abandoned' || record?.consentId !== consent.id) return 'expired';
+  }
+  if (consent.forCase) {
+    const record = db.state.cases.find(c => c.id === consent.forCase);
+    if (!record || record.cancelled || record.emergencyConsentId !== consent.id) return 'expired';
   }
   const patient = getPatient(db, consent.patientId);
   if (patient.dischargedAt) return 'discharged';
