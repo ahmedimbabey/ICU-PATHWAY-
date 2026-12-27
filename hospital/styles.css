@@ -241,3 +241,8 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 .specimen-label .card{max-width:360px;overflow-wrap:anywhere}
 .specimen-label .card h1{margin:0 0 6px}
 .specimen-label .card p{margin:2px 0}
+/* Billing. A voided line is struck through; its buttons are not. */
+.items tr.voided>td[data-label]:not([data-label="Actions"]){text-decoration:line-through;color:var(--muted)}
+.items td select{min-height:48px;max-width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.invoice,[data-block="preapprovals"] li{overflow-wrap:anywhere}
+.invoice select{min-height:48px;max-width:100%;font:inherit}

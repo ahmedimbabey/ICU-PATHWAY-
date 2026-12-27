@@ -21,6 +21,7 @@ import { theatresView } from './theatre.js';
 import { stockView, STOCK_ROLES } from './supplies.js';
 import { equipmentView, viewsEquipment } from './equipment.js';
 import { pricesView } from './prices.js';
+import { receiptView } from './receipt.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult', pathologist: 'histopathology' };
@@ -55,6 +56,7 @@ registerRoute('/triage', triageView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
 registerRoute('/staff', staffView);
+registerRoute('/receipt/:id', receiptView);
 registerRoute('/consent/:id', consentPageView);
 registerRoute('/consent/:id/print', (ctx, root, { id }) => consentPrintView(ctx, root, id));
 

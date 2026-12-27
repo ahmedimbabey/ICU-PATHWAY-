@@ -2350,6 +2350,43 @@ export const STEPS = [
     check(await page.locator('nav.tabs a:text-is("Charges")').count() === 0, 'nurse is offered Charges');
     await signOut(page);
   }],
+  ['finance insures a patient, issues an invoice, takes a payment and prints the receipt', async ({ page }) => {
+    await page.evaluate(() => window.__hospital.db.reset());
+    const id = await idByName(page, 'Orin Vexley');
+    await signInAs(page, 'F7001');
+    await page.goto(URL_ + `#/patient/${id}/charges`);
+    const insurance = page.locator('[data-block="insurance"]');
+    await insurance.locator('button:text-is("Edit insurance")').click();
+    await insurance.getByLabel('Type').selectOption('insured');
+    await insurance.getByLabel('Policy number').fill('NH-12345');
+    await insurance.getByLabel('Cover (%)').fill('80');
+    await insurance.locator('button:text-is("Save insurance")').click();
+    await insurance.getByText('Cover 80%').waitFor();
+    const bill = page.locator('[data-block="bill"]');
+    await bill.locator('button:text-is("Preview split")').click();
+    await bill.locator('[data-block="preview"]:has-text("Insurer share: EGP")').waitFor();
+    await noSidewaysScroll(page, 'charges tab for finance');
+    page.on('dialog', d => d.accept());
+    await bill.locator('button:text-is("Issue invoice")').click();
+    const invoice = page.locator('[data-invoice]');
+    await invoice.locator('.chip:text-is("Issued")').waitFor();
+    await invoice.locator('button:text-is("Record payment")').click();
+    const form = invoice.locator('form[aria-label="Record payment"]');
+    await form.getByLabel('Amount (EGP)').fill('100');
+    await form.locator('button:text-is("Save payment")').click();
+    await invoice.locator('a:text-is("Print receipt")').waitFor();
+    await noStrayValues(page, 'charges tab with an invoice');
+    await noSidewaysScroll(page, 'charges tab with an invoice');
+    await invoice.locator('a:text-is("Print receipt")').click();
+    const receipt = page.locator('[data-testid="receipt"]');
+    await receipt.locator('text=EGP 100').waitFor();
+    check((await receipt.innerText()).includes('RCT-'), 'no receipt number');
+    await noStrayValues(page, 'receipt');
+    await noSidewaysScroll(page, 'receipt');
+    page.removeAllListeners('dialog');
+    await page.evaluate(() => window.__hospital.db.reset());
+    await signOut(page);
+  }],
 ];
 
 async function main() {

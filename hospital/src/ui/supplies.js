@@ -32,10 +32,10 @@ export const table = (heads, rows) => el('table', { cls: 'board items' },
   el('tbody', {}, ...rows));
 
 // A button that opens a form in place.
-function opener(text, form) {
+export function opener(text, form, label) {
   const slot = el('div', {});
   const close = () => slot.replaceChildren();
-  return [el('div', { cls: 'toolbar' }, button(text, () => slot.replaceChildren(form(close)))), slot];
+  return [el('div', { cls: 'toolbar' }, button(text, () => slot.replaceChildren(form(close)), label)), slot];
 }
 
 // A button that acts at once; a refusal shows in `box`, scrolled into view.
