@@ -78,7 +78,7 @@ test('logging takes from the store of the current unit and records the use', () 
   assert.equal(count(s, 'ward'), 20);
   assert.deepEqual(s.db.state.supplyUses, [{
     id, patientId: s.pid, caseId: null, itemId: 'dressing_pack', qty: 2, store: 'icu', at: at(0),
-    by: { name: NURSE.name, role: 'nurse' }, reversed: null,
+    by: { id: NURSE.id, name: NURSE.name, role: 'nurse' }, reversed: null,
   }]);
   assert.equal(lastAudit(s).summary, 'Supply used: Dressing pack ×2');
   assert.equal(lastAudit(s).patientId, s.pid);
@@ -124,7 +124,7 @@ test('a case use is allowed only between sign in and sign out, by theatre nurse 
   s.db.state.stock.theatre.dressing_pack = 1;
   refused(s, () => use(s, { caseId: c.id }, THEATRE_NURSE), 'Not enough Dressing pack in Theatre store');
   tickPhase(s, c, 'timeOut');
-  s.db.state.cases[0].who.signOut.completeAt = at(0);
+  tickPhase(s, c, 'signOut');
   refused(s, () => use(s, { caseId: c.id, qty: 1 }, THEATRE_NURSE), window);
 });
 
@@ -142,7 +142,7 @@ test('reversal puts stock back, keeps the record flagged and happens once', () =
   reverseSupplyUse(s.db, NURSE, id);
   assert.equal(count(s, 'icu'), 20);
   assert.equal(s.db.state.supplyUses.length, 1);
-  assert.deepEqual(s.db.state.supplyUses[0].reversed, { at: at(2 * HOUR), by: { name: NURSE.name, role: 'nurse' } });
+  assert.deepEqual(s.db.state.supplyUses[0].reversed, { at: at(2 * HOUR), by: { id: NURSE.id, name: NURSE.name, role: 'nurse' } });
   assert.equal(lastAudit(s).summary, 'Supply use reversed: Dressing pack');
   assert.equal(lastAudit(s).patientId, s.pid);
   refused(s, () => reverseSupplyUse(s.db, NURSE, id), 'Already reversed');
@@ -152,7 +152,7 @@ test('reversal is refused for another user, after 2 hours, or once discharged', 
   const s = setup();
   const id = use(s);
   refused(s, () => reverseSupplyUse(s.db, DOC, id), 'Only the person who logged it can reverse it');
-  refused(s, () => reverseSupplyUse(s.db, { ...NURSE, name: 'Nurse Other' }, id), 'Only the person who logged it can reverse it');
+  refused(s, () => reverseSupplyUse(s.db, { ...NURSE, id: 'nur-2' }, id), 'Only the person who logged it can reverse it');
   refused(s, () => reverseSupplyUse(s.db, PHARM, id), 'Not permitted: pharmacist cannot logSupply');
   refused(s, () => reverseSupplyUse(s.db, NURSE, 'su-none'), 'Unknown supply use');
   s.clock(2 * HOUR + MIN);

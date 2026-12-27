@@ -2,8 +2,8 @@
 import { assertCan } from '../roles.js';
 import { SUPPLIES, STORES } from '../data/supplies.js';
 import { currentStay, getPatient, guardActive } from './patients.js';
-import { openCase, who } from './theatre.js';
-import { assertReversible } from './reversal.js';
+import { openCase } from './theatre.js';
+import { assertReversible, loggedBy } from './reversal.js';
 
 const MAX_USE = 50;
 const MAX_RESTOCK = 10_000;
@@ -46,7 +46,7 @@ export function logSupply(db, actor, patientId, { itemId, qty, caseId = null }) 
   if (countIn(db.state, store, itemId) < qty) throw new Error(`Not enough ${item.name} in ${STORES[store]}`);
   return db.commit(actor, 'supply-used', patientId, `Supply used: ${item.name} ×${qty}`, st => {
     const record = {
-      id: db.id('su'), patientId, caseId, itemId, qty, store, at: db.now().toISOString(), by: who(actor), reversed: null,
+      id: db.id('su'), patientId, caseId, itemId, qty, store, at: db.now().toISOString(), by: loggedBy(actor), reversed: null,
     };
     addStock(st, store, itemId, -qty);
     st.supplyUses.push(record);
@@ -62,7 +62,7 @@ export function reverseSupplyUse(db, actor, useId) {
   assertReversible(use, use.at, actor, db.now());
   db.commit(actor, 'supply-reversed', use.patientId, `Supply use reversed: ${supply(use.itemId).name}`, st => {
     const record = st.supplyUses.find(u => u.id === useId);
-    record.reversed = { at: db.now().toISOString(), by: who(actor) };
+    record.reversed = { at: db.now().toISOString(), by: loggedBy(actor) };
     addStock(st, record.store, record.itemId, record.qty);
   });
 }

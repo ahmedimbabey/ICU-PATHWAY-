@@ -2,11 +2,10 @@
 import { assertCan } from '../roles.js';
 import { EQUIPMENT_TYPES } from '../data/equipment.js';
 import { getPatient, guardActive } from './patients.js';
-import { assertReversible } from './reversal.js';
+import { assertReversible, loggedBy } from './reversal.js';
 
 export { returnAllFor } from './equipment-return.js';
 
-const who = actor => ({ name: actor.name, role: actor.role });
 const find = (st, itemId) => st.equipment.find(e => e.id === itemId);
 const openAssignment = item => {
   const last = item.assignments.at(-1);
@@ -24,7 +23,7 @@ export function assignEquipment(db, actor, patientId, itemId) {
   guardActive(getPatient(db, patientId));
   if (openAssignment(getItem(db, itemId))) throw new Error(`${itemId} is in use`);
   db.commit(actor, 'equipment-assigned', patientId, `Equipment assigned: ${itemId}`, st => {
-    find(st, itemId).assignments.push({ patientId, from: db.now().toISOString(), to: null, by: who(actor), reversed: null });
+    find(st, itemId).assignments.push({ patientId, from: db.now().toISOString(), to: null, by: loggedBy(actor), reversed: null });
   });
 }
 
@@ -50,7 +49,7 @@ export function reverseAssignment(db, actor, itemId) {
     const record = find(st, itemId).assignments.at(-1);
     const at = db.now().toISOString();
     record.to ??= at;
-    record.reversed = { at, by: who(actor) };
+    record.reversed = { at, by: loggedBy(actor) };
   });
 }
 
