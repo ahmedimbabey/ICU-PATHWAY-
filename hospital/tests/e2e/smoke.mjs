@@ -1172,11 +1172,11 @@ export const STEPS = [
     check(box.width >= 300 && box.height >= 120, `pad too small: ${box.width} x ${box.height}`);
     await form.locator('button:text-is("Save consent")').click();
     check((await form.locator('p[role="alert"]').innerText()).startsWith('Signature needed'), 'unsigned save not refused');
+    await form.getByLabel('Witness name').fill('Robin Cask');
     for (const name of ['consenter', 'witness', 'doctor']) await draw(page, pad(name));
     await pad('doctor').locator('button:text-is("Done")').click();
     await pad('doctor').locator('text=Signature captured').waitFor();
     await draw(page, pad('doctor')); // locked: nothing changes
-    await form.getByLabel('Witness name').fill('Robin Cask');
     await form.locator('button:text-is("Save consent")').click();
 
     const view = page.locator('[data-testid="consent"]');
@@ -1195,12 +1195,101 @@ export const STEPS = [
     check(!(await print.locator('button, a').filter({ visible: true }).count()), 'controls shown in print');
     await page.emulateMedia({ media: null });
 
+    // An unidentified arrival has no date of birth.
+    await page.evaluate(i => { window.__hospital.db.state.patients.find(p => p.id === i).dob = null; }, id);
+    await page.goto(URL_ + `#/consent/${saved.id}`);
+    await page.goto(URL_ + `#/consent/${saved.id}/print`);
+    const noDob = await print.innerText();
+    check(noDob.includes('Date of birth: Not recorded') && !noDob.includes('1970'), `missing date of birth: ${noDob}`);
+    await page.reload(); // drops the unsaved edit
+    await page.waitForSelector('.consent-print');
+
     await page.goto(URL_ + '#/consent/nope/print');
     await page.waitForSelector('text=Consent not found');
     await signOut(page);
     await page.goto(URL_ + `#/consent/${saved.id}/print`);
     await page.waitForSelector('#login-id');
     check(await page.locator('.consent-print').count() === 0, 'consent shown signed out');
+  }],
+  ['a signature is cleared when what was signed or who signs changes, and only then', async ({ page }) => {
+    await signInAs(page, 'D1001');
+    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await page.click('.header-actions button:text-is("Consent")');
+    const form = page.locator('form[aria-label="Take consent"]');
+    const pad = name => form.locator(`[data-pad="${name}"]`);
+    const ink = name => pad(name).locator('canvas').evaluate(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v));
+    await form.getByLabel('Procedure', { exact: true }).selectOption('lumbar_puncture');
+    await form.getByLabel('Interpreter used').check();
+
+    // Edit a box, then sign and press Done without clicking anywhere else first.
+    await form.getByLabel('Risks (one per line)').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and headache');
+    await draw(page, pad('consenter'));
+    await pad('consenter').locator('button:text-is("Done")').click();
+    check(await ink('consenter'), 'signature wiped after editing a box');
+    await pad('consenter').locator('text=Signature captured').waitFor();
+
+    for (const [label, signer] of [['Consenter name', 'consenter'], ['Witness name', 'witness'], ['Interpreter name', 'interpreter']]) {
+      for (const name of ['consenter', 'witness', 'interpreter', 'doctor']) {
+        await pad(name).locator('button:text-is("Clear")').click();
+        await draw(page, pad(name));
+      }
+      await form.getByLabel(label).fill('Someone Else');
+      check(!(await ink(signer)), `${label} change kept the signature`);
+      for (const name of ['consenter', 'witness', 'interpreter', 'doctor']) {
+        if (name !== signer) check(await ink(name), `${label} change cleared the ${name} pad`);
+      }
+    }
+    await draw(page, pad('witness'));
+    await form.getByLabel('Witness is a staff member').selectOption('nur-1');
+    check(!(await ink('witness')), 'witness staff change kept the signature');
+  }],
+  ['verbal consent and unable-to-sign consent are saved; a nurse sees no Consent button', async ({ page }) => {
+    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
+    const form = page.locator('form[aria-label="Take consent"]');
+    const pad = name => form.locator(`[data-pad="${name}"]`);
+    const open = async procedure => {
+      await page.goto(URL_ + `#/patient/${id}/overview`);
+      await page.click('.header-actions button:text-is("Consent")');
+      await form.getByLabel('Procedure', { exact: true }).selectOption(procedure);
+      await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+    };
+    const save = async () => {
+      await form.locator('button:text-is("Save consent")').click();
+      await page.locator('[data-testid="consent"]').waitFor();
+      return page.evaluate(() => window.__hospital.db.state.consents.at(-1));
+    };
+
+    // A tick left over from a written procedure does not apply to a verbal one.
+    await open('lumbar_puncture');
+    await form.getByLabel('Patient unable to sign (has capacity)').check();
+    await form.getByLabel('Procedure', { exact: true }).selectOption('urinary_catheter');
+    check((await form.locator('h3').innerText()).toLowerCase() === 'witness (optional)', 'stale unable-to-sign tick');
+    check(!(await pad('consenter').isVisible()), 'consenter pad for verbal consent');
+    await draw(page, pad('doctor'));
+    const verbal = await save();
+    check(verbal.procedureId === 'urinary_catheter' && !verbal.consenter && !verbal.witness && !verbal.unableToSign, 'verbal consent');
+
+    await open('lumbar_puncture');
+    await form.getByLabel('Patient unable to sign (has capacity)').check();
+    check((await form.locator('h3').innerText()).toLowerCase() === 'witness (required)', 'witness not required');
+    check(!(await pad('consenter').isVisible()), 'consenter pad when unable to sign');
+    await draw(page, pad('doctor'));
+    await form.locator('button:text-is("Save consent")').click();
+    await form.locator('p[role="alert"]').waitFor();
+    await form.getByLabel('Witness name').fill('Robin Cask');
+    await draw(page, pad('witness'));
+    const unable = await save();
+    check(unable.unableToSign && !unable.consenter && unable.witness.name === 'Robin Cask', 'unable-to-sign consent');
+
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await page.locator('[data-testid="chart-header"]').waitFor();
+    check(await page.locator('.header-actions button:text-is("Consent")').count() === 0, 'nurse sees a Consent button');
+    await signOut(page);
   }],
   ['pad clears and unlocks; emergency consent is co-signed by a second doctor', async ({ page }) => {
     await signInAs(page, 'D1001');

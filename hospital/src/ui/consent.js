@@ -1,5 +1,5 @@
 // Consent: the signing forms, the signed record and its printable page.
-import { el, showError, fmtDate, fmtDateTime } from './dom.js';
+import { el, showError, fmtDateTime } from './dom.js';
 import { signaturePad, signatureSvg } from './signature.js';
 import { PROCEDURES, procedureInfo, CONSENT_TYPES, EMERGENCY_REASONS, SIDES } from '../data/procedures.js';
 import { signConsent, consentState } from '../domain/consent.js';
@@ -92,7 +92,9 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
 
   const info = () => procedureInfo(procedure.value);
   const written = () => info().consent === 'written';
-  const needsConsenter = () => written() && !(type.value === PATIENT && unable.checked);
+  // The tick counts only where it is offered; one left over from another procedure is ignored.
+  const unableToSign = () => written() && type.value === PATIENT && unable.checked;
+  const needsConsenter = () => written() && !unableToSign();
 
   function sync() {
     dmRows.hidden = type.value !== SUBSTITUTE;
@@ -100,7 +102,7 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
     unableRow.hidden = !(written() && type.value === PATIENT);
     consenterRows.hidden = !needsConsenter();
     witnessNameRow.hidden = !!witnessStaff.value;
-    const required = written() || (type.value === PATIENT && unable.checked);
+    const required = written() || unableToSign();
     witnessTitle.textContent = `Witness (${required ? 'required' : 'optional'})`;
   }
 
@@ -128,8 +130,14 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
 
   procedure.addEventListener('change', () => { fillProcedure(); clearSigned(allPads); sync(); });
   sideSelect.addEventListener('change', () => clearSigned(allPads));
-  for (const box of Object.values(lists)) box.addEventListener('change', () => clearSigned(allPads));
+  for (const box of Object.values(lists)) box.addEventListener('input', () => clearSigned(allPads));
   type.addEventListener('change', () => { typeChanged(); sync(); });
+  // A drawing belongs to whoever was named when it was made.
+  for (const [control, signer] of [[consenterName, consenterPad], [dmName, consenterPad], [dmRelationship, consenterPad],
+    [witnessName, witnessPad], [interpreterName, interpreterPad]]) {
+    control.addEventListener('input', () => clearSigned([signer]));
+  }
+  witnessStaff.addEventListener('change', () => clearSigned([witnessPad]));
   for (const control of [interpreted, unable, witnessStaff]) control.addEventListener('change', sync);
 
   form.append(
@@ -162,7 +170,7 @@ export function consentForm(ctx, patient, { procedureId, side, onSaved, onCancel
       decisionMaker: type.value === SUBSTITUTE ? { name: dmName.value, relationship: dmRelationship.value } : null,
       interpreter: interpreted.checked
         ? { name: interpreterName.value, language: language.value, signature: signed(interpreterPad) } : null,
-      unableToSign: type.value === PATIENT && written() && unable.checked,
+      unableToSign: unableToSign(),
       consenter: needsConsenter() ? { name: consenterName.value, signature: signed(consenterPad) } : null,
       witness,
       doctorSignature: signed(doctorPad),
@@ -292,6 +300,6 @@ export function consentPrintView(ctx, root, consentId) {
     el('h1', { text: `Consent form — ${procedureInfo(consent.procedureId).name}` }),
     el('div', { cls: 'card' },
       fact('Patient', patient.name), fact('MRN', patient.mrn),
-      fact('Date of birth', fmtDate(patient.dob)), fact('Sex', patient.sex)),
+      fact('Date of birth', patient.dob || 'Not recorded'), fact('Sex', patient.sex)),
     el('div', { cls: 'card' }, consentRecord(ctx, consent))));
 }
