@@ -1,6 +1,6 @@
 # Hospital record prototype
 
-A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, department order queues, and per-unit care bundles with compliance reporting.
+A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, histopathology specimens and reports, department order queues, and per-unit care bundles with compliance reporting.
 
 > **Prototype — sample data only, not for clinical use.** This text is shown on every screen. All patients and staff are fictional.
 
@@ -36,6 +36,7 @@ Sign in with a staff ID and password; what you can do depends on the account's r
 | S7002 | Dr. Petra Sollis | Surgeon |
 | A8001 | Dr. Linus Carrow | Anaesthetist |
 | T8101 | Nurse Wren Hollow | Theatre nurse |
+| H4101 | Dr. Mira Osk | Pathologist |
 
 The admin has a **Staff** page to add staff and reset passwords.
 
@@ -44,15 +45,16 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Doctor | ER triage, mark seen and decide disposition; admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; take consent, plan and record procedures, time-out; shift handover |
 | Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; procedure time-out; pre-op checklist; shift handover |
 | Pharmacist | Pharmacy queue: verify or reject medication orders (allergy warnings shown) |
-| Lab | Lab queue: enter results |
+| Lab | Lab queue: enter results; Histopathology queue: receive specimens |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts |
 | Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note |
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
-| Theatre nurse | Pre-op checklist; WHO checklist; recovery (arrival, Aldrete score, discharge) |
+| Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge) |
+| Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
 
-Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page. The audit page is admin-only.
+Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, and the pathologist on the Histopathology queue. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.
 
 ## Draft notes
 
@@ -160,11 +162,34 @@ The **Theatres** page shows one list per theatre for a day: **Previous day**, **
 
 The theatres, operations, anaesthesia types and risks, checklists, lists and Aldrete wording are placeholders in `src/data/theatre.js`.
 
+## Histopathology
+
+Tissue sent to the laboratory, from an operation or from a bedside procedure. Each case or procedure has one request (`H-yy-NNNN`) and one report; each specimen has its own label (`H-yy-NNNN-A`, `-B` …).
+
+**Two kinds of specimen.**
+- **Routine** (most): logged when it is taken, with site, description, container, number of pots and time. It is sent when sign out is complete (or when the procedure is recorded done or abandoned), then reported in full.
+- **Frozen section**: taken during an operation, while the patient is still asleep. It is sent as soon as it is logged and goes to the top of the queue in red, with the minutes since it was sent. The pathologist records a rapid result (for example **Margins clear**) and which surgeon was told; it shows on the case card at once. After 20 minutes without one it is marked **Frozen section overdue**. The same tissue still gets the full report.
+
+**Who does what.**
+- **Theatre nurse or surgeon**: **Log specimen** in the **Specimens** block of the case on the Surgery tab, between time out and sign out; **Confirm labelled** for each; **Print label** (label number, patient, MRN, date of birth, site and date). The sign-out item **Specimens labelled** cannot be ticked until every specimen is confirmed. Once anything is logged, the operation note lists it and no longer asks about specimens.
+- **Doctors** do the same for a bedside procedure, on the Procedures tab, from its time-out until 2 hours after it is recorded done.
+- **Lab** (L4001): **Histopathology** in the top bar, **Receive**, with the time and any problem (Unlabelled, Leaking, Wrong container, No request form). A surgeon or other doctor records **Resolve** for a problem.
+- **Pathologist** (H4101): the frozen results, then **Report** once the operation or procedure is over and every routine specimen is received: macroscopic and microscopic description, diagnosis, comment and **Urgent / unexpected finding**. A report is written once; later additions are dated addenda.
+- **Doctors**: **Reviewed** on the report. An addendum asks for review again.
+
+**Where it shows.** Reports are on the Specimens block and under **Histopathology** on the Labs tab. The chart header and unit boards show **Histology pending**, **Frozen section pending**, **Histology reported — review**, **Urgent histology** and **Specimen problem**; the Theatres page shows **Frozen section pending** on the case. Handover cards list histology pending, reports awaiting review and urgent findings.
+
+**After discharge** the team can no longer write: unsent specimens are sent, the lab and the pathologist carry on, and the review and problem chips are not shown. An open problem stays in the Histopathology queue.
+
+**Sample data.** A reviewed appendix, a gallbladder waiting for its report, a skin lesion just sent, a frozen section from the operation in progress, an urgent unexpected finding waiting for review and a specimen received leaking.
+
+The specimen sites, containers, frozen results, receipt problems and the 20 minutes are placeholders in `src/data/histology.js`.
+
 ## Shift handover
 
 Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
 
-There is one card per active patient in bed order (waiting ER patients last): bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, procedures done this shift and planned (when there are any), operations done this shift and booked for today and tomorrow, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
+There is one card per active patient in bed order (waiting ER patients last): bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, procedures done this shift and planned (when there are any), operations done this shift and booked for today and tomorrow, histology pending or awaiting review, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
 
 The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. A page opened in one shift cannot save into the next: it reloads and asks you to check first. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page. Only saved concerns are printed; you are asked first if some are unsaved.
 
@@ -220,7 +245,7 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 ## Known limits
 
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
-- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 14 demo accounts and removes added ones.
+- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 15 demo accounts and removes added ones.
 - The app is meant for one tab at a time. When another tab saves, this one reloads and redraws, losing anything typed but not saved; a change made on out-of-date data is refused (**Changed in another tab — reloaded**).
 - Bundle contents are drafts and placeholders. Not for clinical use.
 - The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.

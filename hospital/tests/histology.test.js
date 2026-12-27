@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   logSpecimen, confirmLabelled, setClinicalDetails, receiveSpecimen, resolveSpecimenProblem, recordFrozenResult,
   reportHistology, addHistologyAddendum, reviewHistology, histologyStatus, histologyQueue, histologyFor, specimensFor,
-  caseSurgeons,
+  caseSurgeons, loggingOpen, frozenSurgeons,
 } from '../src/domain/histology.js';
 import { bookCase, linkCaseConsent, answerPreop, setFastingTimes, tickWho } from '../src/domain/theatre.js';
 import { recordOperationNote } from '../src/domain/surgery-note.js';
@@ -519,4 +519,40 @@ test('leaving without being seen sends unsent specimens too', () => {
   leaveWithoutBeingSeen(s.db, NURSE, pid);
   assert.deepEqual(audits(s, before), ['Left without being seen', 'Specimens sent']);
   assert.ok(histologyFor(s.db, pid)[0].specimens[0].sentAt);
+});
+
+test('the problem chip goes at discharge, but the queue keeps the problem', () => {
+  const s = setup();
+  const p = biopsy(s);
+  const a = logP(s, p);
+  done(s, p);
+  receive(s, a, { problem: 'Leaking' });
+  const problems = () => histologyQueue(s.db).problems.map(x => [x.specimen.label, x.request.patientId]);
+  assert.deepEqual(problems(), [[a.label, s.pid]]);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.ok(!status(s).chips.includes('Specimen problem'));
+  assert.deepEqual(problems(), [[a.label, s.pid]]);
+});
+
+test('logging is open between time out and sign out, to the team only while the patient is admitted', () => {
+  const s = setup();
+  const c = theatreCase(s, { timeOut: false });
+  const source = { kind: 'case', id: c.id };
+  assert.equal(loggingOpen(s.db, THEATRE_NURSE, source), false);
+  tickPhase(s, c, 'timeOut');
+  assert.equal(loggingOpen(s.db, THEATRE_NURSE, source), true);
+  assert.equal(loggingOpen(s.db, SURGEON, source), true);
+  for (const actor of [DOC, NURSE, PATH, LAB]) assert.equal(loggingOpen(s.db, actor, source), false, actor.role);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.equal(loggingOpen(s.db, THEATRE_NURSE, source), false);
+});
+
+test('the surgeons to tell of a frozen result follow the source', () => {
+  const s = setup();
+  const c = theatreCase(s);
+  const a = log(s, c, { frozen: true });
+  assert.deepEqual(frozenSurgeons(s.db, a.requestId).map(x => x.id), ['sur-1']);
+  const p = biopsy(s);
+  const b = logP(s, p, { frozen: true });
+  assert.deepEqual(frozenSurgeons(s.db, b.requestId).map(x => x.id), ['doc-1']);
 });

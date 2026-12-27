@@ -60,6 +60,13 @@ export function runAction(ctx, box, fn) {
   ctx.rerender();
 }
 
+// Forms holding work that redrawing the screen would lose. A form marked `data-dirty` has been typed into.
+const UNSAVED = ['Operation note', 'Take consent', 'Emergency consent', 'Record done', 'Log specimen', 'Histology report']
+  .map(t => `form[aria-label="${t}"]`).concat('form[data-dirty]').join(', ');
+// Ask before redrawing over such a form, other than `own`, the one being saved.
+export const mayRedraw = own => [...document.querySelectorAll(UNSAVED)].every(f => f === own)
+  || window.confirm('Discard the open form?');
+
 // One-line description of an order's details (shared by the orders tab and the queues).
 export function orderSummary(o) {
   const d = o.details;

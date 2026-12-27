@@ -342,7 +342,8 @@ test('seed has theatre data', () => {
     const rows = (theatre, n) => casesOn(db, theatre, day(n))
       .map(c => [patient(c.patientId).name, caseStatus(db, c, now).label]);
 
-    assert.deepEqual(rows('or1', 0), [['Rosalind Heskett', 'Done'], ['Nadia Fenton', 'Done'], ['Tobias Ancrum', 'Ready for theatre']]);
+    assert.deepEqual(rows('or1', 0), [['Rosalind Heskett', 'Done'], ['Nadia Fenton', 'Done'], ['Tobias Ancrum', 'Ready for theatre'],
+      ['Tobias Ancrum', 'Done']]);
     assert.deepEqual(rows('or2', 0), [['Bertram Oakes', 'In recovery'], ['Maribel Tashe', 'Operation in progress'],
       ['Alaric Dunmore', 'Consent pending'], ['Hollis Brandt', 'Cancelled']]);
     const pending = casesFor(db, named('Alaric Dunmore').id)[0];

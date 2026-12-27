@@ -2,6 +2,8 @@
 // Also the chips for planned procedures and valid consents. The domain enforces every rule.
 import { el, showError, runAction, inputValue, fmtDateTime, fmtDate, hhmm } from './dom.js';
 import { consentForm, emergencyConsentForm, consentName, consentTitle, STATE_LABEL } from './consent.js';
+import { specimensBlock } from './histology.js';
+import { specimenFields } from '../domain/histology.js';
 import { can, isDoctor } from '../roles.js';
 import { PROCEDURES, procedureInfo, URGENCY, ABANDON_REASONS, WITHDRAW_REASONS, COMPLICATIONS, SIDES, TIMEOUT_CHECKLIST } from '../data/procedures.js';
 import { DEVICES } from '../data/bundles.js';
@@ -55,7 +57,7 @@ export function renderProcedures(ctx, root, patient) {
   const closed = procedures.filter(p => !isOpen(p));
   root.append(el('h2', { text: 'Completed and abandoned' }));
   if (!closed.length) root.append(el('p', { cls: 'muted', text: 'None.' }));
-  for (const proc of closed) root.append(closedCard(ctx, proc));
+  for (const proc of closed) root.append(closedCard(ctx, patient, proc));
 
   const consents = consentsFor(db, patient.id);
   root.append(el('h2', { text: 'Consents' }));
@@ -67,6 +69,11 @@ export function renderProcedures(ctx, root, patient) {
 
 export const button = (text, onClick, label) => el('button', { cls: 'btn small', text,
   attrs: { type: 'button', ...(label ? { 'aria-label': label } : {}) }, on: { click: onClick } });
+
+function addSpecimens(ctx, patient, proc, card) {
+  const block = specimensBlock(ctx, patient, { kind: 'procedure', id: proc.id });
+  if (block) card.append(block);
+}
 
 function cardShell(ctx, proc, status) {
   const cls = needsAttention(status.label) ? 'review' : status.label === 'Done' ? 'state-done' : 'pending';
@@ -91,6 +98,7 @@ function openCard(ctx, patient, proc) {
     el('p', { text: [`${proc.urgency}`, proc.site && `Site: ${proc.site}`, `Indication: ${proc.indication}`].filter(Boolean).join(' · ') }),
     el('p', { cls: 'muted', text: `Planned ${fmtDateTime(proc.plannedAt)} by ${proc.plannedBy.name}` }),
     consentLine(ctx, proc, status));
+  addSpecimens(ctx, patient, proc, card);
   if (!live) return card;
 
   const slot = el('div', {});
@@ -158,12 +166,13 @@ function checklist(ctx, proc, status) {
   return set;
 }
 
-function closedCard(ctx, proc) {
+function closedCard(ctx, patient, proc) {
   const { db } = ctx;
   const card = cardShell(ctx, proc, procedureStatus(db, proc, db.now()));
   if (proc.status === 'abandoned') {
     const { at, by, reason } = proc.abandoned;
     card.append(el('p', { text: `Abandoned ${fmtDateTime(at)} by ${by.name}: ${reason}` }));
+    addSpecimens(ctx, patient, proc, card);
     return card;
   }
   const d = proc.done;
@@ -184,6 +193,7 @@ function closedCard(ctx, proc) {
   ].filter(Boolean);
   card.append(el('details', {}, el('summary', { text: 'Full record' }),
     ...facts.map(([label, value]) => el('p', { cls: 'note-text' }, el('strong', { text: `${label}: ` }), String(value)))));
+  addSpecimens(ctx, patient, proc, card);
   return card;
 }
 
@@ -222,7 +232,8 @@ export function actionForm(ctx, { title, submit, close, save, proceed = () => tr
   const form = el('form', { cls: 'card form procedure-form', attrs: { 'aria-label': title, novalidate: '' } }, el('h3', { text: title }));
   const actions = el('div', { cls: 'toolbar' },
     el('button', { cls: 'btn', text: submit, attrs: { type: 'submit' } }),
-    el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
+    // A form that is always open has nothing to cancel.
+    close && el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
     if (!proceed()) return;
@@ -333,6 +344,8 @@ function doneForm(ctx, proc, close) {
   const other = textInput();
   const specimens = selectOf([['', '—'], ['yes', 'Yes'], ['no', 'No']]);
   const specimenText = textInput();
+  // Logged specimens fill the record in, so they are shown, not asked for.
+  const fromLog = specimenFields(db.state, { kind: 'procedure', id: proc.id });
   const technique = el('textarea', { attrs: { rows: '3' } });
   const inPlace = createsEvent ? selectOf([['yes', 'Yes'], ['no', 'No']]) : null;
   const chosen = () => complications.filter(c => c.box.checked).map(c => c.name);
@@ -348,7 +361,7 @@ function doneForm(ctx, proc, close) {
       attempts: Number(inputValue(attempts)),
       complications: chosen(),
       complicationOther: other.value,
-      specimens: specimens.value ? specimens.value === 'yes' : null,
+      specimens: fromLog ? null : specimens.value ? specimens.value === 'yes' : null,
       specimenText: specimenText.value,
       technique: technique.value,
       deviceInPlace: inPlace ? inPlace.value === 'yes' : null,
@@ -358,7 +371,7 @@ function doneForm(ctx, proc, close) {
   const specimenRow = row('Specimen description', specimenText);
   const sync = () => {
     otherRow.hidden = !chosen().includes('Other');
-    specimenRow.hidden = specimens.value !== 'yes';
+    specimenRow.hidden = !!fromLog || specimens.value !== 'yes';
   };
   // A failed attempt usually leaves nothing in place; the answer can still be changed either way.
   let answered = false;
@@ -377,7 +390,9 @@ function doneForm(ctx, proc, close) {
   form.append(
     row('Operator', operator), row('Assistant', assistant), row('Start', start), row('End', end),
     ...(site ? [row('Site', site)] : []), row('Attempts', attempts), set, otherRow,
-    row('Specimens sent', specimens), specimenRow, row('Technique', technique),
+    ...(fromLog ? [el('p', { cls: 'note-text', text: `Specimens (from the log): ${fromLog.specimenText}` })]
+      : [row('Specimens sent', specimens), specimenRow]),
+    row('Technique', technique),
     ...(inPlace ? [row('Device in place', inPlace)] : []), actions);
   return form;
 }

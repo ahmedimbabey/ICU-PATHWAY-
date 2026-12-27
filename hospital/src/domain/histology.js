@@ -63,6 +63,10 @@ const specimenRecord = (db, id) => structuredClone(findSpecimen(db.state, id));
 const withSpecimens = (st, request) => structuredClone({ ...request, specimens: specimensOf(st, request.id) });
 const requestRecord = (db, id) => withSpecimens(db.state, findRequest(db.state, id));
 
+export function onTeam(actor, kind) {
+  try { assertTeam(actor, kind); return true; } catch { return false; }
+}
+
 // ---- what the log gives other records ----
 
 export function specimensFor(db, source) {
@@ -99,6 +103,13 @@ function proceduralists(db, p) {
   return listStaff(db).filter(s => isDoctor(s) && names.has(s.name));
 }
 
+// The surgeons a request's frozen result can be told to.
+export function frozenSurgeons(db, requestId) {
+  const { source } = requestById(db, requestId);
+  const record = sourceRecord(db.state, source);
+  return source.kind === 'case' ? caseSurgeons(db, record) : proceduralists(db, record);
+}
+
 // ---- logging ----
 
 // The earliest time a specimen can have been taken. Refuses outside the logging window.
@@ -117,6 +128,19 @@ function takenFrom(db, kind, record) {
   // An emergency may have started before its time-out.
   const from = record.urgency === 'Emergency' ? db.now().getTime() - 24 * 60 * MINUTE : minuteOf(record.timeout.at);
   return { from, tooEarly: 'The time taken cannot be before the time-out' };
+}
+
+// Whether `actor` may log a specimen from this source now.
+export function loggingOpen(db, actor, source) {
+  try {
+    assertTeam(actor, source.kind);
+    const record = recordOf(db, source);
+    guardActive(getPatient(db, record.patientId));
+    takenFrom(db, source.kind, record);
+    return !requestFor(db.state, source)?.report && logged(db.state, source).length < 26;
+  } catch {
+    return false;
+  }
 }
 
 const clinicalDetails = (kind, record) =>
@@ -237,7 +261,7 @@ export function receiveSpecimen(db, actor, specimenId, { at, problem }) {
   return specimenRecord(db, specimenId);
 }
 
-const openProblem = s => !!s.received && s.received.problem !== NO_PROBLEM && !s.received.resolved;
+export const openProblem = s => !!s.received && s.received.problem !== NO_PROBLEM && !s.received.resolved;
 
 export function resolveSpecimenProblem(db, actor, specimenId) {
   assertCan(actor, 'reviewHistology');
@@ -260,9 +284,7 @@ export function recordFrozenResult(db, actor, specimenId, input) {
   if (request.report) throw new Error('The report is already written');
   const { category, surgeonTold } = input;
   if (!FROZEN_RESULTS.includes(category)) throw new Error('Unknown result');
-  const record = sourceRecord(db.state, request.source);
-  const surgeons = request.source.kind === 'case' ? caseSurgeons(db, record) : proceduralists(db, record);
-  if (!surgeons.some(s => s.id === surgeonTold)) throw new Error('Name the surgeon who was told');
+  if (!frozenSurgeons(db, request.id).some(s => s.id === surgeonTold)) throw new Error('Name the surgeon who was told');
   db.commit(actor, 'frozen-result', request.patientId, `Frozen section result: ${category}`, st => {
     findSpecimen(st, specimenId).frozenResult = {
       category, text: text(input.text) || null, at: db.now().toISOString(), by: who(actor), surgeonTold,
@@ -348,21 +370,24 @@ function statusLabel(request, list) {
 export function histologyStatus(db, request, now) {
   const list = specimensOf(db.state, request.id);
   const waiting = list.filter(s => awaitingFrozen(request, s));
-  // Nobody is asked to review once the patient has left hospital: the team can no longer write.
-  const unreviewed = !!request.report && !request.reviewed && !getPatient(db, request.patientId).dischargedAt;
+  // The team can no longer write once the patient has left hospital, so it is asked neither to review nor to
+  // resolve a problem. The queue keeps showing the problem.
+  const gone = !!getPatient(db, request.patientId).dischargedAt;
+  const unreviewed = !!request.report && !request.reviewed && !gone;
   const chips = [
     !request.report && 'Histology pending',
     waiting.length && 'Frozen section pending',
     waiting.some(s => now.getTime() - Date.parse(s.sentAt) > FROZEN_TARGET_MIN * MINUTE) && 'Frozen section overdue',
     unreviewed && 'Histology reported — review',
     unreviewed && request.report.urgent && 'Urgent histology',
-    list.some(openProblem) && 'Specimen problem',
+    !gone && list.some(openProblem) && 'Specimen problem',
   ].filter(Boolean);
   return { label: statusLabel(request, list), chips };
 }
 
 // The lab and pathologist queue. `frozen` and `toReceive` are { specimen, request }, longest sent first;
-// `toReport` is requests with their specimens, oldest first.
+// `toReport` is requests with their specimens, oldest first; `problems` the specimens received with a problem
+// that is not resolved.
 export function histologyQueue(db) {
   const st = db.state;
   const sent = st.specimens.filter(s => s.sentAt)
@@ -376,6 +401,7 @@ export function histologyQueue(db) {
     // A frozen section joins these once its rapid result is out, or the report has closed the question.
     toReceive: structuredClone(sent.filter(({ specimen: s, request }) => !s.received && (!s.frozen || s.frozenResult || request.report))),
     toReport: toReport.map(r => withSpecimens(st, r)),
+    problems: structuredClone(sent.filter(x => openProblem(x.specimen))),
   };
 }
 

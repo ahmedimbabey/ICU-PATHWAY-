@@ -16,6 +16,8 @@ import { entryWindowStart, dayKey } from './time.js';
 import {
   THEATRES, OPERATIONS, ANAESTHESIA_RISKS, PREOP_CHECKLIST, WHO_CHECKLIST, ALDRETE, CANCEL_REASONS, ADDITIONAL_CHOICES,
 } from './data/theatre.js';
+import { SPECIMEN_SITES } from './data/histology.js';
+import { logSpecimen, confirmLabelled, receiveSpecimen, reportHistology, reviewHistology } from './domain/histology.js';
 import { bookCase, linkCaseConsent, recordCaseEmergencyConsent, setFastingTimes, answerPreop, skipPreop, tickWho, cancelCase } from './domain/theatre.js';
 import { recordOperationNote, arriveRecovery, scoreAldrete, dischargeRecovery } from './domain/surgery-note.js';
 import { buildDischargeSummary } from './domain/summary.js';
@@ -39,7 +41,7 @@ const MIN = 60_000;
 const staff = id => STAFF.find(s => s.id === id);
 const [DOC, NURSE, PHARM, LAB, RAD, ADMIN] = ['doc-1', 'nur-1', 'pha-1', 'lab-1', 'rad-1', 'adm-1'].map(staff);
 const CONSULTANT = Object.fromEntries(STAFF.filter(s => s.specialty).map(s => [s.specialty, s]));
-const [SURGEON, SURGEON_2, ANAES, THEATRE_NURSE] = ['sur-1', 'sur-2', 'ana-1', 'thn-1'].map(staff);
+const [SURGEON, SURGEON_2, ANAES, THEATRE_NURSE, PATHOLOGIST] = ['sur-1', 'sur-2', 'ana-1', 'thn-1', 'pat-1'].map(staff);
 const ENDS_ON_MOVE = ['sepsis', 'chest_pain', 'stroke', 'intubated'];
 const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest X-ray in 6 weeks.';
 
@@ -252,38 +254,56 @@ const SEED_PROCEDURES = {
 // the theatre. consents: [slot, at]. preop = when the checklist is done. signIn, timeOut, signOut = WHO phases.
 // note.times = into theatre, anaesthesia start, knife to skin, closure, out of theatre. recovery: aldrete =
 // [when, points of each item], discharge = [when, destination].
+// specimens: each logged and confirmed as labelled at `at` (frozen = a frozen section), received = [when, problem].
+// histology: the report on them, with `at` when it is written and `reviewed` when the surgeon reviews it.
 const SEED_CASES = [
   { name: 'Nadia Fenton', op: 'lap_appendix', book: 600, list: 0, urgency: 'Urgent', indication: 'Acute appendicitis',
     consents: [['surgical', 590], ['anaesthesia', 580]], preop: 550, signIn: 520, timeOut: 505, signOut: 445,
-    note: { at: 435, times: [525, 515, 500, 455, 440], findings: 'Inflamed appendix, not perforated', specimens: 'Appendix', bloodLoss: 20 },
+    specimens: [{ at: 470, site: 'Appendix', description: 'Appendix', received: [430] }],
+    histology: { at: 250, reviewed: 230, macro: 'Appendix 7 cm with a dull, congested serosa.', micro: 'Transmural acute inflammation. No tumour.',
+      diagnosis: 'Acute appendicitis' },
+    note: { at: 435, times: [525, 515, 500, 455, 440], findings: 'Inflamed appendix, not perforated', bloodLoss: 20 },
     recovery: { arrive: 438, aldrete: [400, [2, 2, 2, 2, 2]], discharge: [390, 'unit'] } },
   { name: 'Tobias Ancrum', op: 'tracheostomy', book: 540, list: 0, urgency: 'Elective', indication: 'Prolonged ventilation',
     decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
     consents: [['surgical', 530], ['anaesthesia', 525]], preop: 100 },
   { name: 'Bertram Oakes', op: 'hernia', side: 'Right', book: 500, list: 1, urgency: 'Elective', indication: 'Symptomatic right inguinal hernia',
     anaesthesia: 'Spinal', consents: [['surgical', 490], ['anaesthesia', 485]], preop: 300, signIn: 200, timeOut: 190, signOut: 60,
+    specimens: [{ at: 80, site: 'Hernia sac', description: 'Hernia sac', received: [40, 'Leaking'] }],
     note: { at: 50, times: [205, 198, 185, 70, 62], findings: 'Indirect hernia, mesh repair', implants: 'Polypropylene mesh', bloodLoss: 30 },
     recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] } },
   { name: 'Maribel Tashe', op: 'laparotomy', book: 480, list: 1, urgency: 'Urgent', indication: 'Perforated sigmoid diverticulitis',
-    consents: [['surgical', 470], ['anaesthesia', 465], ['blood', 460]], preop: 150, signIn: 80, timeOut: 70 },
+    consents: [['surgical', 470], ['anaesthesia', 465], ['blood', 460]], preop: 150, signIn: 80, timeOut: 70,
+    specimens: [{ at: 12, site: 'Lymph node', description: 'Mesenteric lymph node', container: 'Fresh', frozen: true }] },
   { name: 'Alaric Dunmore', op: 'debridement', side: 'Left', book: 460, list: 1, urgency: 'Elective', indication: 'Necrotic heel ulcer',
     consents: [['surgical', 450]] },
   { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 440, list: 1, urgency: 'Elective', indication: 'Locked left knee',
     anaesthesia: 'Regional block', cancel: [120, CANCEL_REASONS.indexOf('Theatre time ran out')] },
   { name: 'Rosalind Heskett', op: 'laparotomy', book: 270, list: 0, urgency: 'Emergency', indication: 'Peritonitis with septic shock',
     emergency: 265, skip: 260, signIn: 250, timeOut: 235, signOut: 145,
-    note: { at: 135, times: [255, 248, 232, 150, 142], findings: 'Ischaemic small bowel, resected', specimens: 'Small bowel', bloodLoss: 400,
+    specimens: [{ at: 180, site: 'Bowel', description: 'Segment of small bowel', received: [120] }],
+    histology: { at: 40, urgent: true, macro: 'Dusky small bowel, 40 cm, with a 2 cm nodule in the wall.',
+      micro: 'Transmural ischaemic necrosis. The nodule is a neuroendocrine tumour reaching one margin.',
+      diagnosis: 'Ischaemic small bowel with an unexpected neuroendocrine tumour' },
+    note: { at: 135, times: [255, 248, 232, 150, 142], findings: 'Ischaemic small bowel, resected', bloodLoss: 400,
       covered: 'Bowel resection' },
     recovery: { arrive: 140, aldrete: [100, [2, 2, 1, 2, 2]], discharge: [90, 'icu'] } },
   { name: 'Perdita Wexcombe', op: 'lap_chole', yesterday: true, book: 0, list: 0, day: -1, urgency: 'Urgent', indication: 'Acute cholecystitis',
     surgeon: SURGEON_2.id, consents: [['surgical', 10], ['anaesthesia', 20]], preop: 60, signIn: 90, timeOut: 105, signOut: 200,
-    note: { at: 210, times: [80, 85, 110, 185, 195], findings: 'Inflamed gallbladder. Incidental right ovarian cyst.', specimens: 'Gallbladder',
+    specimens: [{ at: 180, site: 'Gallbladder', description: 'Gallbladder with stones', received: [260] }],
+    note: { at: 210, times: [80, 85, 110, 185, 195], findings: 'Inflamed gallbladder. Incidental right ovarian cyst.',
       bloodLoss: 50, notDone: 'Right ovarian cyst, about 6 cm' },
     recovery: { arrive: 205, aldrete: [235, [2, 2, 2, 2, 2]], discharge: [245, 'unit'] } },
   { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 28, list: 0, day: 1, urgency: 'Elective', indication: 'Locked left knee, rebooked',
     anaesthesia: 'Regional block', consents: [['surgical', 26], ['anaesthesia', 24]] },
   { name: 'Orin Vexley', op: 'debridement', side: 'Right', book: 20, list: 0, day: 1, minutes: 30, urgency: 'Elective',
     indication: 'Pressure injury of the right heel', surgeon: SURGEON_2.id },
+  { name: 'Tobias Ancrum', op: 'debridement', side: 'Right', book: 150, list: 0, minutes: 30, urgency: 'Urgent',
+    indication: 'Broken-down skin lesion of the right buttock', decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
+    consents: [['surgical', 145], ['anaesthesia', 140]], preop: 90, signIn: 65, timeOut: 55, signOut: 15,
+    specimens: [{ at: 35, site: 'Skin lesion', description: 'Ulcer edge from the right buttock' }],
+    note: { at: 12, times: [62, 58, 48, 24, 18], findings: 'Sloughy ulcer, debrided to bleeding tissue', bloodLoss: 10 },
+    recovery: { arrive: 10, aldrete: [7, [2, 2, 2, 1, 2]], discharge: [4, 'unit'] } },
 ];
 
 // Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.
@@ -494,6 +514,30 @@ export function buildSeed(now) {
     for (const phase of ['signIn', 'timeOut', 'signOut']) {
       step(spec[phase], () => WHO_CHECKLIST[phase].forEach(item => tickWho(db, THEATRE_NURSE, booked.id, phase, item.id)));
     }
+    const source = () => ({ kind: 'case', id: booked.id });
+    const logged = () => db.state.specimens.filter(s => db.state.histology.some(r => r.source.id === booked.id && r.id === s.requestId));
+    for (const sample of spec.specimens ?? []) {
+      // The sites are user-editable: a sample whose site has gone is left out.
+      if (!SPECIMEN_SITES.includes(sample.site)) continue;
+      const { site, description, container = 'Formalin', frozen = false, received } = sample;
+      const made = { id: null };
+      step(sample.at, () => {
+        made.id = logSpecimen(db, THEATRE_NURSE, source(), {
+          site, description, container, pots: 1, frozen, takenAt: clock.toISOString(),
+        }).id;
+        confirmLabelled(db, THEATRE_NURSE, made.id);
+      });
+      if (received) {
+        step(received[0], () => receiveSpecimen(db, LAB, made.id, { at: clock.toISOString(), problem: received[1] ?? 'None' }));
+      }
+    }
+    const { histology } = spec;
+    if (histology) {
+      const request = () => db.state.histology.find(r => r.source.id === booked.id);
+      const { at: written, reviewed, macro, micro, diagnosis, urgent = false } = histology;
+      step(written, () => { if (request()) reportHistology(db, PATHOLOGIST, request().id, { macro, micro, diagnosis, urgent }); });
+      step(reviewed, () => { if (request()) reviewHistology(db, surgeon, request().id); });
+    }
     const { note, recovery, cancel } = spec;
     if (note) {
       step(note.at, () => {
@@ -504,7 +548,8 @@ export function buildSeed(now) {
         recordOperationNote(db, surgeon, booked.id, {
           operationPerformed: spec.op, anaesthetistId: ANAES.id,
           times: { intoTheatre, anaesthesiaStart, knifeToSkin, closure, outOfTheatre },
-          findings: note.findings, implants: note.implants, specimens: !!note.specimens, specimenText: note.specimens,
+          // The specimens come from the log, where there is one.
+          findings: note.findings, implants: note.implants, specimens: logged().length > 0,
           bloodLoss: note.bloodLoss, complications: ['None'], additional,
         });
       });

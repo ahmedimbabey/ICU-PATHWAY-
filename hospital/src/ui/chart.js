@@ -16,6 +16,7 @@ import { renderIcuChart } from './chart-icu.js';
 import { renderBundles } from './chart-bundles.js';
 import { renderProcedures, procedureChips } from './procedures.js';
 import { renderSurgery, surgeryChips } from './surgery.js';
+import { histologyChips } from './histology.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
@@ -77,6 +78,7 @@ function header(ctx, p) {
     : el('span', { cls: 'muted', text: 'No known allergies' });
   const procedures = procedureChips(db, p, now);
   const surgery = surgeryChips(db, p, now);
+  const histology = histologyChips(db, p, now);
   return el('header', { cls: 'chart-header', attrs: { 'data-testid': 'chart-header' } },
     el('h1', { text: p.name }),
     el('div', { cls: 'facts' },
@@ -90,6 +92,7 @@ function header(ctx, p) {
     devices.length ? deviceChips(devices) : null,
     procedures.length ? el('div', { cls: 'chips', attrs: { 'data-testid': 'procedure-chips' } }, ...procedures) : null,
     surgery.length ? el('div', { cls: 'chips', attrs: { 'data-testid': 'surgery-chips' } }, ...surgery) : null,
+    histology.length ? el('div', { cls: 'chips', attrs: { 'data-testid': 'histology-chips' } }, ...histology) : null,
     p.dischargedAt ? null : news2Summary(latestNews2(db, p.id), now));
 }
 

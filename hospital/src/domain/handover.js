@@ -16,6 +16,7 @@ import { dischargePlanStatus } from './discharge-plan.js';
 import { proceduresFor, procedureStatus } from './procedures.js';
 import { procedureInfo } from '../data/procedures.js';
 import { casesFor, caseStatus, operationName, isInTheatre } from './theatre.js';
+import { histologyFor, histologyStatus, openProblem } from './histology.js';
 import { operationInfo, ADDITIONAL_CHOICES, ABANDONED_BEFORE_START } from '../data/theatre.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
@@ -131,6 +132,22 @@ function theatreBlock(db, patientId, shift) {
   return done.length || listed.length ? { done, listed } : null;
 }
 
+// The patient's histology as it stands now: requests with no report yet, and reports not yet reviewed, the
+// urgent findings apart; null when there is none of these.
+function histologyBlock(db, patientId) {
+  const block = { pending: [], review: [], urgent: [] };
+  for (const request of histologyFor(db, patientId)) {
+    const name = `${request.number} ${request.specimens.map(s => s.site).join(', ')}`;
+    if (!request.report) {
+      const problem = request.specimens.some(openProblem) && 'Specimen problem';
+      block.pending.push([name, histologyStatus(db, request, db.now()).label, problem].filter(Boolean).join(' · '));
+    } else if (!request.reviewed) {
+      block[request.report.urgent ? 'urgent' : 'review'].push(`${name} · ${request.report.diagnosis}`);
+    }
+  }
+  return Object.values(block).some(list => list.length) ? block : null;
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -147,6 +164,7 @@ function card(db, patient, shift, now) {
   const drug = orderId => db.state.orders.find(o => o.id === orderId)?.details.drug ?? 'Unknown drug';
   const procedures = procedureBlock(db, pid, shift);
   const theatre = theatreBlock(db, pid, shift);
+  const histology = histologyBlock(db, pid);
 
   return {
     patient: structuredClone(patient),
@@ -156,6 +174,7 @@ function card(db, patient, shift, now) {
     ...(currentStay(patient).unit === 'ward' ? { ward: wardBlock(db, patient, shift) } : {}),
     ...(procedures ? { procedures } : {}),
     ...(theatre ? { theatre } : {}),
+    ...(histology ? { histology } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

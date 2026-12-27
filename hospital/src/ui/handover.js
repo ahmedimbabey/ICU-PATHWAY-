@@ -45,7 +45,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values. Planned procedures and theatre lists show their current status.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values. Planned procedures, theatre lists and histology show their current status.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -161,6 +161,13 @@ function theatreField({ done, listed }, which) {
     listed.length ? list('Operations today and tomorrow', listed.map(c => `${day(c)}: ${title(c)} · ${c.label}`)) : null);
 }
 
+function histologyField({ pending, review, urgent }) {
+  return el('div', { cls: 'handover-histology' },
+    urgent.length ? list('Urgent histology findings', urgent) : null,
+    review.length ? list('Histology reported, awaiting review', review) : null,
+    pending.length ? list('Histology pending', pending) : null);
+}
+
 // The shift's note (or None), and on its own line any addendum signed since.
 function noteField(title, { note, addendum }) {
   return field(title,
@@ -188,6 +195,7 @@ function handoverCard(c, now, ended, concerns) {
     list('Pending orders and consults', c.pendingOrders),
     c.procedures ? proceduresField(c.procedures, which) : null,
     c.theatre ? theatreField(c.theatre, which) : null,
+    c.histology ? histologyField(c.histology) : null,
     list('Bundle items due or overdue', c.bundleItems.map(i => `${i.state}: ${i.item} (${i.bundle})`)),
     noteField(`Latest nursing note ${which}`, c.lastNotes.nursing),
     noteField(`Latest doctor note ${which}`, c.lastNotes.doctor),

@@ -1457,7 +1457,8 @@ export const STEPS = [
     await page.waitForFunction(() => window.__hospital.db.state.procedures.at(-1).status === 'done');
     const closed = page.locator('article[data-procedure]').filter({ hasText: 'Central venous catheter' });
     check(await closed.locator('.chip:text-is("Done")').count() === 1, 'card does not show Done');
-    check(await closed.locator('button').count() === 0, 'closed procedure has buttons');
+    // Specimens can still be logged for 2 hours after it; nothing else is left to do.
+    check((await closed.locator('button').allInnerTexts()).join() === 'Log specimen', 'closed procedure has other buttons');
     await page.goto(URL_ + `#/patient/${id}/bundles`);
     await page.waitForSelector('text=/CVC R IJ d\\d+/');
     // Recording a line or tube directly is labelled as such; other events are not.
@@ -1984,11 +1985,11 @@ export const STEPS = [
     const summary = page.locator('[data-testid="theatre-summary"]');
     const column = name => page.locator(`section[aria-label="${name}"]`);
     const field = (name, label) => column(name).locator(`.theatre-row [data-label="${label}"]`).allInnerTexts();
-    check(await summary.innerText() === '7 cases · 1 consent pending · 2 in theatre · 1 cancelled', `summary: ${await summary.innerText()}`);
+    check(await summary.innerText() === '8 cases · 1 consent pending · 2 in theatre · 1 cancelled', `summary: ${await summary.innerText()}`);
     const names = async name => (await field(name, 'Patient')).join();
-    check(await names('OR 1') === 'Rosalind Heskett,Nadia Fenton,Tobias Ancrum', `OR 1: ${await names('OR 1')}`);
+    check(await names('OR 1') === 'Rosalind Heskett,Nadia Fenton,Tobias Ancrum,Tobias Ancrum', `OR 1: ${await names('OR 1')}`);
     check(await names('OR 2') === 'Bertram Oakes,Maribel Tashe,Alaric Dunmore,Hollis Brandt', `OR 2: ${await names('OR 2')}`);
-    check((await field('OR 1', 'Start')).join() === '08:00,10:30,11:30', `OR 1 starts: ${await field('OR 1', 'Start')}`);
+    check((await field('OR 1', 'Start')).join() === '08:00,10:30,11:30,12:15', `OR 1 starts: ${await field('OR 1', 'Start')}`);
     check((await field('OR 2', 'Start')).join() === '08:00,09:00,11:30,—', `OR 2 starts: ${await field('OR 2', 'Start')}`);
     const row = name => page.locator(`.theatre-row:has-text("${name}")`);
     check((await row('Alaric Dunmore').locator('[data-testid="readiness"]').innerText()).replace(/\s+/g, ' ')
@@ -2005,6 +2006,7 @@ export const STEPS = [
     check(await page.evaluate(() => location.hash) === '#/theatres', 'typing a date navigated');
     await page.click('button:text-is("Go")');
     await page.waitForFunction(() => location.hash === '#/theatres/2031-01-05');
+    await page.locator('#app strong:has-text("2031")').waitFor(); // redrawn, or the next fill lands on the old box
     await picker.fill(today);
     await picker.press('Enter');
     await page.waitForFunction(d => location.hash === `#/theatres/${d}`, today);
@@ -2041,6 +2043,167 @@ export const STEPS = [
     await has('ward', 'Alaric Dunmore', 'Consent pending');
     await has('ward', 'Perdita Wexcombe', 'Consent needed after surgery');
     await has('er', 'Rosalind Heskett', 'ICU transfer needed');
+    await page.evaluate(() => window.__hospital.db.reset());
+    await signOut(page);
+  }],
+  ['frozen section during an operation', async ({ page }) => {
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await page.evaluate(() => window.__hospital.db.reset());
+    const chart = URL_ + `#/patient/${await idByName(page, 'Maribel Tashe')}/surgery`;
+    await signInAs(page, 'T8101');
+    await page.goto(chart);
+    const card = page.locator('[data-case]:has(h3:has-text("Laparotomy"))');
+    const block = card.locator('[data-block="specimens"]');
+    await block.locator('button:text-is("Log specimen")').click();
+    const form = block.locator('form[aria-label="Log specimen"]');
+    await form.getByLabel('Site').selectOption('Lymph node');
+    await form.getByLabel('Description').fill('Smoke node');
+    await form.getByLabel('Container').selectOption('Fresh');
+    await form.getByLabel('Frozen section — patient in theatre').check();
+    // Ticking redraws the screen, so it asks before throwing the half-filled form away.
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.dismiss(); });
+    await card.locator('[data-phase="signOut"] input').first().click();
+    check(asked === 'Discard the open form?', `dialog: ${asked}`);
+    await form.locator('button:text-is("Save specimen")').click();
+    await block.locator('tbody tr:has-text("Smoke node")').waitFor();
+    await page.locator('[data-testid="histology-chips"] >> text=Frozen section pending').waitFor();
+    await page.goto(URL_ + '#/theatres');
+    await page.locator('.theatre-row:has-text("Maribel Tashe") .chip:text-is("Frozen section pending")').waitFor();
+    await signOut(page);
+
+    await signInAs(page, 'H4101');
+    await page.waitForFunction(() => location.hash === '#/queue/histopathology');
+    await page.locator('#topbar a:text-is("Histopathology")[aria-current="page"]').waitFor();
+    check(await page.locator('#app h2').first().innerText().then(t => /frozen sections waiting/i.test(t)), 'frozen sections not first');
+    const waiting = page.locator('section[aria-label="Frozen sections waiting"] article:has-text("Smoke node")');
+    check(await waiting.evaluate(n => n.classList.contains('frozen-card')), 'frozen section not red');
+    check((await waiting.innerText()).match(/sent \d+ min ago/), 'no minutes since sent');
+    await waiting.getByLabel('Result', { exact: true }).selectOption('Margins clear');
+    await waiting.getByLabel('Surgeon told').selectOption('sur-1');
+    await waiting.locator('button:text-is("Record result")').click();
+    await waiting.waitFor({ state: 'detached' });
+    await signOut(page);
+
+    await signInAs(page, 'T8101');
+    await page.goto(chart);
+    const result = block.locator('.frozen-result:has-text("Margins clear")');
+    await result.waitFor();
+    check((await result.innerText()).includes('Told Dr. Orrin Vance'), 'surgeon told missing');
+    await signOut(page);
+  }],
+  ['routine specimen to report and review', async ({ page }) => {
+    const id = await idByName(page, 'Maribel Tashe');
+    const chart = URL_ + `#/patient/${id}/surgery`;
+    const card = page.locator('[data-case]:has(h3:has-text("Laparotomy"))');
+    const block = card.locator('[data-block="specimens"]');
+    const open = async loginId => {
+      if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+      await signInAs(page, loginId);
+      await page.goto(chart);
+      await block.waitFor();
+    };
+    await open('T8101');
+    await block.locator('button:text-is("Log specimen")').click();
+    await block.getByLabel('Site').selectOption('Appendix');
+    await block.getByLabel('Description').fill('Smoke appendix');
+    await block.locator('button:text-is("Save specimen")').click();
+    const row = block.locator('tbody tr:has-text("Smoke appendix")');
+    await row.waitFor();
+    const specimen = await page.evaluate(() => window.__hospital.db.state.specimens.at(-1));
+    const tick = card.locator('[data-phase="signOut"]').getByLabel('Specimens labelled');
+    await tick.click();
+    await card.locator('[data-phase="signOut"] p[role="alert"]').waitFor();
+    check(!(await tick.isChecked()), 'ticked with a specimen unlabelled');
+    for (const s of await block.locator('tbody tr').all()) {
+      const confirm = s.locator('button:text-is("Confirm labelled")');
+      if (await confirm.count()) await confirm.click();
+    }
+    await row.locator('.chip:text-is("Labelled ✓")').waitFor();
+
+    await row.locator('a:text-is("Print label")').click();
+    const label = page.locator('[data-testid="specimen-label"]');
+    await label.waitFor();
+    const text = await label.innerText();
+    for (const part of [specimen.label, 'Maribel Tashe', 'Appendix', 'Date of birth']) check(text.includes(part), `label lacks ${part}: ${text}`);
+    await page.goto(chart);
+    const boxes = card.locator('[data-phase="signOut"] input');
+    for (let i = 0; i < await boxes.count(); i++) await boxes.nth(i).check();
+    await card.locator('[data-phase="signOut"] p:has-text("Complete ")').waitFor();
+    check(await block.locator('button:text-is("Log specimen")').count() === 0, 'logging open after sign out');
+
+    // The note lists what was logged instead of asking for it.
+    await open('S7001');
+    await card.locator('button:text-is("Operation note")').click();
+    const note = page.locator('form[aria-label="Operation note"]');
+    await note.getByText(`Specimens (from the log):`).waitFor();
+    check((await note.innerText()).includes(specimen.label) && await note.getByLabel('Specimens taken').count() === 0, 'manual specimen fields shown');
+
+    await signOut(page);
+    await signInAs(page, 'L4001');
+    await page.click('#topbar a:text-is("Histopathology")');
+    const receive = page.locator(`section[aria-label="To receive"] article[data-specimen="${specimen.id}"]`);
+    await receive.locator('button:text-is("Receive")').click();
+    await receive.waitFor({ state: 'detached' });
+
+    await signOut(page);
+    await signInAs(page, 'H4101');
+    const request = page.locator(`section[aria-label="To report"] article[data-request="${specimen.requestId}"]`);
+    await request.locator('button:text-is("Report")').click();
+    const form = request.locator('form[aria-label="Histology report"]');
+    await form.getByLabel('Macroscopic description').fill('Smoke macro');
+    await form.getByLabel('Microscopic description').fill('Smoke micro');
+    await form.getByLabel('Diagnosis').fill('Smoke carcinoid');
+    await form.getByLabel('Urgent / unexpected finding').check();
+    page.once('dialog', d => d.accept());
+    await form.locator('button:text-is("Save report")').click();
+    await request.waitFor({ state: 'detached' });
+
+    await open('S7001');
+    const chips = page.locator('[data-testid="histology-chips"]');
+    await chips.locator('text=Urgent histology').waitFor();
+    await page.goto(URL_ + `#/patient/${id}/labs`);
+    await page.locator('.histology-card:has-text("Smoke carcinoid")').waitFor();
+    await open('N2001');
+    await page.goto(URL_ + '#/handover/icu');
+    await page.locator('article.handover-card:has-text("Maribel Tashe") .handover-histology:has-text("Smoke carcinoid")').waitFor();
+    await open('S7001');
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 800 });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'surgery tab with specimens scrolls sideways');
+    await page.setViewportSize(size);
+    await block.locator('button:text-is("Reviewed")').click();
+    await block.getByText('Reviewed:').waitFor();
+    check(await chips.locator('text=Urgent histology').count() === 0, 'urgent chip left after review');
+    await signOut(page);
+  }],
+  ['specimen from a bedside procedure', async ({ page }) => {
+    const id = await idByName(page, 'Lysandra Pell');
+    await page.evaluate(async patientId => {
+      const { db } = window.__hospital;
+      const { planProcedure, tickTimeout } = await import('/hospital/src/domain/procedures.js');
+      const { TIMEOUT_CHECKLIST } = await import('/hospital/src/data/procedures.js');
+      const doctor = db.state.staff.find(s => s.id === 'doc-1');
+      const p = planProcedure(db, doctor, patientId, { procedureId: 'iv_cannula', urgency: 'Elective', indication: 'Smoke urine' });
+      for (const item of TIMEOUT_CHECKLIST) tickTimeout(db, doctor, p.id, item.id, true);
+    }, id);
+    await signInAs(page, 'D1001');
+    await page.goto(URL_ + `#/patient/${id}/procedures`);
+    const card = page.locator('article[data-procedure]:has-text("Smoke urine")');
+    await card.locator('button:text-is("Log specimen")').click();
+    const log = card.locator('form[aria-label="Log specimen"]');
+    check(await log.getByLabel('Frozen section — patient in theatre').count() === 0, 'frozen section offered at the bedside');
+    await log.getByLabel('Site').selectOption('Other');
+    await log.getByLabel('Description').fill('Smoke urine sample');
+    await log.locator('button:text-is("Save specimen")').click();
+    await card.locator('[data-block="specimens"] tbody tr:has-text("Not sent")').waitFor();
+    await card.locator('button:text-is("Record done")').click();
+    const done = card.locator('form[aria-label="Record done"]');
+    await done.getByText('Specimens (from the log):').waitFor();
+    check(await done.getByLabel('Specimens sent').count() === 0, 'manual specimen fields shown');
+    await done.getByLabel('None', { exact: true }).check();
+    await done.locator('button:text-is("Save record")').click();
+    await card.locator('[data-block="specimens"] tbody tr:has-text("Sent")').waitFor();
     await page.evaluate(() => window.__hospital.db.reset());
     await signOut(page);
   }],

@@ -17,6 +17,7 @@ import { dischargePlanStatus } from '../domain/discharge-plan.js';
 import { procedureAlerts } from '../domain/procedures.js';
 import { caseConsentPending } from '../domain/theatre.js';
 import { surgeryChipList } from './surgery.js';
+import { histologyChipList } from './histology.js';
 import { obsText, escalationText, escalationFlag, riskChips, dischargeText } from './ward.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
@@ -119,7 +120,8 @@ function icuCells(db, patientId, now) {
 }
 
 const theatreAlerts = (db, p, now) => ({
-  chips: surgeryChipList(db, p, now).filter(c => c.board),
+  chips: [...surgeryChipList(db, p, now).filter(c => c.board),
+    ...histologyChipList(db, p, now).map(c => ({ ...c, board: c.text }))],
   consentPending: caseConsentPending(db, p, now),
 });
 

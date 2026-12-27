@@ -2,6 +2,7 @@
 // reorder a list here; everything else is done on the patient's Surgery tab.
 import { el, showError, fmtDayMonth } from './dom.js';
 import { statusChip, readinessChips } from './surgery.js';
+import { frozenPending } from './histology.js';
 import { can } from '../roles.js';
 import { THEATRES } from '../data/theatre.js';
 import { casesOn, caseStatus, listStartTimes, reorderCase, operationName, isInTheatre } from '../domain/theatre.js';
@@ -68,6 +69,7 @@ function caseRow(ctx, root, open, c, start) {
     field('Urgency', el('span', { cls: URGENCY_CLASS[c.urgency] ?? 'chip', text: c.urgency })),
     field('Surgeon', findStaff(db, c.surgeonId)?.name ?? '—'),
     field('Status', statusChip(label)),
+    frozenPending(db, c, db.now()) ? field('Histology', el('span', { cls: 'chip overdue', text: 'Frozen section pending' })) : null,
     c.cancelled ? null : field('Readiness', readinessChips(readiness)));
   if (can(actor.role, 'bookCase') && !c.cancelled && !signedIn(c) && !patient.dischargedAt) {
     row.append(moveButtons(ctx, root, open, c, patient.name));

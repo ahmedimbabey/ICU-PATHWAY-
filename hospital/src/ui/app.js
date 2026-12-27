@@ -12,6 +12,7 @@ import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
 import { handoverView, handoverPreviousView } from './handover.js';
 import { queueView } from './queues.js';
+import { histologyQueueView, specimenLabelView } from './histology.js';
 import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
 import { triageView } from './er.js';
@@ -19,9 +20,10 @@ import { consentPageView, consentPrintView } from './consent.js';
 import { theatresView } from './theatre.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
-const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
+const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult', pathologist: 'histopathology' };
+const OTHER_QUEUES = { lab: ['histopathology'] }; // linked beside the role's own queue
 const UNIT_SHORT = { er: 'ER', ward: 'Ward', icu: 'ICU', discharged: 'Discharged' };
-const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults' };
+const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults', histopathology: 'Histopathology' };
 const THEATRE_ROLES = ['surgeon', 'anaesthetist', 'theatre_nurse']; // start on the theatre lists
 
 const ctx = { db: null, actor: null, rerender: () => render() };
@@ -35,7 +37,9 @@ registerRoute('/unit/:unit', boardView);
 registerRoute('/patient/:id/:tab/:day', chartView); // day: the ICU chart's start date
 registerRoute('/patient/:id/:tab', chartView);
 registerRoute('/patient/:id', chartView);
+registerRoute('/queue/histopathology', histologyQueueView); // before the department queues, which would take it
 registerRoute('/queue/:dept', queueView);
+registerRoute('/specimen/:id/label', specimenLabelView);
 registerRoute('/handover/:unit', handoverView);
 registerRoute('/handover/:unit/previous', handoverPreviousView);
 registerRoute('/theatres', theatresView);
@@ -103,8 +107,9 @@ function topbar(path) {
   const theatres = link('/theatres', 'Theatres');
   if (path.startsWith('/theatres/')) theatres.setAttribute('aria-current', 'page');
   nav.append(theatres);
-  const q = QUEUE_BY_ROLE[actor.role];
-  if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
+  for (const q of [QUEUE_BY_ROLE[actor.role], ...(OTHER_QUEUES[actor.role] ?? [])]) {
+    if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
+  }
   if (can(actor.role, 'handover')) {
     const viewed = path.match(/^\/(?:unit|handover)\/(er|ward|icu)(?:\/|$)/)?.[1] ?? 'icu';
     const handover = link(`/handover/${viewed}`, 'Handover');

@@ -219,9 +219,22 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
   .banner{position:static;border-bottom:1px solid #000}
   #topbar,button,.btn,.tabs,.form input{display:none}
   .consent-print .card{border:0;padding:0}
+  .specimen-label .card{border:1px solid #000}
   .chip.ctas{background:#fff;color:#000;border-color:#000}
   .print-only{display:block}
   .screen-only,[data-not-saved]{display:none}
   article.handover-card{break-inside:avoid}
   .handover-card a{color:#000;text-decoration:none}
 }
+/* Histopathology. */
+.frozen-result{border:2px solid var(--accent);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:18px;overflow-wrap:anywhere}
+.frozen-result p{font-size:14px}
+.frozen-result.waiting,.frozen-card{border:2px solid var(--bad)}
+.frozen-card .frozen-wait{color:var(--bad)}
+.board.specimens td{padding:6px 8px;vertical-align:top;overflow-wrap:anywhere}
+.board.specimens td>div{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:0;min-height:0}
+@media (max-width:699px){.board.specimens td[data-label]::before{padding:0 0 2px}}
+.histology-report h5{margin:10px 0 4px;font-size:15px}
+.specimen-label .card{max-width:360px;overflow-wrap:anywhere}
+.specimen-label .card h1{margin:0 0 6px}
+.specimen-label .card p{margin:2px 0}

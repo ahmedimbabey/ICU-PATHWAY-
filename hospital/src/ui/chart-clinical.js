@@ -8,6 +8,7 @@ import { LAB_PANELS } from '../domain/catalog.js';
 import { lineChart } from './svgchart.js';
 import { news2 } from '../domain/news2.js';
 import { news2Chip } from './board.js';
+import { histologyResults } from './histology.js';
 
 export const VITAL_LABELS = { hr: 'HR', sbp: 'SBP', dbp: 'DBP', rr: 'RR', spo2: 'SpO₂', temp: 'Temp', gcs: 'GCS', pain: 'Pain', uo: 'UO (mL/h)' };
 const CHARTED = ['hr', 'sbp', 'rr', 'spo2'];
@@ -72,7 +73,13 @@ export function renderVitals(ctx, root, patient) {
     el('thead', {}, el('tr', {}, ...['Time', ...fields.map(f => VITAL_LABELS[f]), 'RASS', 'O₂', 'NEWS2', 'By'].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), tbody));
 }
 
+// The results tab: laboratory results, then any histopathology.
 export function renderLabs(ctx, root, patient) {
+  labResults(ctx, root, patient);
+  histologyResults(ctx, root, patient);
+}
+
+function labResults(ctx, root, patient) {
   const labs = ordersFor(ctx.db, patient.id, 'lab');
   const resulted = labs.filter(o => o.status === 'resulted');
   const pending = labs.filter(o => o.status === 'ordered');

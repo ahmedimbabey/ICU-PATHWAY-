@@ -1,8 +1,10 @@
 // Surgery tab: booking and, for each theatre case, consent, the pre-op checklist, the WHO checklist, the
 // operation note and recovery. Also the theatre chips of the chart header. The domain enforces every rule.
-import { el, showError, runAction, inputValue, fmtDate, fmtDayMonth, fmtDateTime, hhmm } from './dom.js';
+import { el, showError, runAction, mayRedraw, inputValue, fmtDate, fmtDayMonth, fmtDateTime, hhmm } from './dom.js';
 import { consentForm, caseEmergencyConsentForm, STATE_LABEL } from './consent.js';
 import { button, actionForm, reasonForm, consentHref } from './procedures.js';
+import { specimensBlock } from './histology.js';
+import { specimenFields } from '../domain/histology.js';
 import { can, isDoctor } from '../roles.js';
 import { SIDES } from '../data/procedures.js';
 import {
@@ -109,19 +111,12 @@ const localMinute = date => `${fmtDate(date)}T${hhmm(date)}`;
 // A blank number box is missing, not zero.
 const numberOf = box => (inputValue(box) === '' ? null : Number(box.value));
 
-// A button that runs `run`, showing any refusal in `box`.
-const act = (ctx, box, text, run, label) => button(text, () => runAction(ctx, box, run), label);
-
-// Forms that hold work which redrawing the screen would lose.
-const UNSAVED = ['Operation note', 'Take consent', 'Emergency consent'].map(t => `form[aria-label="${t}"]`).join(', ');
-const mayRedraw = () => !document.querySelector(UNSAVED) || window.confirm('Discard the open form?');
-
 // Controls that save as they are changed: the screen is redrawn, so put the keyboard back. `confirm` returning
 // false saves nothing; `undo` then puts the control back.
 function saveOnChange(ctx, box, control, run, { confirm = () => true, undo = () => { control.checked = false; } } = {}) {
   control.addEventListener('change', () => {
     if (!mayRedraw()) { undo(); return; }
-    if (!confirm()) { ctx.rerender(); return; }
+    if (!confirm()) { undo(); return; }
     runAction(ctx, box, () => {
       try { run(); } catch (err) { undo(); throw err; }
     });
@@ -230,6 +225,8 @@ function caseCard(ctx, patient, c) {
   card.append(consentBlock(ctx, patient, c, readiness, open));
   card.append(preopBlock(ctx, c, open));
   if (open || Object.values(c.who).some(p => Object.keys(p.ticks).length)) card.append(whoBlock(ctx, c, readiness, open));
+  const specimens = specimensBlock(ctx, patient, { kind: 'case', id: c.id });
+  if (specimens) card.append(specimens);
   if (c.note) card.append(noteBlock(ctx, c, open));
   if (c.recovery) card.append(recoveryRecord(c));
   if (open) card.append(...nextActions(ctx, patient, c));
@@ -385,8 +382,9 @@ function preopBlock(ctx, c, open) {
   }
   const doctor = can(actor.role, 'surgicalConsent') || can(actor.role, 'anaesthesiaConsent');
   if (open && doctor && c.urgency === 'Emergency' && !preop.completeAt && !preop.skipped) {
-    block.append(el('div', { cls: 'toolbar' }, act(ctx, block, 'Skip pre-op — emergency', () => {
-      if (window.confirm(`Skip the pre-op checklist for ${titleOf(c)}?`)) skipPreop(db, actor, c.id);
+    block.append(el('div', { cls: 'toolbar' }, button('Skip pre-op — emergency', () => {
+      if (!mayRedraw() || !window.confirm(`Skip the pre-op checklist for ${titleOf(c)}?`)) return;
+      runAction(ctx, block, () => skipPreop(db, actor, c.id));
     })));
   }
   return block;
@@ -493,6 +491,8 @@ function noteForm(ctx, c, close) {
   const implants = input('text');
   const specimens = selectOf(blankThen([['yes', 'Yes'], ['no', 'No']]));
   const specimenText = input('text');
+  // Logged specimens fill the note in, so they are shown, not asked for.
+  const fromLog = specimenFields(db.state, { kind: 'case', id: c.id });
   const bloodLoss = input('number', { min: '0', step: '1', inputmode: 'numeric' });
   const complications = OP_COMPLICATIONS.map(name => ({ name, box: checkbox() }));
   const complicationOther = input('text');
@@ -515,7 +515,7 @@ function noteForm(ctx, c, close) {
       findings: findings.value,
       details: details.value,
       implants: implants.value,
-      specimens: specimens.value ? specimens.value === 'yes' : null,
+      specimens: fromLog ? null : specimens.value ? specimens.value === 'yes' : null,
       specimenText: specimenText.value,
       bloodLoss: numberOf(bloodLoss),
       complications: chosen(complications),
@@ -535,7 +535,7 @@ function noteForm(ctx, c, close) {
   const lifeRows = el('div', { cls: 'form-row' }, row('Second doctor who agreed', second), row('Procedure done', procedureText));
   const findingRow = row('Finding', findingText);
   const sync = () => {
-    specimenRow.hidden = specimens.value !== 'yes';
+    specimenRow.hidden = !!fromLog || specimens.value !== 'yes';
     otherRow.hidden = !chosen(complications).includes('Other');
     covered.hidden = choice.value !== COVERED;
     lifeRows.hidden = choice.value !== LIFE_THREATENING;
@@ -548,7 +548,9 @@ function noteForm(ctx, c, close) {
     el('p', { text: `Surgeon: ${staffName(db, c.surgeonId)}` }),
     row('Assistant', assistant), row('Anaesthetist', anaesthetist), ...times.map(([, label, box]) => row(label, box)),
     row('Operation performed', performed), row('Findings', findings), row('Procedure details', details), row('Implants', implants),
-    row('Specimens taken', specimens), specimenRow, row('Estimated blood loss (ml)', bloodLoss),
+    ...(fromLog ? [el('p', { cls: 'note-text', text: `Specimens (from the log): ${fromLog.specimenText}` })]
+      : [row('Specimens taken', specimens), specimenRow]),
+    row('Estimated blood loss (ml)', bloodLoss),
     el('fieldset', { cls: 'checklist' }, el('legend', { text: 'Complications' }), ...complications.map(x => check(x.name, x.box))),
     otherRow, row('Post-op instructions', postOp),
     row('Additional procedure during the operation', choice), covered, lifeRows, findingRow, actions);
