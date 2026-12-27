@@ -51,7 +51,7 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges |
 | Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note; **Items used** on cases |
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
-| Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases |
+| Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases; logging supplies on a chart |
 | Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
 
 Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, and the pathologist on the Histopathology queue. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.

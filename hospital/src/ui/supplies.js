@@ -8,7 +8,7 @@ import { EQUIPMENT_TYPES } from '../data/equipment.js';
 import { logSupply, reverseSupplyUse, restock, stockLevels, storeFor, suppliesFor, suppliesForCase } from '../domain/supplies.js';
 import { assignEquipment, returnEquipment, reverseAssignment, assignmentsFor, freeItems } from '../domain/equipment.js';
 import { canReverse } from '../domain/reversal.js';
-import { getPatient } from '../domain/patients.js';
+import { getPatient, currentStay } from '../domain/patients.js';
 
 export const STOCK_ROLES = ['nurse', 'theatre_nurse', 'admin'];
 const CASE_ROLES = ['theatre_nurse', 'surgeon'];
@@ -50,7 +50,9 @@ export const act = (ctx, box, text, label, run) => button(text, () => {
 function logForm(ctx, patient, caseId, close) {
   // Read afresh each time: the patient may have been transferred since the form was opened.
   const source = () => {
-    const store = caseId === null ? storeFor(getPatient(ctx.db, patient.id)) : 'theatre';
+    const fresh = getPatient(ctx.db, patient.id);
+    if (caseId === null && (fresh.dischargedAt || !currentStay(fresh))) return ''; // logSupply gives the refusal
+    const store = caseId === null ? storeFor(fresh) : 'theatre';
     return `Taken from the ${STORES[store]}.`;
   };
   const from = el('p', { cls: 'muted', text: source() });
