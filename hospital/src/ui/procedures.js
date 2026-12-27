@@ -6,13 +6,15 @@ import { can } from '../roles.js';
 import { PROCEDURES, procedureInfo, URGENCY, ABANDON_REASONS, WITHDRAW_REASONS, COMPLICATIONS, SIDES, TIMEOUT_CHECKLIST } from '../data/procedures.js';
 import { DEVICES } from '../data/bundles.js';
 import {
-  planProcedure, linkConsent, linkableConsents, tickTimeout, recordDone, abandonProcedure, procedureStatus, proceduresFor,
+  planProcedure, linkConsent, linkableConsents, tickTimeout, recordDone, abandonProcedure, resetTimeout, procedureStatus, proceduresFor,
 } from '../domain/procedures.js';
 import { consentsFor, consentState, withdrawConsent } from '../domain/consent.js';
 import { listStaff, findStaff } from '../domain/staff.js';
 
 const PENDING = 'Consent pending';
 const LOCKED = 'Consent pending — time-out locked';
+const EXPIRED = 'Time-out expired — repeat it';
+const needsAttention = label => label === PENDING || label === EXPIRED;
 const isOpen = proc => proc.status === 'planned' || proc.status === 'timeout';
 const nameOf = x => procedureInfo(x.procedureId).name;
 const titleOf = x => `${nameOf(x)}${x.side ? ` — ${x.side}` : ''}`;
@@ -22,13 +24,13 @@ const consentHref = (c, end = '') => `#/consent/${encodeURIComponent(c.id)}${end
 export function procedureChipList(db, patient, now) {
   if (patient.dischargedAt) return [];
   const procedures = proceduresFor(db, patient.id);
-  const pending = procedures.filter(p => isOpen(p) && procedureStatus(db, p, now).label === PENDING)
-    .map(p => ({ text: `Procedure planned: ${nameOf(p)} · consent pending`, cls: 'review' }));
-  // An emergency consent serves only the procedure it was recorded from.
-  const spent = c => !!c.forProcedureRecord && !procedures.some(p => p.id === c.forProcedureRecord && isOpen(p));
-  const valid = consentsFor(db, patient.id).filter(c => consentState(db, c, now) === 'valid' && !spent(c))
+  const open = procedures.filter(isOpen).map(p => {
+    const { label } = procedureStatus(db, p, now);
+    return { text: `Procedure planned: ${nameOf(p)} · ${label.toLowerCase()}`, cls: needsAttention(label) ? 'review' : 'pending' };
+  });
+  const valid = consentsFor(db, patient.id).filter(c => consentState(db, c, now) === 'valid')
     .map(c => ({ text: `Consent valid: ${nameOf(c)}`, cls: 'state-done' }));
-  return [...pending, ...valid];
+  return [...open, ...valid];
 }
 
 export const procedureChips = (db, patient, now) =>
@@ -66,7 +68,7 @@ const button = (text, onClick, label) => el('button', { cls: 'btn small', text,
   attrs: { type: 'button', ...(label ? { 'aria-label': label } : {}) }, on: { click: onClick } });
 
 function cardShell(ctx, proc, status) {
-  const cls = status.label === PENDING ? 'review' : status.label === 'Done' ? 'state-done' : 'pending';
+  const cls = needsAttention(status.label) ? 'review' : status.label === 'Done' ? 'state-done' : 'pending';
   return el('article', { cls: 'card procedure-card', attrs: { 'data-procedure': proc.id, 'aria-label': titleOf(proc) } },
     el('h3', {}, titleOf(proc), ' ', el('span', { cls: `chip ${cls}`, text: status.label })));
 }
@@ -95,11 +97,11 @@ function openCard(ctx, patient, proc) {
   const show = node => slot.replaceChildren(node);
   const actions = el('div', { cls: 'toolbar' });
 
-  if (!status.gateOpen && status.needsConsent) {
+  if (status.label === PENDING) {
     if (can(actor.role, 'consent')) {
       actions.append(button('Take consent', () => show(consentForm(ctx, patient, {
         procedureId: proc.procedureId, side: proc.side, fixed: true, onCancel: close,
-        onSaved: consent => runAction(ctx, card, () => linkConsent(db, actor, proc.id, consent.id)),
+        onSaved: consent => linkNewConsent(ctx, proc.id, consent.id, close),
       }))));
     }
     const linkable = can(actor.role, 'procedure') ? linkableConsents(db, proc, db.now()) : [];
@@ -110,18 +112,31 @@ function openCard(ctx, patient, proc) {
   }
   if (can(actor.role, 'timeout')) card.append(checklist(ctx, proc, status));
   if (can(actor.role, 'procedure')) {
-    if (proc.status === 'timeout' && status.gateOpen) actions.append(button('Record done', () => show(doneForm(ctx, proc, close))));
+    // With an expired time-out, a procedure that started in time can still be recorded.
+    if (proc.status === 'timeout' && status.label !== PENDING) actions.append(button('Record done', () => show(doneForm(ctx, proc, close))));
     actions.append(button('Abandon', () => show(abandonForm(ctx, proc, close))));
   }
   card.append(actions, slot);
   return card;
 }
 
+// The consent is saved by now, so the form closes even if linking fails, lest a second Save sign another.
+function linkNewConsent(ctx, procId, consentId, close) {
+  close();
+  let failure = null;
+  try { linkConsent(ctx.db, ctx.actor, procId, consentId); } catch (err) { failure = err; }
+  ctx.rerender();
+  if (!failure) return;
+  const card = document.querySelector(`[data-procedure="${procId}"]`) ?? document.getElementById('app');
+  showError(card, failure).scrollIntoView({ block: 'nearest' });
+}
+
 function checklist(ctx, proc, status) {
   const { db, actor } = ctx;
   const complete = proc.status === 'timeout';
   const set = el('fieldset', { cls: 'checklist' }, el('legend', { text: 'Time-out' }));
-  if (!status.gateOpen) set.append(el('p', { cls: 'notice', text: LOCKED }));
+  if (status.label === PENDING) set.append(el('p', { cls: 'notice', text: LOCKED }));
+  else if (status.label === EXPIRED) set.append(el('p', { cls: 'notice', text: EXPIRED }));
   else if (complete) set.append(el('p', { cls: 'muted', text: `Completed ${fmtDateTime(proc.timeout.at)} by ${proc.timeout.by.name}` }));
   for (const item of TIMEOUT_CHECKLIST) {
     const tick = proc.timeout?.ticks[item.id];
@@ -135,6 +150,9 @@ function checklist(ctx, proc, status) {
       document.getElementById(box.id)?.focus(); // the screen was redrawn under the keyboard
     });
     set.append(el('label', { cls: 'check', attrs: tick ? { title: `${tick.by.name}, ${hhmm(tick.at)}` } : {} }, box, item.label));
+  }
+  if (status.label === EXPIRED) {
+    set.append(button('Repeat time-out', () => runAction(ctx, set, () => resetTimeout(db, actor, proc.id)), `Repeat time-out: ${titleOf(proc)}`));
   }
   return set;
 }

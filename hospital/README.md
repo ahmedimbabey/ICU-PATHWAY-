@@ -119,19 +119,19 @@ The **Procedures** tab of a chart holds the patient's procedure records and cons
 
 **Flow.** A procedure is **planned** (procedure, side and site where they apply, indication, urgency: Elective, Urgent or Emergency), then the **time-out** checklist is ticked, then it is recorded as **done** (operator, assistant, start and end, attempts, complications, specimens, technique) or **abandoned** with a reason from a list. A procedure that creates a line or tube also asks **Device in place**; answered yes, the line or tube event starts when the record is saved, timed at the end of the procedure, with its bundles and day count. If that event is already active the procedure is still saved and notes that the device was already recorded.
 
-**Consent** is signed on the screen by the patient or other consenter, a witness, an interpreter when one is used, and the doctor. Written consent needs a witness; for verbal consent only the doctor signs and a witness is optional. A patient with capacity who cannot sign is recorded as such, and the witness signature is then required. A signed consent is never edited: withdraw it and take a new one. It is valid for 30 days, for one procedure, on one side, in the current admission. **View** and **Print** show it on a page of its own.
+**Consent** is signed on the screen by the patient or other consenter, a witness, an interpreter when one is used, and the doctor. Written consent needs a witness; for verbal consent only the doctor signs and a witness is optional. A patient with capacity who cannot sign is recorded as such, and the witness signature is then required. A signed consent is never edited: withdraw it and take a new one. It is valid for 30 days, for one procedure, on one side, in the current admission. Abandoning a procedure as **Patient declined** or **Entered in error** also withdraws its linked, unused consent. **View** and **Print** show it on a page of its own.
 
 **Signatures are drawings stored in the browser. They are not legally verified electronic signatures:** there is no identity check, trusted timestamp or tamper protection.
 
-**The gate.** A procedure that needs consent cannot be timed out until a valid consent is linked to it, and cannot be recorded as done if that consent has since been withdrawn or has expired. The app refuses it, not only the screen. The time-out needs every item ticked, and a change of consent starts it again. A procedure that is not an emergency cannot start before its time-out.
+**The gate.** A procedure that needs consent cannot be timed out until a valid consent is linked to it, and cannot be recorded as done if that consent has since been withdrawn or has expired. The app refuses it, not only the screen. The time-out needs every item ticked, and a change of consent starts it again. A procedure that is not an emergency cannot start before its time-out, or more than 2 hours after it: the card then says **Time-out expired — repeat it** and offers **Repeat time-out**. One that started within the 2 hours can still be recorded later.
 
-**Emergency consent.** Only for a procedure planned as **Emergency**, and only from that procedure: a reason from a list, and the signatures of the signed-in doctor and a second doctor, who picks their name and signs on the same screen with no password. The sample second doctor is **D1002** (Dr. Juno Harrow). It does not expire before the procedure is done. An emergency procedure may have started before its time-out and consent, but both must be recorded before it can be saved as done.
+**Emergency consent.** Only for a procedure planned as **Emergency**, and only from that procedure: a reason from a list, and the signatures of the signed-in doctor and a second doctor, who picks their name and signs on the same screen with no password. The sample second doctor is **D1002** (Dr. Juno Harrow). It does not expire while the procedure is open and linked to it. An emergency procedure may have started before its time-out and consent, but both must be recorded before it can be saved as done.
 
 **Lines a patient arrives with.** Use **Record device already in place** on the **Bundles** tab for a line or tube that was in before the patient came to you. It records the event only, with no consent or procedure record. A procedure your team performs belongs on the Procedures tab.
 
 **Boards and handover.** Every unit board shows **Consent pending** (a planned procedure with no valid consent) and **Emergency procedure** (one done in the last 24 h) in Alerts. Handover cards list the procedures done in the shift, with complications, and those still planned, with their status. After discharge, planned procedures show **Not done — discharged** and can no longer be changed.
 
-The catalogue, its consent requirements, the risks, benefits and alternatives, the lists, the time-out checklist and the 30 days are placeholders in `src/data/procedures.js`.
+The catalogue, its consent requirements, the risks, benefits and alternatives, the lists, the time-out checklist, the 30 days and the 2 hours are placeholders in `src/data/procedures.js`.
 
 ## Shift handover
 
@@ -194,5 +194,6 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
 - Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 10 demo accounts and removes added ones.
+- The app is meant for one tab at a time. When another tab saves, this one reloads and redraws, losing anything typed but not saved; a change made on out-of-date data is refused (**Changed in another tab — reloaded**).
 - Bundle contents are drafts and placeholders. Not for clinical use.
 - The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.

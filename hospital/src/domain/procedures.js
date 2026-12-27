@@ -3,7 +3,7 @@
 import { assertCan } from '../roles.js';
 import { DEVICES } from '../data/bundles.js';
 import {
-  procedureInfo, EMERGENCY_REASONS, CONSENT_TYPES, URGENCY, ABANDON_REASONS, COMPLICATIONS, TIMEOUT_CHECKLIST,
+  procedureInfo, EMERGENCY_REASONS, CONSENT_TYPES, URGENCY, ABANDON_REASONS, COMPLICATIONS, TIMEOUT_CHECKLIST, TIMEOUT_VALID_HOURS,
 } from '../data/procedures.js';
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
@@ -12,10 +12,17 @@ import { addConsent, cleanSignature, consentState, consentSummary, sideFor, useC
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const TIMEOUT_EXPIRED = 'Time-out expired — repeat it';
+// The consent withdrawal that goes with an abandon reason; other reasons leave the consent as it is.
+const WITHDRAWN_ON_ABANDON = { 'Patient declined': 'Patient withdrew', 'Entered in error': 'Entered in error' };
 const EMERGENCY_CONSENT = CONSENT_TYPES[3];
 
 const text = value => String(value ?? '').trim();
 const who = actor => ({ name: actor.name, role: actor.role });
+// Whether `time` is too long after the completed time-out of a procedure that is not an emergency.
+const timeoutStale = (proc, time) => proc.status === 'timeout' && proc.urgency !== 'Emergency'
+  && time - Date.parse(proc.timeout.at) > TIMEOUT_VALID_HOURS * HOUR;
 const needsConsent = proc => procedureInfo(proc.procedureId).consent !== 'none';
 const isClosed = proc => proc.status === 'done' || proc.status === 'abandoned';
 const findConsent = (db, id) => db.state.consents.find(c => c.id === id);
@@ -122,6 +129,7 @@ export function recordEmergencyConsent(db, actor, procId, input) {
   const procedure = procedureInfo(proc.procedureId);
   if (procedure.consent === 'none') throw new Error('This procedure does not need consent');
   if (proc.urgency !== 'Emergency') throw new Error('Emergency consent is only for an emergency procedure');
+  if (proc.consentId && !gateProblem(db, proc, db.now())) throw new Error('A valid consent is already linked');
   const { reason, secondDoctorId } = input;
   if (!EMERGENCY_REASONS.includes(reason)) throw new Error('Unknown reason');
   const other = reason === 'Other' ? text(input.other) : null;
@@ -177,6 +185,17 @@ export function tickTimeout(db, actor, procId, itemId, ticked) {
   return recordById(db, procId);
 }
 
+// Starts an expired time-out again.
+export function resetTimeout(db, actor, procId) {
+  assertCan(actor, 'timeout');
+  const proc = openProcedure(db, procId);
+  if (!timeoutStale(proc, db.now().getTime())) throw new Error('Time-out has not expired');
+  const { name } = procedureInfo(proc.procedureId);
+  db.commit(actor, 'procedure-timeout-reset', proc.patientId, `Procedure time-out reset: ${name}`,
+    st => Object.assign(find(st, procId), { status: 'planned', timeout: null }));
+  return recordById(db, procId);
+}
+
 function timesFrom(db, proc, input) {
   const [start, end] = [Date.parse(input.startAt), Date.parse(input.endAt)];
   const now = db.now().getTime();
@@ -189,6 +208,7 @@ function timesFrom(db, proc, input) {
   // Times are entered to the minute, so the time-out counts from the start of its minute.
   const timedOut = Math.floor(Date.parse(proc.timeout.at) / MINUTE) * MINUTE;
   if (proc.urgency !== 'Emergency' && start < timedOut) throw new Error('Start cannot be before the time-out');
+  if (timeoutStale(proc, start)) throw new Error(TIMEOUT_EXPIRED);
   return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
 }
 
@@ -259,24 +279,33 @@ export function abandonProcedure(db, actor, procId, reason) {
   assertCan(actor, 'procedure');
   const proc = openProcedure(db, procId);
   if (!ABANDON_REASONS.includes(reason)) throw new Error('Unknown reason');
-  db.commit(actor, 'procedure-abandoned', proc.patientId, `Procedure abandoned: ${reason}`, st => {
-    Object.assign(find(st, procId), { status: 'abandoned', abandoned: { at: db.now().toISOString(), by: who(actor), reason } });
+  const withdrawal = WITHDRAWN_ON_ABANDON[reason];
+  db.commit(actor, 'procedure-abandoned', proc.patientId, `Procedure abandoned: ${reason}`, (st, afterLog) => {
+    const at = db.now().toISOString();
+    Object.assign(find(st, procId), { status: 'abandoned', abandoned: { at, by: who(actor), reason } });
+    const consent = st.consents.find(c => c.id === proc.consentId);
+    if (!withdrawal || !consent || consent.usedBy || consent.withdrawn) return;
+    consent.withdrawn = { at, by: who(actor), reason: withdrawal };
+    afterLog(() => db.log(actor, 'consent-withdrawn', proc.patientId, `Consent withdrawn: ${withdrawal}`));
   });
   return recordById(db, procId);
 }
 
 // `needsConsent` is what the catalogue asks; `consentState` is that of the linked consent; `gateOpen` says
-// whether the next step (time-out, or done) is allowed by consent and admission.
+// whether the next step (time-out, or done) is allowed by consent, admission and the age of the time-out.
 export function procedureStatus(db, proc, now) {
   const needs = needsConsent(proc);
   const consent = proc.consentId ? findConsent(db, proc.consentId) : null;
   const discharged = !!getPatient(db, proc.patientId).dischargedAt;
-  const gateOpen = !isClosed(proc) && !discharged && !gateProblem(db, proc, now);
+  const consented = !gateProblem(db, proc, now);
+  const stale = timeoutStale(proc, now.getTime());
+  const gateOpen = !isClosed(proc) && !discharged && consented && !stale;
   let label = proc.status === 'timeout' ? 'Time-out done' : 'Ready for time-out';
   if (proc.status === 'done') label = 'Done';
   else if (proc.status === 'abandoned') label = 'Abandoned';
   else if (discharged) label = 'Not done — discharged';
-  else if (!gateOpen) label = 'Consent pending';
+  else if (!consented) label = 'Consent pending';
+  else if (stale) label = TIMEOUT_EXPIRED;
   return { status: proc.status, needsConsent: needs, consentState: consent ? consentState(db, consent, now) : null, gateOpen, label };
 }
 

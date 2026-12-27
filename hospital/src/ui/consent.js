@@ -144,6 +144,8 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
   sideSelect.addEventListener('change', () => clearSigned(allPads));
   for (const box of Object.values(lists)) box.addEventListener('input', () => clearSigned(allPads));
   type.addEventListener('change', () => { typeChanged(); sync(); });
+  capacity.addEventListener('change', () => clearSigned(allPads));
+  language.addEventListener('input', () => clearSigned(allPads));
   // A drawing belongs to whoever was named when it was made.
   for (const [control, signer] of [[consenterName, consenterPad], [dmName, consenterPad], [dmRelationship, consenterPad],
     [witnessName, witnessPad], [interpreterName, interpreterPad]]) {
@@ -212,7 +214,9 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
   const secondPad = pad('second', 'Second doctor’s signature');
 
   const sync = () => { otherRow.hidden = reason.value !== 'Other'; };
-  reason.addEventListener('change', sync);
+  // Both doctors sign for the reason on the screen.
+  reason.addEventListener('change', () => { clearSigned([doctorPad, secondPad]); sync(); });
+  other.addEventListener('input', () => clearSigned([doctorPad, secondPad]));
   second.addEventListener('change', () => {
     // The drawing belongs to whoever was named when it was made.
     clearSigned([secondPad]);

@@ -153,10 +153,17 @@ export function withdrawConsent(db, actor, consentId, reason) {
   return recordById(db, consentId);
 }
 
-// 'valid' | 'withdrawn' | 'used' | 'discharged' | 'expired', the first that applies in that order.
+// 'valid' | 'withdrawn' | 'used' | 'discharged' | 'expired', the first that applies in that order. An
+// emergency consent serves only the procedure it was recorded from: once that is closed, or linked to another
+// consent, it is 'used' (the record is done) or 'expired'.
 export function consentState(db, consent, now) {
   if (consent.withdrawn) return 'withdrawn';
   if (consent.usedBy) return 'used';
+  if (consent.type === EMERGENCY) {
+    const record = db.state.procedures.find(p => p.id === consent.forProcedureRecord);
+    if (record?.status === 'done') return 'used';
+    if (record?.status === 'abandoned' || record?.consentId !== consent.id) return 'expired';
+  }
   const patient = getPatient(db, consent.patientId);
   if (patient.dischargedAt) return 'discharged';
   const signed = Date.parse(consent.signedAt);

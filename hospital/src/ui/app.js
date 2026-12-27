@@ -2,7 +2,7 @@
 // Routes: see ./routes.js. To add a screen later: import its view and call
 // registerRoute('/some/:param', view) in the "routes" block below (replacing the
 // placeholder entry of the same pattern). Views are (ctx, root, params) => void.
-import { createDb } from '../db.js';
+import { createDb, STORAGE_KEY } from '../db.js';
 import { buildSeed } from '../seed.js';
 import { STAFF, can } from '../roles.js';
 import { signIn, signOut, findStaff } from '../domain/staff.js';
@@ -155,6 +155,8 @@ async function boot() {
   ctx.db = createDb({ storage, now: () => new Date(), seed: buildSeed });
   window.__hospital = { db: ctx.db };
   window.addEventListener('hashchange', render);
+  // Another tab saved: show what it saved.
+  window.addEventListener('storage', e => { if (e.key === STORAGE_KEY && ctx.db.reload()) render(); });
   window.addEventListener('resize', banner);
   render();
 }

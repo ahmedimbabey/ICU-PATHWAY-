@@ -1598,6 +1598,82 @@ export const STEPS = [
     check(await drained.count() === 1, `done procedure not in ${earlier ? 'previous' : 'current'} shift handover`);
     await signOut(page);
   }],
+  ['take consent closes after signing; changed details clear pads; an expired time-out is repeated; another tab is picked up', async ({ page }) => {
+    await signInAs(page, 'D1001');
+    const id = await idByName(page, 'Lysandra Pell');
+    const card = await planOnTab(page, id, { procedureId: 'paracentesis' });
+    const procId = await card.getAttribute('data-procedure');
+    const domain = (fn, arg) => page.evaluate(fn, arg);
+    await card.locator('button:text-is("Take consent")').click();
+    const form = card.locator('form[aria-label="Take consent"]');
+    const pad = name => form.locator(`[data-pad="${name}"]`);
+    const ink = name => pad(name).locator('canvas').evaluate(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v));
+    const fill = async () => {
+      await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+      await form.getByLabel('Witness name').fill('Robin Cask');
+      for (const name of ['consenter', 'witness', 'doctor']) await draw(page, pad(name));
+    };
+    await fill();
+    await form.getByLabel('Patient has capacity to consent').selectOption('');
+    for (const name of ['consenter', 'witness', 'doctor']) check(!(await ink(name)), `capacity change left the ${name} pad`);
+    await form.getByLabel('Interpreter used').check();
+    await fill();
+    await form.getByLabel('Language').fill('Arabic');
+    for (const name of ['consenter', 'witness', 'doctor']) check(!(await ink(name)), `language change left the ${name} pad`);
+    await form.getByLabel('Interpreter used').uncheck();
+    await fill();
+    // The procedure closes under the open form, so the consent saves but cannot be linked.
+    await domain(async procId => {
+      const { db } = window.__hospital;
+      const { abandonProcedure } = await import('/hospital/src/domain/procedures.js');
+      abandonProcedure(db, db.state.staff.find(s => s.id === 'doc-1'), procId, 'No longer indicated');
+    }, procId);
+    const before = await page.evaluate(() => window.__hospital.db.state.consents.length);
+    await form.locator('button:text-is("Save consent")').click();
+    await card.locator('p.alert:has-text("Procedure is closed")').waitFor();
+    check(await page.locator('form[aria-label="Take consent"]').count() === 0, 'consent form still open');
+    check(await page.evaluate(() => window.__hospital.db.state.consents.length) === before + 1, 'consent not saved once');
+
+    const emergencyCard = await planOnTab(page, id, { procedureId: 'intubation', urgency: 'Emergency' });
+    await emergencyCard.locator('button:text-is("Emergency consent")').click();
+    const emergency = emergencyCard.locator('form[aria-label="Emergency consent"]');
+    const inked = () => emergency.locator('[data-pad] canvas').evaluateAll(list => list.filter(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v)).length);
+    const sign = async () => { for (const name of ['doctor', 'second']) await draw(page, emergency.locator(`[data-pad="${name}"]`)); };
+    await emergency.getByLabel('Reason', { exact: true }).selectOption('Other');
+    await sign();
+    await emergency.getByLabel('Describe the reason').fill('Airway');
+    check(await inked() === 0, 'other text change left a pad');
+    await sign();
+    await emergency.getByLabel('Reason', { exact: true }).selectOption('Life-threatening emergency');
+    check(await inked() === 0, 'reason change left a pad');
+
+    const line = await planOnTab(page, id, { procedureId: 'iv_cannula' });
+    await line.waitFor();
+    for (const box of await line.locator('fieldset input[type=checkbox]').all()) await box.check();
+    await line.locator('text=Time-out done').waitFor();
+    check(await line.locator('button:text-is("Repeat time-out")').count() === 0, 'repeat offered before expiry');
+    await domain(() => {
+      window.__hospital.db.state.procedures.at(-1).timeout.at = new Date(Date.now() - 3 * 3_600_000).toISOString();
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await line.locator('.chip:text-is("Time-out expired — repeat it")').waitFor();
+    await page.locator('[data-testid="chart-header"] >> text=Peripheral IV cannula · time-out expired — repeat it').waitFor();
+    await line.locator('button:text-is("Repeat time-out")').click();
+    await line.locator('.chip:text-is("Ready for time-out")').waitFor();
+    check(await line.locator('fieldset input:checked').count() === 0, 'ticks not cleared');
+
+    const other = await page.context().newPage();
+    await other.goto(URL_);
+    await other.waitForFunction(() => window.__hospital);
+    await other.evaluate(async id => {
+      const { db } = window.__hospital;
+      const { planProcedure } = await import('/hospital/src/domain/procedures.js');
+      planProcedure(db, db.state.staff.find(s => s.id === 'doc-1'), id, { procedureId: 'lumbar_puncture', urgency: 'Elective', indication: 'Other tab' });
+    }, id);
+    await page.locator('article[data-procedure]:has-text("Other tab")').waitFor();
+    await other.close();
+    await signOut(page);
+  }],
 ];
 
 async function main() {
@@ -1615,7 +1691,7 @@ async function main() {
     check(!spawnError, `could not start python3: ${spawnError?.message}`);
     check(await ping(), 'http server did not start');
     browser = await chromium.launch();
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage(); // a context, so that a step can open a second tab
     const pageErrors = [];
     page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(URL_);

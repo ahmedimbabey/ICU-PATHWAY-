@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'hospital-prototype:v1';
+export const STORAGE_KEY = 'hospital-prototype:v1';
 
 export const emptyState = () => ({ version: 4, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [] });
 
@@ -11,31 +11,46 @@ export function createDb({ storage, now, seed, rollback = true }) {
   let state;
   let saveError = null;
   let committing = false;
+  // The stored text this db last read or wrote: its revision. Anything else there was saved elsewhere, such
+  // as by another tab. (The text itself, as `seq` can come round again after a reset.)
+  let revision = null;
 
   const save = () => {
     if (!storage) { saveError = null; return; }
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const raw = JSON.stringify(state);
+      storage.setItem(STORAGE_KEY, raw);
+      revision = raw;
       saveError = null;
     } catch (e) {
       saveError = `Could not save: ${e?.message || e?.name || 'storage unavailable'}`;
     }
   };
 
-  const load = () => {
+  const read = () => {
     if (!storage) return null;
     try {
-      const raw = storage.getItem(STORAGE_KEY);
-      if (raw == null) return null;
+      return storage.getItem(STORAGE_KEY);
+    } catch (e) {
+      saveError = `Could not read storage: ${e?.message}`;
+      return null;
+    }
+  };
+
+  // The stored text as a state, or null if it is missing, damaged or from another version.
+  const parse = raw => {
+    if (raw == null) return null;
+    try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version === emptyState().version && isValid(parsed)) return parsed;
     } catch (e) {
-      if (!(e instanceof SyntaxError)) saveError = `Could not read storage: ${e?.message}`;
+      if (!(e instanceof SyntaxError)) throw e;
     }
     return null;
   };
 
-  state = load();
+  revision = read();
+  state = parse(revision);
   const loadError = saveError;
   if (!state) {
     state = seed(now());
@@ -47,6 +62,17 @@ export function createDb({ storage, now, seed, rollback = true }) {
     get state() { return state; },
     get saveError() { return saveError; },
     now,
+    // Takes up what was saved elsewhere since this db last read or wrote. True when the state changed; what
+    // cannot be read as a state is left to be overwritten by the next save.
+    reload() {
+      const raw = read();
+      if (raw === revision) return false;
+      const stored = parse(raw);
+      if (!stored) return false;
+      state = stored;
+      revision = raw;
+      return true;
+    },
     id(prefix) {
       state.seq += 1;
       return `${prefix}-${state.seq}`;
@@ -66,6 +92,8 @@ export function createDb({ storage, now, seed, rollback = true }) {
     // `mutate(draft, afterLog)`: what is passed to afterLog() runs once this action has been logged, still
     // inside the commit, so that its audit entries follow this one.
     commit(actor, action, patientId, summary, mutate) {
+      // The caller's checks ran against a state that is out of date: save nothing.
+      if (db.reload()) throw new Error('Changed in another tab — reloaded');
       const live = state;
       const draft = rollback ? structuredClone(live) : live;
       state = draft; // so db.id() inside mutate advances the draft's counter

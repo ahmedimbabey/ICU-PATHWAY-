@@ -231,7 +231,8 @@ test('valid until 30 days have passed', () => {
 
 test('an emergency consent does not expire', () => {
   const { db, pid } = setup();
-  const c = { ...signConsent(db, DOC, pid, written()), type: 'Emergency — consent not possible' };
+  const c = { ...signConsent(db, DOC, pid, written()), type: 'Emergency — consent not possible', forProcedureRecord: 'pr-e' };
+  db.state.procedures.push({ id: 'pr-e', status: 'planned', consentId: c.id });
   assert.equal(consentState(db, c, later(60 * DAY)), 'valid');
 });
 

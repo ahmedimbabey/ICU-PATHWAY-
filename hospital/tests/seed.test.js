@@ -317,3 +317,11 @@ test('seed has procedure data', () => {
     assert.ok(handoverFor(db, 'ward', now).patients.some(c => c.procedures?.planned.length));
   }
 });
+
+test('no nursing note speaks of a central line site before the line is in', () => {
+  const { patients, notes, events } = buildSeed(NOWS[0]);
+  const { id } = patients.find(p => p.name === 'Maribel Tashe');
+  const inserted = Date.parse(events.find(e => e.patientId === id && e.type === 'central_line').insertedAt);
+  const early = notes.filter(n => n.patientId === id && Date.parse(n.signedAt) < inserted && /line site/i.test(n.text));
+  assert.deepEqual(early, []);
+});

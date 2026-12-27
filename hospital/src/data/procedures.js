@@ -52,5 +52,7 @@ export const TIMEOUT_CHECKLIST = [
   { id: 'team', label: 'Team introduced' },
 ];
 
-// Placeholder.
+// Placeholders.
 export const CONSENT_VALID_DAYS = 30;
+// A completed time-out is good for this long; an emergency's does not expire.
+export const TIMEOUT_VALID_HOURS = 2;

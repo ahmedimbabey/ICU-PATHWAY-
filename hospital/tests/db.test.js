@@ -217,3 +217,60 @@ test('log() is refused outside a commit', () => {
   refused();
   assert.deepEqual(db.state.audit.map(a => a.summary), ['X', 'Ok']);
 });
+
+const STALE = { message: 'Changed in another tab — reloaded' };
+
+test('a stale db refuses to save, reloads, and keeps what the other one wrote', () => {
+  const storage = fakeStorage();
+  const a = createDb({ storage, now, seed });
+  const b = createDb({ storage, now, seed });
+  b.commit(actor, 'consent-withdrawn', 'p-1', 'Withdrawn', st => { st.consents.push({ id: 'c-b' }); });
+  const written = storage.data;
+  let ran = false;
+  assert.throws(() => a.commit(actor, 'note', 'p-1', 'Stale', () => { ran = true; }), STALE);
+  assert.equal(ran, false);
+  assert.equal(storage.data, written);
+  assert.deepEqual(a.state, JSON.parse(written));
+  a.commit(actor, 'note', 'p-1', 'Again', st => { st.notes.push({ id: 'n-a' }); });
+  const saved = JSON.parse(storage.data);
+  assert.deepEqual([saved.consents.length, saved.notes.length, saved.audit.map(x => x.summary)], [1, 1, ['Withdrawn', 'Again']]);
+});
+
+test('a reset in another tab is noticed even when the counter is the same', () => {
+  const storage = fakeStorage();
+  let n = 0;
+  const numbered = () => ({ ...seed(), staff: [{ id: `seed-${++n}` }] });
+  const a = createDb({ storage, now, seed: numbered });
+  const b = createDb({ storage, now, seed: numbered });
+  b.reset();
+  assert.throws(() => a.commit(actor, 'note', null, 's', () => {}), STALE);
+  assert.equal(a.state.staff[0].id, 'seed-2');
+});
+
+test('reload picks up another tab’s save, and says whether there was one', () => {
+  const storage = fakeStorage();
+  const a = createDb({ storage, now, seed });
+  const b = createDb({ storage, now, seed });
+  assert.equal(a.reload(), false);
+  b.commit(actor, 'note', null, 's', st => { st.notes.push({ id: 'n' }); });
+  assert.equal(a.reload(), true);
+  assert.equal(a.state.notes.length, 1);
+  assert.equal(a.reload(), false);
+  storage.data = null;
+  assert.equal(a.reload(), false);
+  storage.data = '{bad';
+  assert.equal(a.reload(), false);
+  assert.equal(a.state.notes.length, 1);
+});
+
+test('after a failed save the next commit still goes through', () => {
+  const storage = fakeStorage();
+  const db = createDb({ storage, now, seed });
+  const set = storage.setItem;
+  storage.setItem = () => { throw new Error('quota'); };
+  db.commit(actor, 'note', null, 'one', () => {});
+  assert.match(db.saveError, /quota/);
+  storage.setItem = set;
+  db.commit(actor, 'note', null, 'two', () => {});
+  assert.equal(JSON.parse(storage.data).audit.length, 2);
+});

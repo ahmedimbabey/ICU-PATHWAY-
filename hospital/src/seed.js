@@ -144,7 +144,7 @@ const ROWS = [
   { name: 'Maribel Tashe', sex: 'F', age: 58, h: 44, stays: ['icu ICU2'], dx: 'Severe sepsis, intra-abdominal source', pr: ['Diverticular disease'], al: ['Penicillin'],
     v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28], o2: true,
     adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line planned. Surgical plan agreed.',
-    prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
+    prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Abdomen soft, drain output recorded. Prepared for central line insertion.',
     // The central line is started by the seeded procedure record.
     ev: [['urinary_catheter', 35, [], 'Urethral']],
     icu: { rass: 0, urine: 90, intake: [['IV fluids', 60]], drain: 40 },

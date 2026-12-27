@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planProcedure, linkConsent, recordEmergencyConsent, tickTimeout, recordDone, abandonProcedure,
-  procedureStatus, proceduresFor,
+  procedureStatus, proceduresFor, resetTimeout,
 } from '../src/domain/procedures.js';
-import { signConsent, withdrawConsent, consentsFor } from '../src/domain/consent.js';
+import { signConsent, withdrawConsent, consentsFor, consentState } from '../src/domain/consent.js';
 import { startEvent } from '../src/domain/bundles.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { makeAccount } from '../src/domain/staff.js';
@@ -359,9 +359,9 @@ test('abandon: exact audit, closed afterwards, consent left unused', () => {
   unchanged(db, () => abandonProcedure(db, NURSE, proc.id, 'Patient declined'), 'Not permitted: nurse cannot procedure');
   unchanged(db, () => abandonProcedure(db, DOC, proc.id, 'Bored'), 'Unknown reason');
   unchanged(db, () => abandonProcedure(db, DOC, 'nope', 'Patient declined'), 'Unknown procedure record');
-  const r = abandonProcedure(db, DOC, proc.id, 'Patient declined');
-  assert.deepEqual([r.status, r.abandoned], ['abandoned', { at: iso(HOUR), by: { name: DOC.name, role: 'doctor' }, reason: 'Patient declined' }]);
-  assert.equal(db.state.audit.at(-1).summary, 'Procedure abandoned: Patient declined');
+  const r = abandonProcedure(db, DOC, proc.id, 'Unable to complete');
+  assert.deepEqual([r.status, r.abandoned], ['abandoned', { at: iso(HOUR), by: { name: DOC.name, role: 'doctor' }, reason: 'Unable to complete' }]);
+  assert.equal(db.state.audit.at(-1).summary, 'Procedure abandoned: Unable to complete');
   assert.equal(status(db, proc.id).label, 'Abandoned');
   assert.equal(consentsFor(db, pid)[0].usedBy, null);
   unchanged(db, () => linkConsent(db, DOC, proc.id, proc.consentId), 'Procedure is closed');
@@ -447,4 +447,109 @@ test('a commit that fails after the event is added changes nothing', () => {
   unchanged(db, () => recordDone(db, DOC, proc.id, outcome()), 'boom');
   assert.equal(eventsAtFailure, 1);
   assert.equal(db.state.events.length, 0);
+});
+
+const stateOf = (db, id, now = START) => consentState(db, db.state.consents.find(c => c.id === id), now);
+const EXPIRED = 'Time-out expired — repeat it';
+
+test("abandon 'Patient declined' or 'Entered in error' withdraws the linked consent in the same commit", () => {
+  for (const [reason, withdrawn] of [['Patient declined', 'Patient withdrew'], ['Entered in error', 'Entered in error']]) {
+    const { db, proc, consent } = ready();
+    const before = db.state.audit.length;
+    abandonProcedure(db, DOC, proc.id, reason);
+    assert.equal(stateOf(db, consent.id, at(HOUR)), 'withdrawn', reason);
+    assert.deepEqual(db.state.consents[0].withdrawn, { at: iso(HOUR), by: { name: DOC.name, role: 'doctor' }, reason: withdrawn });
+    assert.deepEqual(db.state.audit.slice(before).map(a => [a.action, a.summary]), [
+      ['procedure-abandoned', `Procedure abandoned: ${reason}`], ['consent-withdrawn', `Consent withdrawn: ${withdrawn}`]]);
+  }
+});
+
+test('abandon for any other reason leaves the consent valid', () => {
+  for (const reason of ['Unable to complete', 'No longer indicated', 'Patient deteriorated']) {
+    const { db, proc, consent } = ready();
+    const before = db.state.audit.length;
+    abandonProcedure(db, DOC, proc.id, reason);
+    assert.equal(stateOf(db, consent.id, at(HOUR)), 'valid', reason);
+    assert.equal(db.state.audit.length, before + 1);
+  }
+});
+
+test("abandon 'Patient declined' with a consent already withdrawn logs only the abandon", () => {
+  const { db, proc, consent } = ready();
+  withdrawConsent(db, DOC, consent.id, 'Procedure no longer indicated');
+  const before = db.state.audit.length;
+  abandonProcedure(db, DOC, proc.id, 'Patient declined');
+  assert.equal(db.state.audit.length, before + 1);
+  assert.equal(db.state.consents[0].withdrawn.reason, 'Procedure no longer indicated');
+});
+
+test('time-out is good for exactly 2 hours, then expires', () => {
+  const { db, proc, clock } = ready();
+  assert.deepEqual([status(db, proc.id, at(2 * HOUR)).label, status(db, proc.id, at(2 * HOUR)).gateOpen], ['Time-out done', true]);
+  const late = status(db, proc.id, at(2 * HOUR + MIN));
+  assert.deepEqual([late.label, late.gateOpen, late.status], [EXPIRED, false, 'timeout']);
+  clock(3 * HOUR);
+  unchanged(db, () => recordDone(db, DOC, proc.id, outcome({ startAt: iso(2 * HOUR + MIN), endAt: iso(3 * HOUR) })), EXPIRED);
+  // Started in time, recorded late.
+  assert.equal(recordDone(db, DOC, proc.id, outcome({ startAt: iso(2 * HOUR), endAt: iso(3 * HOUR) })).status, 'done');
+});
+
+test('repeat time-out: only once expired, clears the ticks, exact audit', () => {
+  const { db, proc, clock } = ready();
+  clock(2 * HOUR);
+  unchanged(db, () => resetTimeout(db, NURSE, proc.id), 'Time-out has not expired');
+  clock(2 * HOUR + MIN);
+  unchanged(db, () => resetTimeout(db, ADMIN, proc.id));
+  const reset = resetTimeout(db, NURSE, proc.id);
+  assert.deepEqual([reset.status, reset.timeout], ['planned', null]);
+  assert.equal(db.state.audit.at(-1).summary, 'Procedure time-out reset: Central venous catheter');
+  assert.equal(status(db, proc.id, at(2 * HOUR + MIN)).label, 'Ready for time-out');
+  tickAll(db, proc.id, DOC);
+  clock(3 * HOUR);
+  assert.equal(recordDone(db, DOC, proc.id, outcome({ startAt: iso(2 * HOUR + 2 * MIN), endAt: iso(3 * HOUR) })).status, 'done');
+});
+
+test('an emergency time-out does not expire', () => {
+  const { db, pid, clock } = setup();
+  const p = plan(db, pid, { urgency: 'Emergency' });
+  linkConsent(db, DOC, p.id, sign(db, pid).id);
+  tickAll(db, p.id);
+  clock(5 * HOUR);
+  assert.equal(status(db, p.id, at(5 * HOUR)).label, 'Time-out done');
+  unchanged(db, () => resetTimeout(db, NURSE, p.id), 'Time-out has not expired');
+  assert.equal(recordDone(db, DOC, p.id, outcome({ startAt: iso(4 * HOUR), endAt: iso(5 * HOUR) })).status, 'done');
+});
+
+test('an emergency consent is spent once its procedure closes or takes another consent', () => {
+  const { db, pid } = setup();
+  const linked = p => stored(db, p.id).consentId;
+  const planned = () => plan(db, pid, { urgency: 'Emergency' });
+  const open = planned();
+  emergency(db, open.id);
+  assert.equal(stateOf(db, linked(open)), 'valid');
+
+  const abandoned = planned();
+  emergency(db, abandoned.id);
+  abandonProcedure(db, DOC, abandoned.id, 'No longer indicated');
+  assert.equal(stateOf(db, linked(abandoned)), 'expired');
+  assert.equal(status(db, abandoned.id).consentState, 'expired');
+
+  const replaced = planned();
+  emergency(db, replaced.id);
+  const old = linked(replaced);
+  linkConsent(db, DOC, replaced.id, sign(db, pid).id);
+  assert.equal(stateOf(db, old), 'expired');
+  tickAll(db, replaced.id);
+  recordDone(db, DOC, replaced.id, outcome({ startAt: iso(0), endAt: iso(0), deviceInPlace: false }));
+  assert.equal(stateOf(db, old), 'used');
+});
+
+test('emergency consent is refused when a valid consent is already linked, and allowed once it is withdrawn', () => {
+  const { db, pid } = setup();
+  const p = plan(db, pid, { urgency: 'Emergency' });
+  emergency(db, p.id);
+  unchanged(db, () => emergency(db, p.id), 'A valid consent is already linked');
+  withdrawConsent(db, DOC, stored(db, p.id).consentId, 'Entered in error');
+  emergency(db, p.id);
+  assert.equal(db.state.consents.length, 2);
 });
