@@ -199,6 +199,11 @@ export function listStartTimes(cases) {
   });
 }
 
+// Signed in and not yet out of recovery. A patient who has left hospital is no longer in theatre.
+export function isInTheatre(db, c) {
+  return !c.cancelled && signedIn(c) && !c.recovery?.dischargedAt && !getPatient(db, c.patientId).dischargedAt;
+}
+
 // ---- consent ----
 
 export function requiredConsents(c) {

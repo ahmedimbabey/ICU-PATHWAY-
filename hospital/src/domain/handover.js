@@ -15,7 +15,7 @@ import { riskStatus } from './risk.js';
 import { dischargePlanStatus } from './discharge-plan.js';
 import { proceduresFor, procedureStatus } from './procedures.js';
 import { procedureInfo } from '../data/procedures.js';
-import { casesFor, caseStatus, operationName } from './theatre.js';
+import { casesFor, caseStatus, operationName, isInTheatre } from './theatre.js';
 import { operationInfo, ADDITIONAL_CHOICES, ABANDONED_BEFORE_START } from '../data/theatre.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
@@ -120,8 +120,7 @@ function theatreBlock(db, patientId, shift) {
   const done = all.filter(c => !c.cancelled && c.who.signOut.completeAt && inShift(finishedAt(c)))
     .sort((a, b) => Date.parse(finishedAt(a)) - Date.parse(finishedAt(b)))
     .map(doneOperation);
-  const inTheatre = c => !c.cancelled && c.who.signIn.completeAt && !c.recovery?.dischargedAt;
-  const listed = all.filter(c => c.date === today || c.date === tomorrow || inTheatre(c))
+  const listed = all.filter(c => c.date === today || c.date === tomorrow || isInTheatre(db, c))
     .sort((a, b) => a.date.localeCompare(b.date) || a.theatreId.localeCompare(b.theatreId) || a.position - b.position)
     .map(c => ({
       name: operationName(c),

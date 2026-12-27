@@ -4,12 +4,13 @@ import { el, showError, fmtDayMonth } from './dom.js';
 import { statusChip, readinessChips } from './surgery.js';
 import { can } from '../roles.js';
 import { THEATRES } from '../data/theatre.js';
-import { casesOn, caseStatus, listStartTimes, reorderCase, operationName } from '../domain/theatre.js';
+import { casesOn, caseStatus, listStartTimes, reorderCase, operationName, isInTheatre } from '../domain/theatre.js';
 import { findStaff } from '../domain/staff.js';
 import { getPatient } from '../domain/patients.js';
 import { dayKey, parseLocalDate } from '../time.js';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const FIRST_YEAR = 2000; // the date box ignores anything earlier
 const DIRECTIONS = { up: '▲', down: '▼' };
 const URGENCY_CLASS = { Emergency: 'chip overdue' };
 
@@ -20,10 +21,15 @@ function dayNav(day, now) {
   const link = (text, href) => el('a', { cls: 'btn small', text, attrs: { href } });
   const date = parseLocalDate(day);
   const picker = el('input', { attrs: { type: 'date', 'aria-label': 'Go to date', value: day } });
-  picker.addEventListener('change', () => { if (parseLocalDate(picker.value)) location.hash = hrefFor(picker.value); });
+  // Only on Go or Enter: the box reports a change at every key of a year being typed.
+  const go = el('form', { cls: 'go-date' }, picker, el('button', { cls: 'btn small', text: 'Go', attrs: { type: 'submit' } }));
+  go.addEventListener('submit', e => {
+    e.preventDefault();
+    if (parseLocalDate(picker.value)?.getFullYear() >= FIRST_YEAR) location.hash = hrefFor(picker.value);
+  });
   return el('div', { cls: 'toolbar' },
     el('strong', { text: `${WEEKDAYS[date.getDay()]} ${fmtDayMonth(date)} ${date.getFullYear()}${day === dayKey(now) ? ' · today' : ''}` }),
-    link('Previous day', hrefFor(dayKey(date, -1))), link('Today', '#/theatres'), link('Next day', hrefFor(dayKey(date, 1))), picker);
+    link('Previous day', hrefFor(dayKey(date, -1))), link('Today', '#/theatres'), link('Next day', hrefFor(dayKey(date, 1))), go);
 }
 
 // The ▲▼ of a case that can still be moved; one is disabled where there is nothing to swap with.
@@ -84,7 +90,7 @@ function theatreColumn(ctx, root, theatre, cases) {
 function summaryText(db, cases, now) {
   const labels = cases.map(c => caseStatus(db, c, now).label);
   const count = test => cases.filter(test).length;
-  const inTheatre = count((c, i) => !c.cancelled && signedIn(c) && !c.recovery?.dischargedAt && labels[i] !== 'Not done — discharged');
+  const inTheatre = count(c => isInTheatre(db, c));
   return `${cases.length} case${cases.length === 1 ? '' : 's'} · ${labels.filter(l => l === 'Consent pending').length} consent pending`
     + ` · ${inTheatre} in theatre · ${count(c => c.cancelled)} cancelled`;
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bookCase, moveCase, reorderCase, cancelCase, linkCaseConsent, linkableCaseConsents, recordCaseEmergencyConsent,
-  requiredConsents, answerPreop, setFastingTimes, skipPreop, tickWho, caseStatus, casesOn, casesFor, listStartTimes,
+  requiredConsents, answerPreop, setFastingTimes, skipPreop, tickWho, caseStatus, casesOn, casesFor, listStartTimes, isInTheatre,
 } from '../src/domain/theatre.js';
 import { signConsent, withdrawConsent, consentState, consentsFor } from '../src/domain/consent.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
@@ -760,4 +760,23 @@ test('a blank estimated length is refused, not replaced by the catalogue value',
   const s = setup();
   assert.throws(() => book(s, { minutes: null }), /Minutes must be a whole number/);
   assert.equal(s.db.state.cases.length, 0);
+});
+
+test('isInTheatre: from sign in to discharge from recovery, never once cancelled or the patient has left', () => {
+  const s = setup();
+  const c = book(s);
+  const inTheatre = () => isInTheatre(s.db, get(s, c));
+  assert.equal(inTheatre(), false, 'booked');
+  get(s, c).who.signIn.completeAt = START.toISOString();
+  assert.equal(inTheatre(), true, 'signed in');
+  get(s, c).recovery = { arrivedAt: START.toISOString(), dischargedAt: null };
+  assert.equal(inTheatre(), true, 'in recovery');
+  get(s, c).recovery.dischargedAt = START.toISOString();
+  assert.equal(inTheatre(), false, 'out of recovery');
+  get(s, c).recovery = null;
+  get(s, c).cancelled = { at: START.toISOString() };
+  assert.equal(inTheatre(), false, 'cancelled');
+  get(s, c).cancelled = null;
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.equal(inTheatre(), false, 'patient discharged');
 });

@@ -357,6 +357,16 @@ test('seed has theatre data', () => {
     assert.deepEqual([emergency.note.additional.choice, emergency.note.additional.items], ['Covered by consent', ['Bowel resection']]);
     assert.ok(named('Rosalind Heskett').er, 'came through the ER');
 
+    // Each chart fits its operation: written up before it, and after it.
+    for (const [name, before, after] of [['Nadia Fenton', /listed for laparoscopic appendicectomy/, /wounds clean/],
+      ['Rosalind Heskett', /ischaemic small bowel/, /after small bowel resection/]]) {
+      const [c] = casesFor(db, named(name).id);
+      const notes = db.state.notes.filter(n => n.patientId === named(name).id);
+      assert.ok(notes.some(n => before.test(n.text) && n.signedAt <= c.who.signIn.completeAt), `${name}: nothing before theatre`);
+      assert.ok(notes.some(n => after.test(n.text) && n.signedAt >= c.note.times.outOfTheatre), `${name}: nothing after theatre`);
+      assert.ok(Date.parse(named(name).admittedAt) <= Date.parse(c.bookedAt), `${name}: booked before admission`);
+    }
+
     const after = db.state.cases.filter(c => caseFlags(db, c, now).consentAfterSurgery);
     assert.deepEqual(after.map(c => [patient(c.patientId).name, c.date, c.note.additional.choice]),
       [['Perdita Wexcombe', day(-1), 'Not done — needs consent after waking']]);

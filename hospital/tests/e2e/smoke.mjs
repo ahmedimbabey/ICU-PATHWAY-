@@ -1996,6 +1996,19 @@ export const STEPS = [
     check(await row('Rosalind Heskett').locator('.chip.overdue:text-is("Emergency")').count() === 1, 'emergency not red');
     check(await row('Hollis Brandt').evaluate(n => n.classList.contains('cancelled')), 'cancelled row not struck through');
 
+    // The date box navigates on Go or Enter only, and not to a half-typed year.
+    const picker = page.getByLabel('Go to date');
+    const today = await picker.inputValue();
+    await picker.fill('0002-12-01');
+    await picker.press('Enter');
+    await picker.fill('2031-01-05');
+    check(await page.evaluate(() => location.hash) === '#/theatres', 'typing a date navigated');
+    await page.click('button:text-is("Go")');
+    await page.waitForFunction(() => location.hash === '#/theatres/2031-01-05');
+    await picker.fill(today);
+    await picker.press('Enter');
+    await page.waitForFunction(d => location.hash === `#/theatres/${d}`, today);
+
     await page.click('a:text-is("Next day")');
     await summary.getByText('2 cases ·').waitFor();
     check(await names('OR 1') === 'Hollis Brandt,Orin Vexley', `tomorrow: ${await names('OR 1')}`);

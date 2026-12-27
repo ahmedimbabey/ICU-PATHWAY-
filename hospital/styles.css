@@ -181,6 +181,7 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 .theatre-row .chip{white-space:normal}
 .theatre-row.cancelled>[data-label]{text-decoration:line-through;color:var(--muted)}
 .theatre-row button:disabled{opacity:.4;cursor:default}
+.go-date{display:flex;gap:8px}
 .toolbar input[type=date]{font:inherit;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
 @media (max-width:699px){
   .theatre-row{display:block}

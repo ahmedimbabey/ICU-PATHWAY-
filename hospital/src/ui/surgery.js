@@ -12,7 +12,7 @@ import {
 } from '../data/theatre.js';
 import {
   bookCase, moveCase, cancelCase, linkCaseConsent, linkableCaseConsents, requiredConsents, answerPreop, setFastingTimes,
-  skipPreop, preopMustBeYes, tickWho, casesFor, caseStatus, operationName,
+  skipPreop, preopMustBeYes, tickWho, casesFor, caseStatus, operationName, isInTheatre,
 } from '../domain/theatre.js';
 import {
   recordOperationNote, addNoteAddendum, recordDiscussedAfterSurgery, consentedAdditional, arriveRecovery, scoreAldrete,
@@ -64,7 +64,7 @@ export function surgeryChipList(db, patient, now) {
     });
   }
   const flag = (text, cls) => chips.push({ text, board: text, cls });
-  if (cases.some(c => signedIn(c) && !over(c))) flag('In theatre', 'pending');
+  if (cases.some(c => isInTheatre(db, c))) flag('In theatre', 'pending');
   const flags = cases.map(c => caseFlags(db, c, now));
   if (flags.some(f => f.consentAfterSurgery)) flag('Consent needed after surgery', 'review');
   if (flags.some(f => f.icuTransferNeeded)) flag('ICU transfer needed', 'review');

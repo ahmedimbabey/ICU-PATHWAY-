@@ -54,17 +54,19 @@ const inf = (m, drug, dose, ind, start, rates) => med(m, drug, dose, 'IV', 'cont
 // stays: 'unit bed' then 'unit bed hoursAfterPreviousMove'. h = hours after the timeline start, ago = minutes before now.
 // v = [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]; o2 = vitals are taken on oxygen.
 // ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]], device site].
+// later = [[minutes before now, text]]: further doctor's progress notes.
 // er = the visit of a patient admitted through the ER: arrival mode, complaint, CTAS level, suspected infection,
 // seen (minutes after arrival) and decision [kind, minutes after arrival].
 // longStay: days before now that the patient was admitted; the rest of their charting is as for anyone else.
 // Current ICU patients also have: icu = { rass, urine (mL/h), intake [[category, mL/h]], drain (mL every 4 h),
 // vent [[hours before now (null = start of the chart), mode, fio2, peep, vt, rate, ps]] }.
 const ROWS = [
-  { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, urinary source', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
+  { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, ischaemic small bowel, after emergency laparotomy', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
     er: { mode: 'Ambulance', complaint: 'Fever', level: 2, infection: true, seen: 12, decision: ['icu', 210] },
     v: [118, 86, 50, 24, 93, 38.9, 15, 3, null], o2: true,
     adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
-    prog: 'Responding partially to fluids. Awaiting lactate trend and ID advice on antibiotics.', nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
+    prog: 'Abdomen now rigid and lactate rising. CT shows ischaemic small bowel. For emergency laparotomy; too confused to consent.',
+    later: [[80, 'Back from theatre after small bowel resection. Remains confused, awaiting ICU bed.']], nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
     ev: [['sepsis', 10, [[0, 15], [1, 30], [2, 50], [3, 75]]]],
     ord: [lab(8, 'LACTATE', { lac: 4.1 }, { u: 'stat' }), lab(8, 'CBC', { hb: 11.2, wbc: 18.2, plt: 210 }), lab(8, 'BMP', { na: 133, k: 4.6, cr: 148, urea: 11.2, glu: 12.4 }),
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Sepsis', { n: 1, ev: 24 }),
@@ -126,10 +128,11 @@ const ROWS = [
     adm: 'Increased breathlessness and purulent sputum for 3 days. Nebulisers, steroids and antibiotics started.',
     prog: 'Wheeze settling after an episode of tachycardia. Continue treatment.', nn: 'Using inhalers with a spacer. Sputum sample sent.',
     ord: [lab(20, 'CBC', { hb: 14.2, wbc: 11.9, plt: 250 }), med(40, 'Prednisolone', '30 mg', 'PO', 'daily', 'COPD', { n: 2, ev: 24 })] },
-  { name: 'Nadia Fenton', sex: 'F', age: 37, h: 60, stays: ['ward W7'], dx: 'Appendicitis, after laparoscopic appendicectomy', pr: [], al: [],
+  { name: 'Nadia Fenton', sex: 'F', age: 37, h: 84, stays: ['ward W7'], dx: 'Acute appendicitis', pr: [], al: [],
     v: [82, 118, 74, 16, 98, 36.7, 15, 1, null],
-    adm: 'Right iliac fossa pain for 1 day. Appendicectomy performed, admitted for recovery.',
-    prog: 'Eating and drinking, wounds clean. Home today.', nn: 'Walking freely. Discharge advice given.',
+    adm: 'Right iliac fossa pain for 1 day. Acute appendicitis, listed for laparoscopic appendicectomy.',
+    prog: 'Nil by mouth, fluids running. Awaiting theatre.', nn: 'Kept nil by mouth. Theatre preparation explained.',
+    later: [[200, 'After appendicectomy: eating and drinking, wounds clean. Home today.']],
     ord: [lab(20, 'CBC', { hb: 13.0, wbc: 10.2, plt: 300 })] },
   { name: 'Bertram Oakes', sex: 'M', age: 74, h: 50, stays: ['ward W8'], dx: 'Urinary tract infection with confusion, resolved', pr: ['Benign prostatic hyperplasia'], al: [],
     v: [92, 124, 72, 18, 96, 36.8, 15, 0, null],
@@ -232,7 +235,7 @@ const SEED_PROCEDURES = {
     consent: { at: 24 }, timeout: 28, done: [32, 42, 45] }],
   'Perdita Wexcombe': [{ id: 'chest_drain', plan: [170, 'Urgent', 'Right', null, 'Parapneumonic effusion'],
     consent: { at: 160 }, timeout: 100, done: [95, 75, 70], complications: ['Pneumothorax'], specimens: 'Pleural fluid: culture and cytology' }],
-  'Rosalind Heskett': [{ id: 'lumbar_puncture', plan: [55, 'Urgent', null, null, 'Confusion with fever: exclude meningitis'] }],
+  'Rosalind Heskett': [{ id: 'lumbar_puncture', plan: [55, 'Urgent', null, null, 'Confusion persisting after laparotomy: exclude meningitis'] }],
   'Hollis Brandt': [{ id: 'thoracentesis', plan: [200, 'Elective', 'Right', null, 'Persistent pleural effusion'], consent: { at: 190 } }],
   'Alaric Dunmore': [{ id: 'urinary_catheter', plan: [400, 'Elective', null, null, 'Strict urine output'],
     abandon: [380, ABANDON_REASONS[0]] }],
@@ -550,6 +553,8 @@ export function buildSeed(now) {
     sched(admitted + 15 * MIN, () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
     sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
+    // later: doctor's progress notes, in minutes before now.
+    for (const [ago, text] of s.later ?? []) sched(nowMs - ago * MIN, () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text }));
     const ward = WARD[s.name];
     // ICU charting is hourly, from the start of the previous ICU day (or an hour after arrival, if later);
     // before that, and on other units, vitals are four-hourly.
