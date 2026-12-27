@@ -278,12 +278,55 @@ test('every mismatched consent is refused for linking', () => {
   for (const [slot, id, message] of cases) refused(s, () => link(s, c, slot, id), message);
 });
 
-test('linking is refused once sign in has started', () => {
+test('linking before sign in is complete clears the sign-in ticks; after it, linking is refused', () => {
   const s = setup();
   const c = ready(s);
   const again = surgical(s);
   signInFirst(s, c);
-  refused(s, () => link(s, c, 'surgical', again), 'Sign in has started');
+  link(s, c, 'surgical', again);
+  assert.deepEqual(get(s, c).who.signIn, { ticks: {}, completeAt: null });
+  const spare = surgical(s);
+  phase(s, c, 'signIn');
+  refused(s, () => link(s, c, 'surgical', spare), 'Case is already signed in');
+});
+
+test('consent withdrawn mid sign in: relink, the ticks clear and sign in is done again', () => {
+  const s = setup();
+  const c = ready(s);
+  signInFirst(s, c);
+  withdrawConsent(s.db, DOC, c.consents.surgical, 'Patient withdrew');
+  refused(s, () => tickWho(s.db, ANAES, c.id, 'signIn', 'site_marked'), 'Surgical consent is invalid');
+  link(s, c, 'surgical', surgical(s));
+  assert.deepEqual(get(s, c).who.signIn.ticks, {});
+  phase(s, c, 'signIn');
+  assert.equal(status(s, c).label, 'Signed in');
+});
+
+test('emergency consent is recordable mid sign in and clears the ticks, but not after it', () => {
+  const s = setup();
+  const c = ready(s, { urgency: 'Emergency' });
+  signInFirst(s, c);
+  withdrawConsent(s.db, DOC, c.consents.surgical, 'Patient withdrew');
+  recordCaseEmergencyConsent(s.db, SURGEON, c.id, emergencyInput());
+  assert.deepEqual(get(s, c).who.signIn.ticks, {});
+  phase(s, c, 'signIn');
+  refused(s, () => recordCaseEmergencyConsent(s.db, SURGEON, c.id, emergencyInput()), 'Case is already signed in');
+});
+
+test('one consent cannot sign in two cases', () => {
+  const s = setup();
+  const a = ready(s);
+  const b = book(s);
+  for (const [slot, id] of Object.entries(a.consents)) if (id) link(s, b, slot, id);
+  preop(s, b);
+  const c = book(s);
+  phase(s, a, 'signIn');
+  assert.equal(status(s, b).readiness.surgical, 'invalid');
+  assert.equal(status(s, b).readiness.anaesthesia, 'invalid');
+  refused(s, () => signInFirst(s, b), 'Surgical consent is invalid');
+  refused(s, () => link(s, c, 'surgical', a.consents.surgical), 'Consent is in use by another case');
+  assert.deepEqual(linkableCaseConsents(s.db, get(s, c), 'surgical', s.db.now()), []);
+  assert.equal(status(s, a).readiness.surgical, 'ok');
 });
 
 // ---- pre-op ----
@@ -562,14 +605,17 @@ test('sign out marks every linked consent used by the case', () => {
   assert.deepEqual(status(s, c).readiness, { surgical: 'ok', anaesthesia: 'ok', blood: 'ok', preop: 'ok' });
 });
 
-test('abandoned before start: sign out leaves the surgical consent unused', () => {
+test('abandoned before start: sign out marks only the anaesthesia consent used', () => {
   const s = setup();
-  const c = ready(s);
+  const c = ready(s, { bloodLikely: true });
   phase(s, c, 'signIn');
   phase(s, c, 'timeOut');
   get(s, c).note = { operationPerformed: 'Abandoned before start' };
   phase(s, c, 'signOut');
-  assert.deepEqual(consentsFor(s.db, s.pid).map(x => x.usedBy), [null, c.id]);
+  assert.deepEqual(consentsFor(s.db, s.pid).map(x => x.usedBy), [null, c.id, null]);
+  assert.deepEqual(status(s, c).readiness, { surgical: 'ok', anaesthesia: 'ok', blood: 'ok', preop: 'ok' });
+  s.setNow(later(31 * DAY));
+  assert.deepEqual(status(s, c).readiness, { surgical: 'ok', anaesthesia: 'ok', blood: 'ok', preop: 'ok' });
 });
 
 for (const [reason, withdrawal] of [['Patient declined', 'Patient withdrew'], ['Entered in error', 'Entered in error']]) {
@@ -587,6 +633,60 @@ for (const [reason, withdrawal] of [['Patient declined', 'Patient withdrew'], ['
     assert.deepEqual(get(s, c).cancelled, { at: START.toISOString(), by: { name: SURGEON.name, role: 'surgeon' }, reason });
   });
 }
+
+test('cancelling keeps a consent that another open case links', () => {
+  const s = setup();
+  const a = book(s, { bloodLikely: true });
+  consentAll(s, a);
+  const b = book(s, { bloodLikely: true });
+  link(s, b, 'surgical', get(s, a).consents.surgical);
+  link(s, b, 'blood', get(s, a).consents.blood);
+  cancelCase(s.db, SURGEON, a.id, 'Entered in error');
+  const withdrawn = () => consentsFor(s.db, s.pid).map(x => !!x.withdrawn);
+  assert.deepEqual(withdrawn(), [false, true, false]);
+  cancelCase(s.db, SURGEON, b.id, 'Entered in error');
+  assert.deepEqual(withdrawn(), [true, true, true]);
+});
+
+test('a finished or cancelled case does not protect a consent from withdrawal', () => {
+  const s = setup();
+  const a = book(s);
+  consentAll(s, a);
+  const { surgical: id } = get(s, a).consents;
+  const done = book(s);
+  link(s, done, 'surgical', id);
+  get(s, done).who.signOut.completeAt = START.toISOString();
+  const gone = book(s);
+  link(s, gone, 'surgical', id);
+  cancelCase(s.db, SURGEON, gone.id, 'Patient unfit');
+  cancelCase(s.db, SURGEON, a.id, 'Patient declined');
+  assert.ok(consentsFor(s.db, s.pid)[0].withdrawn);
+});
+
+test('an emergency consent linked by another open case is kept', () => {
+  const s = setup();
+  const e = book(s, { urgency: 'Emergency' });
+  recordCaseEmergencyConsent(s.db, SURGEON, e.id, emergencyInput());
+  const b = book(s);
+  get(s, b).emergencyConsentId = get(s, e).emergencyConsentId;
+  cancelCase(s.db, SURGEON, b.id, 'Entered in error');
+  assert.equal(consentsFor(s.db, s.pid)[0].withdrawn, null);
+});
+
+test('moving to another date resets pre-op and sign-in ticks; to another theatre only the ticks', () => {
+  const s = setup();
+  const c = ready(s);
+  signInFirst(s, c);
+  const before = structuredClone(get(s, c).preop);
+  moveCase(s.db, SURGEON, c.id, { theatreId: 'or2', date: TODAY });
+  assert.deepEqual(get(s, c).preop, before);
+  assert.deepEqual(get(s, c).who.signIn, { ticks: {}, completeAt: null });
+  signInFirst(s, c);
+  moveCase(s.db, SURGEON, c.id, { theatreId: 'or2', date: TOMORROW });
+  assert.deepEqual(get(s, c).preop, { answers: {}, lastFood: null, lastFluid: null, completeAt: null, skipped: null });
+  assert.deepEqual(get(s, c).who.signIn, { ticks: {}, completeAt: null });
+  assert.equal(status(s, c).label, 'Pre-op pending');
+});
 
 test('other cancel reasons leave the consents; a cancelled emergency consent expires', () => {
   const s = setup();

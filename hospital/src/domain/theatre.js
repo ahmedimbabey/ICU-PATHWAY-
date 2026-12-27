@@ -29,7 +29,10 @@ const recordById = (db, id) => structuredClone(find(db.state, id));
 const findConsent = (db, id) => db.state.consents.find(c => c.id === id);
 const operationName = c => operationInfo(c.operationId).name;
 const signedIn = c => !!c.who.signIn.completeAt;
-const signInStarted = c => signedIn(c) || Object.keys(c.who.signIn.ticks).length > 0;
+const finished = c => !!c.who.signOut.completeAt;
+const links = (c, consentId) => [...Object.values(c.consents), c.emergencyConsentId].includes(consentId);
+const freshPhase = () => ({ ticks: {}, completeAt: null });
+const freshPreop = () => ({ answers: {}, lastFood: null, lastFluid: null, completeAt: null, skipped: null });
 
 // For an action open to whoever holds one of `permissions`.
 function assertCanAny(actor, permissions, action) {
@@ -97,14 +100,13 @@ export function bookCase(db, actor, patientId, input) {
     : staffWithRole(db, input.anaesthetistId, 'anaesthetist', 'Choose an anaesthetist');
 
   const id = db.commit(actor, 'case-booked', patientId, `Case booked: ${operation.name}`, st => {
-    const phase = () => ({ ticks: {}, completeAt: null });
     const record = {
       id: db.id('cs'), patientId, operationId: operation.id, side, urgency, theatreId, date, position: 0,
       anaesthesiaType, bloodLikely, minutes, indication, surgeonId, anaesthetistId,
       bookedAt: db.now().toISOString(), bookedBy: who(actor),
       consents: { surgical: null, anaesthesia: null, blood: null }, emergencyConsentId: null,
-      preop: { answers: {}, lastFood: null, lastFluid: null, completeAt: null, skipped: null },
-      who: { signIn: phase(), timeOut: phase(), signOut: phase() },
+      preop: freshPreop(),
+      who: { signIn: freshPhase(), timeOut: freshPhase(), signOut: freshPhase() },
       note: null, recovery: null, cancelled: null,
     };
     st.cases.push(record);
@@ -114,7 +116,8 @@ export function bookCase(db, actor, patientId, input) {
   return recordById(db, id);
 }
 
-// To the end of another list: another theatre, another date or both.
+// To the end of another list: another theatre, another date or both. Sign-in ticks are started again, and on
+// another date the pre-op checklist is too.
 export function moveCase(db, actor, caseId, { theatreId, date }) {
   assertCan(actor, 'bookCase');
   const c = openCase(db, caseId);
@@ -124,6 +127,8 @@ export function moveCase(db, actor, caseId, { theatreId, date }) {
   db.commit(actor, 'case-moved', c.patientId, 'Case moved', st => {
     const record = find(st, caseId);
     const from = listOf(st, record.theatreId, record.date).filter(x => x.id !== caseId);
+    if (record.date !== date) record.preop = freshPreop();
+    record.who.signIn = freshPhase();
     Object.assign(record, { theatreId, date });
     renumber(from);
     place(st, record, false);
@@ -162,6 +167,8 @@ export function cancelCase(db, actor, caseId, reason) {
     for (const id of new Set([...Object.values(record.consents), record.emergencyConsentId])) {
       const consent = st.consents.find(x => x.id === id);
       if (!consent || consent.usedBy || consent.withdrawn) continue;
+      // Another case is still relying on it.
+      if (st.cases.some(x => x.id !== caseId && !x.cancelled && !finished(x) && links(x, id))) continue;
       consent.withdrawn = { at, by: who(actor), reason: withdrawal };
       afterLog(() => db.log(actor, 'consent-withdrawn', record.patientId, `Consent withdrawn: ${withdrawal}`));
     }
@@ -203,6 +210,10 @@ const covers = {
   blood: (c, consent) => consentKind(consent) === 'procedure' && consent.procedureId === 'transfusion',
 };
 
+// One consent cannot sign in two cases: whether another case holds it between sign in and sign out.
+const inUseElsewhere = (db, c, consentId) =>
+  db.state.cases.some(x => x.id !== c.id && signedIn(x) && !finished(x) && links(x, consentId));
+
 // Why `consent` does not fill the case's `slot` at `now`, or null when it does. A consent this case has used
 // still fills it. Emergency consent is never linked to a slot: it stands in through `emergencyConsentId`.
 function consentProblem(db, c, slot, consent, now) {
@@ -211,7 +222,8 @@ function consentProblem(db, c, slot, consent, now) {
     return 'Consent does not match this case';
   }
   const state = consentState(db, consent, now);
-  return state === 'valid' || (state === 'used' && consent.usedBy === c.id) ? null : `Consent is ${state}`;
+  if (state !== 'valid' && !(state === 'used' && consent.usedBy === c.id)) return `Consent is ${state}`;
+  return inUseElsewhere(db, c, consent.id) ? 'Consent is in use by another case' : null;
 }
 
 // Whether the case's emergency consent stands in for `slot` at `now`.
@@ -227,6 +239,8 @@ function emergencyCovers(db, c, slot, now) {
 // 'ok' | 'missing' | 'invalid' | 'na'
 function slotReadiness(db, c, slot, now) {
   if (!requiredConsents(c).includes(slot)) return 'na';
+  // Every consent was checked at sign in; a finished case is not judged again.
+  if (finished(c)) return 'ok';
   const linked = c.consents[slot];
   if (linked && !consentProblem(db, c, slot, findConsent(db, linked), now)) return 'ok';
   if (emergencyCovers(db, c, slot, now)) return 'ok';
@@ -243,21 +257,20 @@ export function linkableCaseConsents(db, c, slot, now) {
   return structuredClone(db.state.consents.filter(x => x.id !== c.consents[slot] && !consentProblem(db, c, slot, x, now)));
 }
 
-function assertLinkable(c) {
-  if (signInStarted(c)) throw new Error('Sign in has started');
-}
-
 export function linkCaseConsent(db, actor, caseId, slot, consentId) {
   if (!Object.hasOwn(SLOTS, slot)) throw new Error('Unknown consent slot');
   assertCan(actor, SLOTS[slot].permission);
   const c = openCase(db, caseId);
-  assertLinkable(c);
+  assertNotSignedIn(c);
   if (!requiredConsents(c).includes(slot)) throw new Error('This consent is not needed');
   const problem = consentProblem(db, c, slot, findConsent(db, consentId), db.now());
   if (problem) throw new Error(problem);
   if (c.consents[slot] === consentId) throw new Error('Consent already linked');
   db.commit(actor, 'consent-linked', c.patientId, `Consent linked: ${operationName(c)}`, st => {
-    find(st, caseId).consents[slot] = consentId;
+    const record = find(st, caseId);
+    record.consents[slot] = consentId;
+    // A change of consent starts sign in again.
+    record.who.signIn = freshPhase();
   });
   return recordById(db, caseId);
 }
@@ -266,7 +279,7 @@ export function linkCaseConsent(db, actor, caseId, slot, consentId) {
 export function recordCaseEmergencyConsent(db, actor, caseId, input) {
   assertCanAny(actor, ['surgicalConsent', 'anaesthesiaConsent'], 'emergencyCaseConsent');
   const c = openCase(db, caseId);
-  assertLinkable(c);
+  assertNotSignedIn(c);
   if (c.urgency !== 'Emergency') throw new Error('Emergency consent is only for an emergency case');
   if (consentsReady(db, c, db.now())) throw new Error('A valid consent is already linked');
   const { reason, secondDoctorId, additional } = input;
@@ -300,7 +313,9 @@ export function recordCaseEmergencyConsent(db, actor, caseId, input) {
     forCase: c.id,
   };
   db.commit(actor, 'consent-signed', c.patientId, consentSummary(operation, EMERGENCY_CONSENT), st => {
-    find(st, caseId).emergencyConsentId = addConsent(db, st, fields).id;
+    const record = find(st, caseId);
+    record.emergencyConsentId = addConsent(db, st, fields).id;
+    record.who.signIn = freshPhase();
   });
   return recordById(db, caseId);
 }
@@ -379,13 +394,13 @@ function assertGate(db, c) {
 }
 
 // Marks the case's consents used at the end of sign out. One withdrawn or used since sign in is left as it is.
-// An operation abandoned before it started leaves the surgical consent for another day.
+// An operation abandoned before it started uses only the anaesthesia consent: the others are left for another day.
 function useCaseConsents(st, c, at) {
   const abandoned = c.note?.operationPerformed === ABANDONED_BEFORE_START;
   for (const id of new Set([...Object.values(c.consents), c.emergencyConsentId])) {
     const consent = st.consents.find(x => x.id === id);
     if (!consent || consent.usedBy || consent.withdrawn) continue;
-    if (abandoned && consentKind(consent) === 'surgical') continue;
+    if (abandoned && consentKind(consent) !== 'anaesthesia') continue;
     useConsent(st, id, c.id, at);
   }
 }
