@@ -2350,6 +2350,29 @@ export const STEPS = [
     check(await page.locator('nav.tabs a:text-is("Charges")').count() === 0, 'nurse is offered Charges');
     await signOut(page);
   }],
+  ['finance lands on Accounts, filters by payer and opens a chart from a row; a nurse is refused', async ({ page }) => {
+    await signInAs(page, 'F7001');
+    await page.locator('#app h1:text-is("Accounts")').waitFor();
+    check(await page.evaluate(() => location.hash) === '#/accounts', 'finance does not start on Accounts');
+    await page.locator('#topbar a[aria-current="page"]:text-is("Accounts")').waitFor();
+    const rows = page.locator('#app table.board tbody tr');
+    check(await rows.filter({ hasText: '31–60 days' }).count() > 0, 'no old unpaid invoice');
+    check(await rows.filter({ hasText: 'Wendell Fairbank' }).count() > 0, 'no discharged patient owing');
+    await noStrayValues(page, 'accounts page');
+    await noSidewaysScroll(page, 'accounts page');
+    await page.getByLabel('Payer').selectOption('patients');
+    check(await rows.count() > 0 && await rows.filter({ hasNotText: 'Patient' }).count() === 0, 'filter keeps other payers');
+    await rows.filter({ hasText: 'Agnes Thornbury' }).locator('a').click();
+    await page.locator('[data-block="invoices"] [data-invoice] .chip:text-is("Issued")').waitFor();
+    await noStrayValues(page, 'a seeded invoice');
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    check(await page.locator('#topbar a:text-is("Accounts")').count() === 0, 'nurse is offered Accounts');
+    await page.goto(URL_ + '#/accounts');
+    await page.locator('#app p:text-is("Your role cannot view accounts")').waitFor();
+    check(await page.locator('#app table').count() === 0, 'nurse sees accounts');
+    await signOut(page);
+  }],
   ['finance insures a patient, issues an invoice, takes a payment and prints the receipt', async ({ page }) => {
     await page.evaluate(() => window.__hospital.db.reset());
     const id = await idByName(page, 'Orin Vexley');

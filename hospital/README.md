@@ -1,6 +1,6 @@
 # Hospital record prototype
 
-A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, histopathology specimens and reports, supplies with store stock, equipment tracking and a running bill in Egyptian pounds, department order queues, and per-unit care bundles with compliance reporting.
+A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, histopathology specimens and reports, supplies with store stock, equipment tracking, a running bill in Egyptian pounds with insurance, invoices and payments, department order queues, and per-unit care bundles with compliance reporting.
 
 > **Prototype — sample data only, not for clinical use.** This text is shown on every screen. All patients and staff are fictional.
 
@@ -49,14 +49,14 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Lab | Lab queue: enter results; Histopathology queue: receive specimens |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
-| Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges |
+| Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges and the Accounts page |
 | Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note; **Items used** on cases |
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
 | Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases; logging supplies on a chart |
 | Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
-| Finance | See each patient's charges |
+| Finance | Each patient's charges and the Accounts page; insurance and pre-approvals; voids and manual lines; invoices, payments and receipts |
 
-Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, and the pathologist on the Histopathology queue. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.
+Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, the pathologist on the Histopathology queue and finance on the Accounts page. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.
 
 ## Draft notes
 
@@ -205,9 +205,31 @@ Prices are in Egyptian pounds (`EGP 1,234`, whole pounds). They are invented sam
 
 The **Charges** tab of a chart (admin and finance) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits (triaged or not), resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery (an operation signed in but not signed out before discharge bills theatre time up to discharge and the anaesthetic only), histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
 
-Invoices, insurance, pre-approval, payments and a finance login come in part 2.
+Finance turns the running bill into invoices (below).
 
 The supply items and stores are in `src/data/supplies.js`, the equipment types and counts in `src/data/equipment.js` and the starting prices in `src/data/prices.js`.
+
+## Finance
+
+Sign in as **F7001**. The insurers, policies and amounts are invented. Finance does its work on the **Charges** tab of a chart, discharged patients included; the admin sees the same tab and the Accounts page read-only. **Money never blocks clinical work:** no operation or admission waits for insurance, an approval or a payment.
+
+**Insurance.** A patient is **Self-pay** unless finance records an insurer, policy number, cover (1–100 %; the patient pays the rest) and an optional limit. It is locked while the patient has an invoice; cancelling every invoice unlocks it.
+
+**Pre-approvals.** For an insured patient, finance records a request for one operation or one ICU stay, then the insurer's answer: **Approved**, **Partial** or **Declined**. It only changes the split: the insurer pays no more than the approved amount for that operation or stay, and the patient pays the excess. A request still unanswered counts as declined, and you are asked before issuing. An operation or stay with no request has normal cover. Planned operations without one are listed as a reminder; a missing or declined approval does not block surgery.
+
+**Before invoicing.** A line not yet invoiced can be **voided** (with a reason from a list, and undone), and a **manual line** can be added from the price list. **Preview split** shows what the next invoice would be.
+
+**Invoices** (`INV-yyyy-NNNN`) take every line not yet invoiced and not voided, and freeze those lines with their prices, the insurance and the split: later price changes, documentation and insurance edits never change an issued invoice. Later charges, including further days of an open stay, go on the next invoice. A line with no price blocks issuing until it is priced or voided.
+
+**Corrections and cancelling.** If a charge falls after it was invoiced (a supply use reversed, say), the next invoice carries a negative correction row; if that would make a total or a share negative, cancel and re-issue instead. Only the latest invoice can be cancelled, with a reason, and only while no payment on it stands. Its lines are then billable again.
+
+**Payments and receipts.** A payment is recorded against one invoice and one payer (patient or insurer), by cash, card or bank transfer, never above what that payer owes. Each has a receipt (`RCT-yyyy-NNNN`) with a printable page showing the balance left at the time. Whoever recorded a payment can reverse it within 2 hours; the record and receipt stay, marked **Reversed**.
+
+**Accounts.** The **Accounts** page lists every share still unpaid, by age since the invoice was issued (0–30, 31–60 and over 60 days), with totals, and filters to patients, insurers or one insurer.
+
+**Sample data.** Most patients are insured and a few pay for themselves; two operations have pre-approvals (one approved, one partial); a discharged patient has a part-paid invoice, a long-stay patient an older unpaid one, and one bill has a voided and a manual line.
+
+The insurers are in `src/data/insurers.js`, and the reasons and payment methods in `src/data/finance.js`.
 
 ## Shift handover
 

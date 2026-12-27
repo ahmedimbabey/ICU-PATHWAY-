@@ -24,6 +24,11 @@ import { consentState, cleanSignature } from '../src/domain/consent.js';
 import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
 import { caseFlags } from '../src/domain/surgery-note.js';
 import { chargesFor } from '../src/domain/charges.js';
+import { owed } from '../src/domain/payments.js';
+import { billable } from '../src/domain/adjustments.js';
+import { preapprovalsFor } from '../src/domain/insurance.js';
+import { accounts } from '../src/domain/accounts.js';
+import { INSURERS } from '../src/data/insurers.js';
 import { STARTING_PRICES } from '../src/data/prices.js';
 import { SUPPLIES, STORES } from '../src/data/supplies.js';
 
@@ -465,4 +470,47 @@ test('seed: every equipment assignment has its own id', () => {
   const ids = dbAt(NOWS[0]).state.equipment.flatMap(e => e.assignments.map(a => a.id));
   assert.ok(ids.length > 1 && ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test('seed: insurance, pre-approvals, invoices, payments and corrections, whatever the clock', () => {
+  const DAY = 24 * 3_600_000;
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const db = dbAt(now);
+    const { patients, cases, invoices, payments, voids, manualLines } = db.state;
+    const patient = id => patients.find(p => p.id === id);
+
+    const insured = patients.filter(p => p.insurance?.type === 'insured');
+    assert.ok(insured.length > patients.length / 2, `${insured.length} insured`);
+    assert.ok(insured.length < patients.length, 'someone pays for themselves');
+    assert.deepEqual([...new Set(insured.map(p => p.insurance.insurerId))].sort(), INSURERS.map(i => i.id).sort());
+
+    const approvals = patients.flatMap(p => preapprovalsFor(db, p.id));
+    assert.deepEqual(approvals.map(a => a.status).sort(), ['approved', 'partial']);
+    for (const a of approvals) {
+      assert.ok(a.applies && cases.some(c => `case|${c.id}` === a.scope && !c.cancelled), a.scope);
+    }
+
+    assert.equal(new Set(invoices.map(i => i.number)).size, invoices.length);
+    assert.equal(new Set(payments.map(p => p.receiptNo)).size, payments.length);
+    for (const invoice of invoices) {
+      const left = owed(db, invoice);
+      assert.ok(left.patient >= 0 && left.insurer >= 0, `${invoice.number} overpaid`);
+    }
+    const partPaid = invoices.filter(i => patient(i.patientId).dischargedAt && i.status === 'issued'
+      && payments.some(p => p.invoiceId === i.id && !p.reversed));
+    assert.equal(partPaid.length, 1, 'a discharged patient with a part-paid invoice');
+    const aged = invoices.filter(i => now - Date.parse(i.issuedAt) >= 45 * DAY && !payments.some(p => p.invoiceId === i.id));
+    assert.equal(aged.length, 1, 'an old unpaid invoice');
+    assert.ok(accounts(db).rows.some(r => r.invoiceId === aged[0].id && r.bucket === '31–60 days'));
+    assert.ok(accounts(db).rows.some(r => r.bucket === '0–30 days'));
+
+    assert.equal(voids.length, 1);
+    assert.equal(manualLines.length, 1);
+    for (const { patientId } of [...voids, ...manualLines]) assert.equal(patient(patientId).dischargedAt, null);
+    assert.ok(billable(db, voids[0].patientId).lines.some(l => l.key === voids[0].key && l.voided));
+    // The smoke test invoices this patient from scratch.
+    const orin = patients.find(p => p.name === 'Orin Vexley');
+    assert.ok(!invoices.some(i => i.patientId === orin.id));
+    assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
+  }
 });

@@ -22,6 +22,7 @@ import { stockView, STOCK_ROLES } from './supplies.js';
 import { equipmentView, viewsEquipment } from './equipment.js';
 import { pricesView } from './prices.js';
 import { receiptView } from './receipt.js';
+import { accountsView } from './accounts.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult', pathologist: 'histopathology' };
@@ -56,6 +57,7 @@ registerRoute('/triage', triageView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
 registerRoute('/staff', staffView);
+registerRoute('/accounts', accountsView);
 registerRoute('/receipt/:id', receiptView);
 registerRoute('/consent/:id', consentPageView);
 registerRoute('/consent/:id/print', (ctx, root, { id }) => consentPrintView(ctx, root, id));
@@ -101,6 +103,7 @@ function defaultPath(actor) {
   const queue = QUEUE_BY_ROLE[actor.role];
   if (queue && hasRoute(`/queue/${queue}`)) return `/queue/${queue}`;
   if (THEATRE_ROLES.includes(actor.role)) return '/theatres';
+  if (actor.role === 'finance') return '/accounts';
   return ['nurse', 'doctor', 'admin'].includes(actor.role) ? '/unit/icu' : '/unit/er';
 }
 
@@ -127,6 +130,7 @@ function topbar(path) {
   if (STOCK_ROLES.includes(actor.role)) nav.append(link('/stock', 'Stock'));
   if (viewsEquipment(actor)) nav.append(link('/equipment', 'Equipment'));
   if (can(actor.role, 'prices')) nav.append(link('/prices', 'Prices'));
+  if (can(actor.role, 'viewAccounts')) nav.append(link('/accounts', 'Accounts'));
   nav.append(link('/compliance', 'Compliance'));
   if (can(actor.role, 'viewAudit')) nav.append(link('/audit', 'Audit'));
   if (can(actor.role, 'manageStaff')) nav.append(link('/staff', 'Staff'));

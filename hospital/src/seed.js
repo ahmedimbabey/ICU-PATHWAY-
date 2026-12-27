@@ -40,13 +40,20 @@ import { SUPPLIES, STORES } from './data/supplies.js';
 import { equipmentItems } from './data/equipment.js';
 import { logSupply, reverseSupplyUse } from './domain/supplies.js';
 import { assignEquipment } from './domain/equipment.js';
+import { INSURERS } from './data/insurers.js';
+import { setInsurance, requestPreapproval, answerPreapproval } from './domain/insurance.js';
+import { addManualLine, voidLine } from './domain/adjustments.js';
+import { issueInvoice } from './domain/invoices.js';
+import { owed, recordPayment } from './domain/payments.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
+const DAY = 24 * H;
 const staff = id => STAFF.find(s => s.id === id);
 const [DOC, NURSE, PHARM, LAB, RAD, ADMIN] = ['doc-1', 'nur-1', 'pha-1', 'lab-1', 'rad-1', 'adm-1'].map(staff);
 const CONSULTANT = Object.fromEntries(STAFF.filter(s => s.specialty).map(s => [s.specialty, s]));
 const [SURGEON, SURGEON_2, ANAES, THEATRE_NURSE, PATHOLOGIST] = ['sur-1', 'sur-2', 'ana-1', 'thn-1', 'pat-1'].map(staff);
+const FINANCE = staff('fin-1');
 const ENDS_ON_MOVE = ['sepsis', 'chest_pain', 'stroke', 'intubated'];
 const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest X-ray in 6 weeks.';
 
@@ -125,7 +132,7 @@ const ROWS = [
     ord: [lab(20, 'BMP', { na: 138, k: 5.4, cr: 310, urea: 22.1, glu: 6.2 }, { u: 'urgent' }), img(40, 'Ultrasound abdomen', 'AKI', 'Normal sized kidneys, no hydronephrosis.'),
       con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
       med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
-  { name: 'Agnes Thornbury', sex: 'F', age: 88, h: 40, longStay: 34, stays: ['ward W5'], dx: 'Fall with fractured neck of femur, repaired', pr: ['Osteoporosis', 'Mild dementia'], al: [],
+  { name: 'Agnes Thornbury', sex: 'F', age: 88, h: 40, longStay: 52, stays: ['ward W5'], dx: 'Fall with fractured neck of femur, repaired', pr: ['Osteoporosis', 'Mild dementia'], al: [],
     v: [92, 118, 70, 18, 96, 36.8, 15, 3, null],
     adm: 'Fall at home with a fractured neck of femur. Surgically repaired, admitted to the ward for recovery.',
     prog: 'Wound clean. Slow to mobilise, physiotherapy continuing.', nn: 'Needs two staff to transfer. Pressure areas checked and repositioned.',
@@ -352,6 +359,24 @@ const SEED_EQUIPMENT = {
   'Maribel Tashe': [['MONITOR-03', 3000]],
   'Lysandra Pell': [['MONITOR-04', 1500], ['PUMP-03', 1450]],
 };
+
+// Who is insured, by patient name: [index of the insurer, cover %, cap]. Everyone else pays for themselves.
+const SEED_INSURANCE = {
+  'Rosalind Heskett': [0, 80, 150000], 'Dmitri Valcourt': [1, 90, null], 'Hollis Brandt': [2, 80, 50000],
+  'Perdita Wexcombe': [3, 70, null], 'Alaric Dunmore': [0, 80, null], 'Agnes Thornbury': [1, 75, 100000],
+  'Nadia Fenton': [2, 90, null], 'Bertram Oakes': [3, 85, 60000], 'Orin Vexley': [0, 80, 200000],
+  'Maribel Tashe': [1, 80, null], 'Tobias Ancrum': [2, 70, 120000], 'Wendell Fairbank': [3, 80, null],
+  'Juniper Cask': [0, 100, null],
+};
+// Pre-approvals on sample cases: asked for and answered in minutes before now, after the case is booked.
+const SEED_PREAPPROVALS = [
+  { name: 'Bertram Oakes', op: 'hernia', asked: [480, 15000], answered: [420, 'approved', null, 'AUTH-2041'] },
+  { name: 'Tobias Ancrum', op: 'tracheostomy', asked: [520, 12000], answered: [430, 'partial', 8000, 'AUTH-2057'] },
+];
+// The old invoice still unpaid: issued this many days ago on a patient who has been in since before then.
+const OLD_INVOICE = { name: 'Agnes Thornbury', daysAgo: 47 };
+// Finance's corrections on a current patient's bill, in minutes before now: a supply use voided, a consult added.
+const SEED_CORRECTIONS = { name: 'Hollis Brandt', voided: ['syringe_10ml', 100], added: ['consult', 90] };
 
 // What each store holds before the sample uses are logged.
 export const startingStock = () => Object.fromEntries(Object.keys(STORES).map(store => [store,
@@ -615,6 +640,40 @@ export function buildSeed(now) {
     if (cancel) step(cancel[0], () => cancelCase(db, surgeon, booked.id, CANCEL_REASONS[cancel[1]] ?? CANCEL_REASONS[0]));
   };
 
+  // The insurance is recorded soon after admission, before anything is invoiced.
+  const scheduleInsurance = (name, id, admittedMs) => {
+    if (!Object.hasOwn(SEED_INSURANCE, name)) return;
+    const [which, coverPct, cap] = SEED_INSURANCE[name];
+    const insurerId = INSURERS[which % INSURERS.length].id;
+    at(Math.min(admittedMs + 20 * MIN, nowMs), () => setInsurance(db, FINANCE, id.value, {
+      type: 'insured', insurerId, policyNo: `POL-${10000 + hash(name) % 90000}`, coverPct, cap,
+    }));
+  };
+
+  const patientNamed = name => db.state.patients.find(p => p.name === name);
+
+  const schedulePreapproval = ({ name, op, asked, answered }) => {
+    const made = { id: null };
+    at(nowMs - asked[0] * MIN, () => {
+      const patientId = patientNamed(name).id;
+      // The catalogue is user-editable: a case that was left out has nothing to approve.
+      const c = db.state.cases.find(x => x.patientId === patientId && x.operationId === op && !x.cancelled);
+      if (c) made.id = requestPreapproval(db, FINANCE, patientId, { scope: `case|${c.id}`, requested: asked[1] }).id;
+    });
+    const [m, status, approved, ref] = answered;
+    at(nowMs - m * MIN, () => { if (made.id) answerPreapproval(db, FINANCE, made.id, { status, approved, ref }); });
+  };
+
+  const scheduleCorrections = ({ name, voided: [itemId, voidAgo], added: [code, addAgo] }) => {
+    at(nowMs - voidAgo * MIN, () => {
+      const { id } = patientNamed(name);
+      const use = db.state.supplyUses.find(u => u.patientId === id && u.itemId === itemId && !u.reversed);
+      if (use) voidLine(db, FINANCE, id, `sup|${use.id}`, 'Included in another charge');
+    });
+    at(nowMs - addAgo * MIN, () => addManualLine(db, FINANCE, patientNamed(name).id,
+      { code, qty: 1, date: clock.toISOString(), reason: 'Late charge' }));
+  };
+
   for (const s of ROWS) {
     const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
     const end = s.out != null ? startMs + s.out * H : Infinity;
@@ -630,6 +689,7 @@ export function buildSeed(now) {
         unit: first[0], bed: first[1], allergies: s.al, problems: s.pr,
       }).id;
     });
+    scheduleInsurance(s.name, id, admitted);
     if (s.er) {
       const { mode: arrivalMode, complaint, level, infection, seen, decision } = s.er;
       // No arrival time: it is when the ER stay began.
@@ -715,6 +775,13 @@ export function buildSeed(now) {
 
     if (s.out != null) {
       at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));
+      // Invoiced on the way out; the patient has paid half of their share so far.
+      const invoice = { id: null };
+      at(end + 30 * MIN, () => { invoice.id = issueInvoice(db, FINANCE, id.value); });
+      at(end + 40 * MIN, () => {
+        const amount = Math.floor(owed(db, db.state.invoices.find(i => i.id === invoice.id)).patient / 2);
+        if (amount) recordPayment(db, FINANCE, invoice.id, { payer: 'patient', method: 'Card', amount });
+      });
     }
   }
 
@@ -734,6 +801,9 @@ export function buildSeed(now) {
   }
 
   SEED_CASES.forEach(scheduleCase);
+  SEED_PREAPPROVALS.forEach(schedulePreapproval);
+  scheduleCorrections(SEED_CORRECTIONS);
+  at(nowMs - OLD_INVOICE.daysAgo * DAY, () => issueInvoice(db, FINANCE, patientNamed(OLD_INVOICE.name).id));
 
   // Per unit, the first shift bundle (else daily) gets its last item missed in the previous and current
   // window of `now`, so overdue items exist whatever the clock. Derived from the live bundle list.
