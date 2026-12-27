@@ -117,6 +117,9 @@ const specimens = list => list.flatMap(s => [
 const supplies = list => list.filter(u => !u.reversed)
   .map(u => charge(`sup|${u.id}`, `sup:${u.itemId}`, u.at, u.id, u.qty, { caseId: u.caseId }));
 
+// Lines finance added by hand.
+const manual = list => list.map(m => charge(`manual|${m.id}`, m.code, m.date, m.id, m.qty));
+
 // Each started 24 hours of an assignment; an open one counts to now.
 const equipment = (items, patientId, now) => items.flatMap(item => item.assignments
   .filter(a => a.patientId === patientId && !a.reversed)
@@ -152,6 +155,7 @@ export function chargesFor(db, patientId) {
     ...specimens(st.specimens.filter(s => requests.has(s.requestId))),
     ...supplies(mine(st.supplyUses)),
     ...equipment(st.equipment, patientId, now),
+    ...manual(mine(st.manualLines)),
   ].map(c => priced(db, c))
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || groupIndex(a.group) - groupIndex(b.group));
   const groups = PRICE_GROUPS.flatMap(({ id, label }) => {

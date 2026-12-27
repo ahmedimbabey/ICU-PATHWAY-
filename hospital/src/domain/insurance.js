@@ -50,7 +50,7 @@ export function scopesFor(db, patientId) {
   getPatient(db, patientId);
   return [
     ...casesOf(db, patientId).map(c => ({ scope: `case|${c.id}`, label: `${operationName(c)} — ${c.date}` })),
-    ...chargesFor(db, patientId).lines.filter(l => l.code === 'bed:icu')
+    ...chargesFor(db, patientId).lines.filter(l => l.code === 'bed:icu' && l.stayFrom) // not a manual bed day
       .map(l => ({ scope: `icu|${l.stayFrom}`, label: `ICU stay from ${dayKey(new Date(l.stayFrom))}` })),
   ];
 }
