@@ -37,11 +37,12 @@ test('a scope gives the insurer at most its approved amount; the excess is the p
   assert.deepEqual(out.adjustments, [{ label: 'Above pre-approved amount — Appendicectomy — 2026-12-22', amount: 2000 }]);
   assert.deepEqual([out.total, out.insurerShare, out.patientShare], [8000, 6000, 2000]);
   assert.deepEqual(out.scopeInsurer, { [CASE]: 5000 });
+  assert.deepEqual([out.scopeParts, out.insurerBeforeCap], [{ [CASE]: 7000 }, 6000]);
 });
 
 test('what earlier invoices gave a scope counts against its approved amount', () => {
   const out = split([caseLine(3000)], insured({ coverPct: 100 }), [pa(CASE, 'approved', 5000)],
-    [{ insurerShare: 4000, scopeInsurer: { [CASE]: 4000 } }]);
+    [{ insurerShare: 4000, insurerBeforeCap: 4000, scopeParts: { [CASE]: 4000 }, scopeInsurer: { [CASE]: 4000 } }]);
   assert.deepEqual(out.adjustments, [{ label: 'Above pre-approved amount — Appendicectomy — 2026-12-22', amount: 2000 }]);
   assert.equal(out.insurerShare, 1000);
   assert.deepEqual(out.scopeInsurer, { [CASE]: 1000 });
@@ -106,4 +107,35 @@ test('self-pay puts everything on the patient', () => {
   assert.deepEqual(out.adjustments, []);
   assert.deepEqual([out.total, out.insurerShare, out.patientShare], [8001, 0, 8001]);
   assert.deepEqual(out.scopeInsurer, {});
+});
+
+// Shares summed over invoices: the limits hold over the record as if every line were on one invoice.
+const totals = invoices => ({
+  insurer: invoices.reduce((t, i) => t + i.insurerShare, 0),
+  patient: invoices.reduce((t, i) => t + i.patientShare, 0),
+});
+
+test('a fall in a capped scope returns the earlier excess to the patient, not the insurer', () => {
+  const pas = [pa(CASE, 'approved', 5000)];
+  const first = split([caseLine(8750)], insured(), pas, []);
+  assert.deepEqual([first.insurerShare, first.patientShare, first.scopeParts], [5000, 3750, { [CASE]: 7000 }]);
+  const second = split([caseLine(-1250)], insured(), pas, [first]);
+  assert.equal(second.lines[0].insurerPart, -1000);
+  assert.deepEqual(second.adjustments, [{ label: 'Above pre-approved amount — Appendicectomy — 2026-12-22', amount: -1000 }]);
+  assert.deepEqual([second.insurerShare, second.patientShare, second.scopeInsurer], [0, -1250, { [CASE]: 0 }]);
+  assert.deepEqual(totals([first, second]), { insurer: 5000, patient: 2500 });
+  const third = split([caseLine(-2500)], insured(), pas, [first, second]); // parts now 4,000: under the approval
+  assert.deepEqual(third.adjustments, [{ label: 'Above pre-approved amount — Appendicectomy — 2026-12-22', amount: -1000 }]);
+  assert.deepEqual(totals([first, second, third]), { insurer: 4000, patient: 1000 });
+});
+
+test('a fall after the policy cap returns the earlier excess to the patient, not the insurer', () => {
+  const ins = insured({ cap: 5000 });
+  const first = split([line(8750)], ins, [], []);
+  assert.deepEqual([first.insurerShare, first.insurerBeforeCap, first.adjustments],
+    [5000, 7000, [{ label: 'Above policy limit', amount: 2000 }]]);
+  const second = split([line(-1250)], ins, [], [first]);
+  assert.deepEqual(second.adjustments, [{ label: 'Above policy limit', amount: -1000 }]);
+  assert.deepEqual([second.insurerShare, second.patientShare], [0, -1250]);
+  assert.deepEqual(totals([first, second]), { insurer: 5000, patient: 2500 });
 });

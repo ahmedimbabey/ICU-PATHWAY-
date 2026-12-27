@@ -68,7 +68,7 @@ test('issuing freezes the draft under the next number of the year', () => {
   assert.deepEqual(inv, {
     id, number: 'INV-2026-0001', patientId: s.pid, issuedAt: iso(22, 9), issuedBy: BY,
     lines: draft.lines, adjustments: [], insurance: draft.insurance, total: 12000, insurerShare: 9600,
-    patientShare: 2400, scopeInsurer: {}, status: 'issued', cancelled: null,
+    patientShare: 2400, scopeParts: {}, scopeInsurer: {}, insurerBeforeCap: 9600, status: 'issued', cancelled: null,
   });
   assert.equal(s.db.state.audit.length, before + 1);
   assert.equal(last(s).summary, 'Invoice issued: INV-2026-0001');
@@ -199,7 +199,8 @@ test('a pre-approval\'s limit holds across invoices, and an undecided one warns'
   assert.deepEqual(d.adjustments, [{ label: `Above pre-approved amount — ICU stay from 2026-12-20`, amount: 12000 }]);
   answerPreapproval(s.db, FIN, pa.id, { status: 'partial', approved: 15000, ref: 'REF-001' });
   const first = byId(s, issue(s));
-  assert.deepEqual([first.insurerShare, first.adjustments, first.scopeInsurer], [12000, [], { [ICU_SCOPE]: 12000 }]);
+  assert.deepEqual([first.insurerShare, first.adjustments, first.scopeParts, first.scopeInsurer],
+    [12000, [], { [ICU_SCOPE]: 12000 }, { [ICU_SCOPE]: 12000 }]);
   s.setNow(local(24, 9));
   const second = byId(s, issue(s));
   assert.deepEqual(second.adjustments, [{ label: 'Above pre-approved amount — ICU stay from 2026-12-20', amount: 9000 }]);
@@ -280,4 +281,62 @@ test('invoicesFor lists the record\'s invoices in issue order, as copies', () =>
   list[0].total = 1;
   assert.notEqual(byId(s, a).total, 1);
   assert.throws(() => invoicesFor(s.db, 'p-999'));
+});
+
+// Invoices as they would be stored, for a key that left the bill (no such equipment assignment exists).
+const frozenLine = (qty, unitPrice, name = 'Ventilator') => ({
+  key: 'eq|gone', date: iso(20, 9), code: 'eq:ventilator', name, qty, unitPrice, amount: qty * unitPrice,
+  insurerPart: 0, caseId: null, stayFrom: null,
+});
+const fixture = (s, number, lines) => s.db.state.invoices.push({
+  id: `inv-${number}`, number, patientId: s.pid, lines, adjustments: [], insurance: { type: 'self' },
+  total: 0, insurerShare: 0, patientShare: 0, status: 'issued', cancelled: null,
+});
+
+test('a vanished key gives back its quantity newest first, each at the price it was billed at', () => {
+  const s = setup();
+  fixture(s, 'INV-2026-0001', [frozenLine(2, 6000)]);
+  fixture(s, 'INV-2026-0002', [frozenLine(2, 7000)]);
+  const gone = d => d.lines.filter(l => l.key === 'eq|gone').map(l => [l.name, l.qty, l.unitPrice, l.amount]);
+  s.setNow(local(30, 9)); // the bed has grown enough to keep the total positive
+  assert.deepEqual(gone(draftInvoice(s.db, s.pid)), [
+    ['Correction — Ventilator', -2, 7000, -14000],
+    ['Correction — Ventilator', -2, 6000, -12000],
+  ]);
+  fixture(s, 'INV-2026-0003', [{ ...frozenLine(-1, 7000), name: 'Correction — Ventilator' }]);
+  assert.deepEqual(gone(draftInvoice(s.db, s.pid)), [
+    ['Correction — Ventilator', -1, 7000, -7000],
+    ['Correction — Ventilator', -2, 6000, -12000],
+  ]);
+});
+
+test('an invoice whose insurer or patient share would be negative is refused', () => {
+  const fell = 'Charges fell after INV-2026-0001 — cancel it and re-issue';
+  // A declined ICU stay gives the insurer nothing for its new day, while a fall outside it takes the insurer below 0.
+  const a = insured();
+  const pa = requestPreapproval(a.db, FIN, a.pid, { scope: ICU_SCOPE, requested: 9000 });
+  answerPreapproval(a.db, FIN, pa.id, { status: 'declined', ref: '' });
+  const use = useSupply(a);
+  issue(a);
+  reverseSupplyUse(a.db, NURSE, use);
+  a.setNow(local(23, 9));
+  const probe = draftInvoice(a.db, a.pid);
+  assert.ok(probe.total > 0);
+  assert.ok(probe.insurerShare < 0);
+  assert.deepEqual(probe.blockers, [fell]);
+  assert.throws(() => issue(a), { message: fell });
+  // Rounding at 50%: three EGP 1 lines give the insurer 1 each; a fall of 3 takes back 2.
+  const b = insured({ coverPct: 50 });
+  b.db.state.prices.push({ code: 'test:one', name: 'One', price: 1 });
+  const three = logSupply(b.db, NURSE, b.pid, { itemId: 'dressing_pack', qty: 3 });
+  setPrice(b.db, ADMIN, 'sup:dressing_pack', 1);
+  voidLine(b.db, FIN, b.pid, BED, 'Duplicate');
+  issue(b);
+  reverseSupplyUse(b.db, NURSE, three);
+  for (let i = 0; i < 3; i++) manual(b, 'test:one');
+  const d = draftInvoice(b.db, b.pid);
+  assert.deepEqual([d.total, d.insurerShare, d.patientShare], [0, 1, -1]);
+  assert.deepEqual(d.blockers, [fell]);
+  assert.throws(() => issue(b), { message: fell });
+  assert.equal(b.db.state.invoices.length, 1);
 });

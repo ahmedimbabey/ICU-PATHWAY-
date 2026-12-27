@@ -1,5 +1,6 @@
-// Invoices: what of the running bill is billed, frozen at issue with its insurer/patient split. Later prices,
-// documentation and insurance edits never change an issued invoice. Finance works on discharged records too.
+// Invoices: what of the running bill is billed, frozen at issue with its insurer/patient split (split.js says what
+// `scopeParts`, `scopeInsurer` and `insurerBeforeCap` hold). Later prices, documentation and insurance edits never
+// change an issued invoice. Finance works on discharged records too.
 import { assertCan } from '../roles.js';
 import { INSURERS } from '../data/insurers.js';
 import { CANCEL_REASONS } from '../data/finance.js';
@@ -25,10 +26,27 @@ const billLine = (l, qty, unitPrice, name = l.name) => ({
   stayFrom: l.stayFrom,
 });
 
-// A key billed for more than it now holds: the difference, negative, at the price of its latest invoiced line.
-function correction(invoices, key, qty) {
-  const frozen = invoices.flatMap(i => i.lines).filter(l => l.key === key && l.qty > 0).at(-1);
-  return billLine(frozen, qty, frozen.unitPrice, `Correction — ${frozen.name}`);
+// A key billed for more than it now holds gives back `qty` (negative) newest first: from the latest invoiced
+// quantity at its frozen price, then older ones, after what earlier corrections already gave back.
+function corrections(invoices, key, qty) {
+  const layers = [];
+  const takeBack = n => {
+    const taken = [];
+    while (n > 0) {
+      const top = layers.at(-1);
+      const take = Math.min(n, top.qty);
+      taken.push({ line: top.line, qty: take });
+      top.qty -= take;
+      n -= take;
+      if (!top.qty) layers.pop();
+    }
+    return taken;
+  };
+  for (const l of invoices.flatMap(i => i.lines).filter(x => x.key === key)) {
+    if (l.qty > 0) layers.push({ line: l, qty: l.qty });
+    else takeBack(-l.qty);
+  }
+  return takeBack(-qty).map(({ line, qty: n }) => billLine(line, -n, line.unitPrice, `Correction — ${line.name}`));
 }
 
 // What the next invoice would be. Reads only.
@@ -43,9 +61,9 @@ export function draftInvoice(db, patientId) {
   for (const l of invoices.flatMap(i => i.lines)) invoicedQty.set(l.key, (invoicedQty.get(l.key) ?? 0) + l.qty);
   const lines = [
     ...pending.filter(l => l.priced).map(l => billLine(l, l.pendingQty, l.unitPrice)),
-    ...running.filter(l => l.pendingQty < 0).map(l => correction(invoices, l.key, l.pendingQty)),
+    ...running.filter(l => l.pendingQty < 0).flatMap(l => corrections(invoices, l.key, l.pendingQty)),
     ...[...invoicedQty].filter(([key, qty]) => qty > 0 && !runningKeys.has(key))
-      .map(([key, qty]) => correction(invoices, key, -qty)),
+      .flatMap(([key, qty]) => corrections(invoices, key, -qty)),
   ];
   const insurance = insuranceSnapshot(patient);
   const labels = new Map(scopesFor(db, patientId).map(s => [s.scope, s.label]));
@@ -60,7 +78,7 @@ export function draftInvoice(db, patientId) {
     ...(unpriced ? [plural(unpriced, '1 line is not priced — price it or void it',
       `${unpriced} lines are not priced — price them or void them`)] : []),
     ...(lines.length ? [] : ['Nothing to invoice']),
-    ...(result.total < 0 ? [`Charges fell after ${invoices.at(-1).number} — cancel it and re-issue`] : []),
+    ...([result.total, result.insurerShare, result.patientShare].some(n => n < 0) ? [`Charges fell after ${invoices.at(-1).number} — cancel it and re-issue`] : []),
   ];
   return { ...result, insurance, warnings, blockers };
 }
@@ -77,11 +95,13 @@ export function issueInvoice(db, actor, patientId) {
   const number = `INV-${year}-${String(seq).padStart(4, '0')}`;
   return db.commit(actor, 'invoice-issued', patientId, `Invoice issued: ${number}`, st => {
     st.invoiceSeq[year] = seq;
-    const { lines, adjustments, insurance, total, insurerShare, patientShare, scopeInsurer } = draft;
+    const {
+      lines, adjustments, insurance, total, insurerShare, patientShare, scopeParts, scopeInsurer, insurerBeforeCap,
+    } = draft;
     const id = db.id('inv');
     st.invoices.push({
       id, number, patientId, issuedAt: now.toISOString(), issuedBy: loggedBy(actor), lines, adjustments, insurance,
-      total, insurerShare, patientShare, scopeInsurer, status: 'issued', cancelled: null,
+      total, insurerShare, patientShare, scopeParts, scopeInsurer, insurerBeforeCap, status: 'issued', cancelled: null,
     });
     return id;
   });
