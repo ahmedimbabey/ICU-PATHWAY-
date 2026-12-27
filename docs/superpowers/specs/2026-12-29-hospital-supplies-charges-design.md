@@ -79,7 +79,7 @@ Stock page `#/stock` (admin, nurse, theatre_nurse): table per store with count a
 
 `src/data/equipment.js`: types with ids and sample counts — `vent` Ventilator (6), `pump` Infusion pump (12), `monitor` Patient monitor (10), `bipap` BiPAP machine (3), `scd` Compression device (6). Items numbered `<TYPE>-01…` (e.g. VENT-03). State `equipment`: `{ id, type, assignments: [{ patientId, from, to, byName… }] }`.
 
-Assign (permission `equipment`: nurse, doctor roles): pick a free item of a type; refused if in use. Return: sets `to`. "Assigned in error": the same user within 2 hours marks the assignment as an error — it is kept, marked, and not billed (audit `Equipment assignment reversed: <item>`). Discharge from hospital returns every item assigned to the patient in the same commit (audit `Equipment returned: <item>`). Audit `Equipment assigned: <item>`, `Equipment returned: <item>`.
+Assign (permission `equipment`: nurse, doctor roles): pick a free item of a type; refused if in use. Return: sets `to`. Each assignment has its own id. "Assigned in error": the same user within 2 hours marks that assignment as an error — it is kept, marked, and not billed (audit `Equipment assignment reversed: <item>`). Discharge from hospital returns every item assigned to the patient in the same commit (audit `Equipment returned: <item>`). Audit `Equipment assigned: <item>`, `Equipment returned: <item>`.
 
 Equipment page `#/equipment` (admin, nurse, doctor roles): each item, free or with the patient (bed + name), days in use.
 
@@ -88,11 +88,11 @@ Equipment page `#/equipment` (admin, nurse, doctor roles): each item, free or wi
 `src/domain/charges.js` — `chargesFor(db, patientId)` returns lines `{ date, group, code, name, qty, unitPrice, amount, source }` for the whole patient record (each admission is its own record in this system), sorted by date, plus totals per group and a grand total. Lines whose code has no price entry show `Not priced` and count 0.
 
 Derivation rules (each line names the record it came from):
-- **Bed days:** for ICU and Ward stays, one day per local midnight spent in the unit, minimum 1 per stay. ER: one `visit:er` per ER episode (the current `er` and each archived `erVisits` entry), so a patient sent back to the ER is charged again.
+- **Bed days:** for ICU and Ward stays, one day per local midnight spent in the unit, minimum 1 per stay. ER: one `visit:er` per ER episode (the current `er` and each archived `erVisits` entry), so a patient sent back to the ER is charged again. An ER stay with no ER record (placed in an ER bed and never triaged) is still charged one ER visit.
 - **Lab / imaging:** one line per order once resulted / reported. **Consult:** once answered (completed status in orders.js). Cancelled or rejected orders: none.
 - **Medicine:** one `med:dose` per dose with outcome `given`; one `med:infusion` per started local day a continuous infusion ran (from infusions.js).
 - **Procedure:** `proc:<id>` once recorded done; abandoned: none.
-- **Operation case:** once signed out — `op:<id>` (none if `Abandoned before start`); `theatre:time` per started 30 min from sign in complete to sign out complete; `anaes:<type>`; `recovery` once arrived in recovery.
+- **Operation case:** once signed out — `op:<id>` (none if `Abandoned before start`); `theatre:time` per started 30 min from sign in complete to sign out complete; `anaes:<type>`; `recovery` once arrived in recovery. A case left open because the patient was discharged after sign in bills theatre time from sign in to discharge plus anaesthesia, with no operation or recovery line.
 - **Histology:** `histo:specimen` per specimen received; `histo:frozen` per frozen section with a result.
 - **Supplies:** one line per use not reversed (qty from the record).
 - **Equipment:** `eq:<type>` per started 24 h of each assignment (open assignments count to now).
