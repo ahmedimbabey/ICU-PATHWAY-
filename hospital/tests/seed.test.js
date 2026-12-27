@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDb } from '../src/db.js';
-import { buildSeed } from '../src/seed.js';
+import { buildSeed, startingStock } from '../src/seed.js';
 import { listStaff, signIn } from '../src/domain/staff.js';
 import { listUnit, currentStay } from '../src/domain/patients.js';
 import { erStatus, sepsisScreen } from '../src/domain/er.js';
@@ -24,6 +24,8 @@ import { consentState, cleanSignature } from '../src/domain/consent.js';
 import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
 import { caseFlags } from '../src/domain/surgery-note.js';
 import { chargesFor } from '../src/domain/charges.js';
+import { STARTING_PRICES } from '../src/data/prices.js';
+import { SUPPLIES, STORES } from '../src/data/supplies.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -437,4 +439,30 @@ test('seed: supply use, equipment in use and bills, whatever the clock', () => {
     }
     for (const p of patients) assert.ok(chargesFor(db, p.id).lines.every(l => l.priced), p.name);
   }
+});
+
+test('seed: the price list is a copy, so editing a price leaves the starting list alone', () => {
+  const { prices } = dbAt(NOWS[0]).state;
+  assert.deepEqual(prices, STARTING_PRICES);
+  assert.notEqual(prices, STARTING_PRICES);
+  assert.ok(prices.every((p, i) => p !== STARTING_PRICES[i]));
+});
+
+test('seed: each store holds its starting count less the uses not reversed, whatever the clock', () => {
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const { stock, supplyUses } = dbAt(now).state;
+    const start = startingStock();
+    for (const store of Object.keys(STORES)) {
+      for (const { id } of SUPPLIES) {
+        const used = supplyUses.filter(u => !u.reversed && u.store === store && u.itemId === id).reduce((n, u) => n + u.qty, 0);
+        assert.equal(stock[store][id], start[store][id] - used, `${store} ${id}`);
+      }
+    }
+  }
+});
+
+test('seed: every equipment assignment has its own id', () => {
+  const ids = dbAt(NOWS[0]).state.equipment.flatMap(e => e.assignments.map(a => a.id));
+  assert.ok(ids.length > 1 && ids.every(Boolean));
+  assert.equal(new Set(ids).size, ids.length);
 });

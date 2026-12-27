@@ -45,8 +45,14 @@ const bedDays = (patient, now) => unitStays(patient.stays)
   .filter(s => Object.hasOwn(BED_CODES, s.unit))
   .map(s => charge(BED_CODES[s.unit], s.from, patient.id, Math.max(1, dayNumber(s.from, new Date(s.to ?? now)) - 1)));
 
-const erVisits = patient => [...(patient.erVisits ?? []), patient.er].filter(Boolean)
-  .map(er => charge('visit:er', er.arrivedAt, patient.id));
+// One for each ER record, and one for each ER stay that was never triaged. A record belongs to the stay it left:
+// its leftAt is that stay's end, and neither is set while the patient is still there.
+function erVisits(patient) {
+  const records = [...(patient.erVisits ?? []), patient.er].filter(Boolean);
+  const untriaged = unitStays(patient.stays)
+    .filter(s => s.unit === 'er' && !records.some(er => (er.leftAt ?? null) === s.to));
+  return [...records.map(er => er.arrivedAt), ...untriaged.map(s => s.from)].map(at => charge('visit:er', at, patient.id));
+}
 
 const orders = list => list.filter(o => o.status === DONE_ORDER[o.type]?.[0]).map(o => {
   const [, prefix, key] = DONE_ORDER[o.type];
@@ -73,15 +79,22 @@ const doses = list => list.filter(d => d.outcome === 'given').map(d => charge('m
 const procedures = list => list.filter(p => p.status === 'done')
   .map(p => charge(`proc:${p.procedureId}`, p.done.endAt, p.id));
 
-// Billed once signed out. The operation is the one the note says was performed, where there is a note.
-function caseCharges(c) {
+// Theatre time from sign in to `end`, and the anaesthetic.
+const inTheatre = (c, end) => [
+  charge('theatre:time', end, c.id, started(c.who.signIn.completeAt, end, HALF_HOUR)),
+  charge(`anaes:${c.anaesthesiaType}`, end, c.id),
+];
+
+// Billed once signed out. The operation is the one the note says was performed, where there is a note. A case still
+// open when the patient was discharged bills its time in theatre up to then, with no operation or recovery.
+function caseCharges(c, dischargedAt) {
   const signedOut = c.who.signOut.completeAt;
-  if (c.cancelled || !signedOut) return [];
+  if (c.cancelled) return [];
+  if (!signedOut) return c.who.signIn.completeAt && dischargedAt ? inTheatre(c, dischargedAt) : [];
   const performed = c.note?.operationPerformed ?? c.operationId;
   return [
     ...(performed === ABANDONED_BEFORE_START ? [] : [charge(`op:${performed}`, signedOut, c.id)]),
-    charge('theatre:time', signedOut, c.id, started(c.who.signIn.completeAt, signedOut, HALF_HOUR)),
-    charge(`anaes:${c.anaesthesiaType}`, signedOut, c.id),
+    ...inTheatre(c, signedOut),
     ...(c.recovery?.arrivedAt ? [charge('recovery', c.recovery.arrivedAt, c.id)] : []),
   ];
 }
@@ -96,7 +109,7 @@ const supplies = list => list.filter(u => !u.reversed).map(u => charge(`sup:${u.
 // Each started 24 hours of an assignment; an open one counts to now.
 const equipment = (items, patientId, now) => items.flatMap(item => item.assignments
   .filter(a => a.patientId === patientId && !a.reversed)
-  .map(a => charge(`eq:${item.type}`, a.from, item.id, startedDays(a.from, a.to ?? now.toISOString()))));
+  .map(a => charge(`eq:${item.type}`, a.from, a.id, startedDays(a.from, a.to ?? now.toISOString()))));
 
 function priced(db, { code, date, sourceId, qty }) {
   const entry = db.state.prices.find(p => p.code === code);
@@ -121,7 +134,7 @@ export function chargesFor(db, patientId) {
     ...doses(mine(st.doses)),
     ...infusions(patientOrders, now),
     ...procedures(mine(st.procedures)),
-    ...mine(st.cases).flatMap(caseCharges),
+    ...mine(st.cases).flatMap(c => caseCharges(c, patient.dischargedAt)),
     ...specimens(st.specimens.filter(s => requests.has(s.requestId))),
     ...supplies(mine(st.supplyUses)),
     ...equipment(st.equipment, patientId, now),

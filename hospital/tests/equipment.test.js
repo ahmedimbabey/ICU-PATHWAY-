@@ -34,8 +34,10 @@ const lastAudit = s => s.db.state.audit.at(-1);
 test('assigning a free item records who and when', () => {
   const s = setup();
   assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
+  const [{ id }] = item(s, 'VENT-01').assignments;
+  assert.match(id, /^ea-\d+$/);
   assert.deepEqual(item(s, 'VENT-01').assignments, [
-    { patientId: s.pid, from: at(0), to: null, by: { id: NURSE.id, name: NURSE.name, role: 'nurse' }, reversed: null },
+    { id, patientId: s.pid, from: at(0), to: null, by: { id: NURSE.id, name: NURSE.name, role: 'nurse' }, reversed: null },
   ]);
   assert.equal(lastAudit(s).summary, 'Equipment assigned: VENT-01');
   assert.equal(lastAudit(s).patientId, s.pid);
@@ -72,23 +74,24 @@ test('returning sets the end time and frees the item', () => {
 
 test('an assignment made in error is reversed by the same user within 2 hours', () => {
   const s = setup();
-  refused(s, () => reverseAssignment(s.db, NURSE, 'VENT-01'), 'VENT-01 has no assignment');
+  refused(s, () => reverseAssignment(s.db, NURSE, 'ea-99'), 'Unknown assignment');
   assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
-  refused(s, () => reverseAssignment(s.db, DOC, 'VENT-01'), 'Only the person who logged it can reverse it');
+  const { id } = item(s, 'VENT-01').assignments[0];
+  refused(s, () => reverseAssignment(s.db, DOC, id), 'Only the person who logged it can reverse it');
   // The same name and role on another staff id is someone else.
-  refused(s, () => reverseAssignment(s.db, { ...NURSE, id: 'nur-2' }, 'VENT-01'), 'Only the person who logged it can reverse it');
-  refused(s, () => reverseAssignment(s.db, PHARM, 'VENT-01'), 'Not permitted: pharmacist cannot equipment');
+  refused(s, () => reverseAssignment(s.db, { ...NURSE, id: 'nur-2' }, id), 'Only the person who logged it can reverse it');
+  refused(s, () => reverseAssignment(s.db, PHARM, id), 'Not permitted: pharmacist cannot equipment');
   s.clock(2 * HOUR + MIN);
-  refused(s, () => reverseAssignment(s.db, NURSE, 'VENT-01'), 'Too late to reverse (2 hours)');
+  refused(s, () => reverseAssignment(s.db, NURSE, id), 'Too late to reverse (2 hours)');
   s.clock(2 * HOUR);
-  reverseAssignment(s.db, NURSE, 'VENT-01');
+  reverseAssignment(s.db, NURSE, id);
   const [a] = item(s, 'VENT-01').assignments;
   assert.equal(a.to, at(2 * HOUR));
   assert.deepEqual(a.reversed, { at: at(2 * HOUR), by: { id: NURSE.id, name: NURSE.name, role: 'nurse' } });
   assert.equal(lastAudit(s).summary, 'Equipment assignment reversed: VENT-01');
   assert.equal(lastAudit(s).patientId, s.pid);
   assert.equal(equipmentFor(s.db, s.pid).length, 0);
-  refused(s, () => reverseAssignment(s.db, NURSE, 'VENT-01'), 'Already reversed');
+  refused(s, () => reverseAssignment(s.db, NURSE, id), 'Already reversed');
 });
 
 test('a returned assignment can still be reversed and keeps its return time', () => {
@@ -97,10 +100,30 @@ test('a returned assignment can still be reversed and keeps its return time', ()
   s.clock(30 * MIN);
   returnEquipment(s.db, NURSE, 'VENT-01');
   s.clock(HOUR);
-  reverseAssignment(s.db, NURSE, 'VENT-01');
+  reverseAssignment(s.db, NURSE, item(s, 'VENT-01').assignments[0].id);
   const [a] = item(s, 'VENT-01').assignments;
   assert.equal(a.to, at(30 * MIN));
   assert.equal(a.reversed.at, at(HOUR));
+});
+
+test('an earlier assignment can be reversed without touching the later one', () => {
+  const s = setup();
+  const other = s.admit();
+  assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
+  returnEquipment(s.db, NURSE, 'VENT-01');
+  assignEquipment(s.db, NURSE, other, 'VENT-01');
+  const [first, second] = item(s, 'VENT-01').assignments;
+  assert.notEqual(first.id, second.id);
+  const untouched = structuredClone(second);
+  s.clock(HOUR);
+  reverseAssignment(s.db, NURSE, first.id);
+  const [a, b] = item(s, 'VENT-01').assignments;
+  assert.equal(a.reversed.at, at(HOUR));
+  assert.equal(a.to, at(0));
+  assert.deepEqual(b, untouched);
+  assert.equal(lastAudit(s).patientId, s.pid);
+  refused(s, () => returnEquipment(s.db, PHARM, 'VENT-01'));
+  assert.deepEqual(equipmentFor(s.db, other).map(i => i.id), ['VENT-01']);
 });
 
 test('equipmentList, equipmentFor and freeItems', () => {
@@ -136,7 +159,7 @@ test('discharge returns every item of that patient in the discharge commit, and 
   assert.equal(item(s, 'PUMP-01').assignments[0].to, at(HOUR));
   assert.equal(item(s, 'MONITOR-01').assignments[0].to, at(0));
   assert.equal(item(s, 'PUMP-02').assignments[0].to, null);
-  refused(s, () => reverseAssignment(s.db, NURSE, 'VENT-01'), 'Patient is discharged');
+  refused(s, () => reverseAssignment(s.db, NURSE, item(s, 'VENT-01').assignments[0].id), 'Patient is discharged');
 });
 
 test('leaving the ER without being seen returns equipment too', () => {

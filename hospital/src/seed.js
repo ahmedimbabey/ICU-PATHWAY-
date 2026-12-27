@@ -353,6 +353,10 @@ const SEED_EQUIPMENT = {
   'Lysandra Pell': [['MONITOR-04', 1500], ['PUMP-03', 1450]],
 };
 
+// What each store holds before the sample uses are logged.
+export const startingStock = () => Object.fromEntries(Object.keys(STORES).map(store => [store,
+  Object.fromEntries(SUPPLIES.map((item, i) => [item.id, SEED_LOW[store]?.[item.id] ?? 20 + (i * 7) % 30]))]));
+
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const round1 = x => Math.round(x * 10) / 10;
 // Small deterministic wobble so successive readings differ.
@@ -372,9 +376,8 @@ export function buildSeed(now) {
   const db = createDb({ storage: null, now: () => clock, seed: emptyState, rollback: false });
   // Before the first commit, so every cloned draft carries the accounts.
   db.state.staff = STAFF.map(s => makeAccount({ ...s, password: 'demo1234', salt: `seed-${s.id}` }));
-  db.state.prices = STARTING_PRICES;
-  db.state.stock = Object.fromEntries(Object.keys(STORES).map(store => [store,
-    Object.fromEntries(SUPPLIES.map((item, i) => [item.id, SEED_LOW[store]?.[item.id] ?? 20 + (i * 7) % 30]))]));
+  db.state.prices = structuredClone(STARTING_PRICES);
+  db.state.stock = startingStock();
   db.state.stockMin = Object.fromEntries(SUPPLIES.map(item => [item.id, SEED_STOCK_MIN]));
   db.state.equipment = equipmentItems().map(item => ({ ...item, assignments: [] }));
 

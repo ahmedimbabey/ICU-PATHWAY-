@@ -47,14 +47,23 @@ export const act = (ctx, box, text, label, run) => button(text, () => {
 
 // ---- logging and lists, shared by the chart tab and the case block ----
 
-function logForm(ctx, patient, { store, caseId = null }, close) {
+function logForm(ctx, patient, caseId, close) {
+  // Read afresh each time: the patient may have been transferred since the form was opened.
+  const source = () => {
+    const store = caseId === null ? storeFor(getPatient(ctx.db, patient.id)) : 'theatre';
+    return `Taken from the ${STORES[store]}.`;
+  };
+  const from = el('p', { cls: 'muted', text: source() });
   const item = itemSelect();
   const qty = numberBox('1');
   const { form, row, actions } = actionForm(ctx, {
     title: 'Log item', submit: 'Save item', close,
-    save: () => logSupply(ctx.db, ctx.actor, patient.id, { itemId: chosen(item), qty: numberOf(qty), caseId }),
+    save: () => {
+      from.textContent = source();
+      return logSupply(ctx.db, ctx.actor, patient.id, { itemId: chosen(item), qty: numberOf(qty), caseId });
+    },
   });
-  form.append(el('p', { cls: 'muted', text: `Taken from the ${STORES[store]}.` }), row('Item', item), row('Quantity', qty), actions);
+  form.append(from, row('Item', item), row('Quantity', qty), actions);
   return form;
 }
 
@@ -79,7 +88,7 @@ function suppliesSection(ctx, patient) {
   const { db, actor } = ctx;
   const box = el('section', { cls: 'card', attrs: { 'data-block': 'supplies' } }, el('h2', { text: 'Supplies' }));
   if (!patient.dischargedAt && can(actor.role, 'logSupply')) {
-    box.append(...opener('Log item', close => logForm(ctx, patient, { store: storeFor(patient) }, close)));
+    box.append(...opener('Log item', close => logForm(ctx, patient, null, close)));
   }
   const uses = suppliesFor(db, patient.id);
   box.append(uses.length ? useTable(ctx, box, patient, uses) : el('p', { cls: 'muted', text: 'No supplies used.' }));
@@ -118,8 +127,8 @@ function equipmentSection(ctx, patient) {
     cell('Actions',
       a.reversed ? el('span', { cls: 'chip review', text: 'Reversed' }) : null,
       may && a.to === null ? act(ctx, box, 'Return', `Return ${a.itemId}`, () => returnEquipment(db, actor, a.itemId)) : null,
-      may && a.latest && canReverse(a, a.from, actor, db.now())
-        ? act(ctx, box, 'Reverse', `Reverse ${a.itemId}`, () => reverseAssignment(db, actor, a.itemId)) : null)))));
+      may && canReverse(a, a.from, actor, db.now())
+        ? act(ctx, box, 'Reverse', `Reverse ${a.itemId}`, () => reverseAssignment(db, actor, a.id)) : null)))));
   return box;
 }
 
@@ -136,7 +145,7 @@ export function caseItemsBlock(ctx, c) {
   const patient = getPatient(db, c.patientId);
   const block = el('div', { cls: 'case-block', attrs: { 'data-block': 'items' } }, el('h4', { text: 'Items used' }));
   if (!patient.dischargedAt && !c.cancelled && !c.who.signOut.completeAt && CASE_ROLES.includes(actor.role)) {
-    block.append(...opener('Log item', close => logForm(ctx, patient, { store: 'theatre', caseId: c.id }, close)));
+    block.append(...opener('Log item', close => logForm(ctx, patient, c.id, close)));
   }
   const uses = suppliesForCase(db, c.id);
   block.append(uses.length ? useTable(ctx, block, patient, uses) : el('p', { cls: 'muted', text: 'None logged.' }));

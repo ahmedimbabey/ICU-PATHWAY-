@@ -18,5 +18,7 @@ export function setPrice(db, actor, code, price) {
   const entry = find(db, code);
   if (!entry) throw new Error(`Unknown price ${code}`);
   if (!Number.isInteger(price) || price < 0 || price > MAX_PRICE) throw new Error('Price must be a whole number from 0 to 10,000,000');
-  db.commit(actor, 'setPrice', null, `Price changed: ${entry.name}`, () => { find(db, code).price = price; });
+  db.commit(actor, 'price-changed', null, `Price changed: ${entry.name}`, st => {
+    st.prices.find(p => p.code === code).price = price;
+  });
 }

@@ -8,8 +8,9 @@ import { TABS } from '../src/ui/chart.js';
 import { logSupply, reverseSupplyUse } from '../src/domain/supplies.js';
 import { assignEquipment, returnEquipment, assignmentsFor } from '../src/domain/equipment.js';
 import { priceOf } from '../src/domain/prices.js';
-import { admitPatient, dischargePatient } from '../src/domain/patients.js';
-import { bookCase } from '../src/domain/theatre.js';
+import { admitPatient, dischargePatient, transferPatient } from '../src/domain/patients.js';
+import { bookCase, tickWho } from '../src/domain/theatre.js';
+import { WHO_CHECKLIST } from '../src/data/theatre.js';
 import { equipmentItems } from '../src/data/equipment.js';
 import { STARTING_PRICES } from '../src/data/prices.js';
 import { makeAccount } from '../src/domain/staff.js';
@@ -92,18 +93,42 @@ test('tab: a reversed use and assignment stay, flagged', () => {
   assert.deepEqual(buttons(page), ['Log item', 'Assign equipment']);
 });
 
-test('tab: only the latest assignment of an item can be reversed from its row', () => {
+test('tab: every eligible assignment has Reverse, and it reverses that one only', () => {
   const { db, patient, tab, advance } = setup();
   assignEquipment(db, NURSE, patient.id, 'PUMP-01');
   returnEquipment(db, NURSE, 'PUMP-01');
-  assert.deepEqual(reverses(tab(NURSE)), ['Reverse PUMP-01']);
   advance(60_000);
   const other = admitPatient(db, DOC, {
     name: 'Second Person', sex: 'M', dob: '1970-01-01', diagnosis: 'x', attending: DOC.name, unit: 'icu', bed: '4',
   });
   assignEquipment(db, NURSE, other.id, 'PUMP-01');
-  assert.deepEqual(reverses(tab(NURSE)), []);
-  assert.equal(assignmentsFor(db, patient.id).length, 1);
+  assert.deepEqual(reverses(tab(NURSE)), ['Reverse PUMP-01']);
+  press(tab(NURSE), 'Reverse PUMP-01');
+  assert.ok(assignmentsFor(db, patient.id)[0].reversed);
+  assert.equal(assignmentsFor(db, other.id)[0].reversed, null);
+  assert.equal(assignmentsFor(db, other.id)[0].to, null);
+});
+
+test('tab: two assignments of one item to the patient each have their own Reverse', () => {
+  const { db, patient, tab, advance } = setup();
+  assignEquipment(db, NURSE, patient.id, 'PUMP-01');
+  returnEquipment(db, NURSE, 'PUMP-01');
+  advance(60_000);
+  assignEquipment(db, NURSE, patient.id, 'PUMP-01');
+  assert.deepEqual(reverses(tab(NURSE)), ['Reverse PUMP-01', 'Reverse PUMP-01']);
+});
+
+test('tab: a transfer while the log form is open changes the store it names', () => {
+  const { db, patient, tab } = setup();
+  const page = tab(NURSE);
+  press(page, 'Log item');
+  const form = formNamed(page, 'Log item');
+  assert.match(form.textContent, /Taken from the ICU store/);
+  transferPatient(db, DOC, patient.id, { unit: 'ward', bed: '9' });
+  byTag(form, 'select')[0].value = 'gloves';
+  form.emit('submit');
+  assert.match(form.textContent, /Taken from the Ward store/);
+  assert.doesNotMatch(form.textContent, /ICU store/);
 });
 
 test('tab: logging takes from the area store and a refusal shows inline', () => {
@@ -219,7 +244,9 @@ test('case items block: from sign in, logged by theatre nurse or surgeon until s
   form.emit('submit');
   assert.equal(db.state.stock.theatre.suture_absorbable, 19);
   assert.deepEqual(buttons(block(THEATRE_NURSE)), ['Log item', 'Reverse Suture (absorbable) ×1']);
-  theCase().who.signOut.completeAt = NOW.toISOString();
+  theCase().who.timeOut.completeAt = NOW.toISOString();
+  for (const item of WHO_CHECKLIST.signOut) tickWho(db, THEATRE_NURSE, theCase().id, 'signOut', item.id);
+  assert.ok(theCase().who.signOut.completeAt);
   assert.deepEqual(buttons(block(THEATRE_NURSE)), ['Reverse Suture (absorbable) ×1']);
   clean(block(PHARM));
   // Once discharged the block is read-only, even before sign out.

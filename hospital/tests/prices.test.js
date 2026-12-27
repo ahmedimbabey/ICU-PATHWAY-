@@ -86,6 +86,13 @@ test('admin changes a price; the audit names the item and no amount', () => {
   assert.equal(priceOf(db, 'bed:icu'), 10_000_000);
 });
 
+test('setPrice is audited as price-changed', () => {
+  const { db } = makeDb();
+  db.state.prices = structuredClone(STARTING_PRICES);
+  setPrice(db, ADMIN, 'bed:icu', 4321);
+  assert.equal(db.state.audit.at(-1).action, 'price-changed');
+});
+
 test('setPrice refusals leave the state unchanged', () => {
   const { db } = priced();
   const before = JSON.stringify(db.state);

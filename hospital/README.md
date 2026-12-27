@@ -42,16 +42,16 @@ The admin has a **Staff** page to add staff and reset passwords.
 
 | Role | What they do |
 |---|---|
-| Doctor | ER triage, mark seen and decide disposition; admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; take consent, plan and record procedures, time-out; shift handover |
-| Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; procedure time-out; pre-op checklist; shift handover |
+| Doctor | ER triage, mark seen and decide disposition; admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; take consent, plan and record procedures, time-out; shift handover; log supplies used; assign and return equipment |
+| Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; procedure time-out; pre-op checklist; shift handover; log supplies used; assign and return equipment |
 | Pharmacist | Pharmacy queue: verify or reject medication orders (allergy warnings shown) |
 | Lab | Lab queue: enter results; Histopathology queue: receive specimens |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges |
-| Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note |
+| Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note; **Items used** on cases |
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
-| Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge) |
+| Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases |
 | Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
 
 Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page, and the pathologist on the Histopathology queue. Doctors (including surgeons and anaesthetists) mark histology reports reviewed. The audit page is admin-only.
@@ -201,7 +201,7 @@ The **Supplies & equipment** tab of a chart lists what has been used on the pati
 
 Prices are in Egyptian pounds (`EGP 1,234`, whole pounds). They are invented sample prices. The admin edits them on the **Prices** page.
 
-The **Charges** tab of a chart (admin only) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits, resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery, histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
+The **Charges** tab of a chart (admin only) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits (triaged or not), resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery (an operation signed in but not signed out before discharge bills theatre time up to discharge and the anaesthetic only), histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
 
 Invoices, insurance, pre-approval, payments and a finance login come in part 2.
 

@@ -23,7 +23,9 @@ export function assignEquipment(db, actor, patientId, itemId) {
   guardActive(getPatient(db, patientId));
   if (openAssignment(getItem(db, itemId))) throw new Error(`${itemId} is in use`);
   db.commit(actor, 'equipment-assigned', patientId, `Equipment assigned: ${itemId}`, st => {
-    find(st, itemId).assignments.push({ patientId, from: db.now().toISOString(), to: null, by: loggedBy(actor), reversed: null });
+    find(st, itemId).assignments.push({
+      id: db.id('ea'), patientId, from: db.now().toISOString(), to: null, by: loggedBy(actor), reversed: null,
+    });
   });
 }
 
@@ -38,15 +40,23 @@ export function returnEquipment(db, actor, itemId) {
   });
 }
 
-// "Assigned in error": the latest assignment of the item is kept, flagged, and ended if still open.
-export function reverseAssignment(db, actor, itemId) {
+// "Assigned in error": the assignment, whether or not it is the item's latest, is kept, flagged, and ended if
+// still open.
+export function reverseAssignment(db, actor, assignmentId) {
   assertCan(actor, 'equipment');
-  const latest = getItem(db, itemId).assignments.at(-1);
-  if (!latest) throw new Error(`${itemId} has no assignment`);
-  guardActive(getPatient(db, latest.patientId));
-  assertReversible(latest, latest.from, actor, db.now());
-  db.commit(actor, 'equipment-reversed', latest.patientId, `Equipment assignment reversed: ${itemId}`, st => {
-    const record = find(st, itemId).assignments.at(-1);
+  const found = st => {
+    for (const item of st.equipment) {
+      const assignment = item.assignments.find(a => a.id === assignmentId);
+      if (assignment) return { item, assignment };
+    }
+    throw new Error('Unknown assignment');
+  };
+  const { item, assignment } = found(db.state);
+  const { patientId } = assignment;
+  guardActive(getPatient(db, patientId));
+  assertReversible(assignment, assignment.from, actor, db.now());
+  db.commit(actor, 'equipment-reversed', patientId, `Equipment assignment reversed: ${item.id}`, st => {
+    const record = found(st).assignment;
     const at = db.now().toISOString();
     record.to ??= at;
     record.reversed = { at, by: loggedBy(actor) };
@@ -61,12 +71,10 @@ const view = item => {
   };
 };
 
-// Copies of every assignment of any item to the patient, newest first. `latest` marks the item's last one,
-// the only one that can still be reversed.
+// Copies of every assignment of any item to the patient, newest first.
 export const assignmentsFor = (db, patientId) => db.state.equipment
-  .flatMap(item => item.assignments.map((a, i) => ({
+  .flatMap(item => item.assignments.map(a => ({
     ...structuredClone(a), itemId: item.id, label: EQUIPMENT_TYPES[item.type]?.label ?? item.type,
-    latest: i === item.assignments.length - 1,
   })))
   .filter(a => a.patientId === patientId)
   .reverse().sort((a, b) => Date.parse(b.from) - Date.parse(a.from));

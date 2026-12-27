@@ -6,9 +6,10 @@ import { admitPatient, transferPatient, dischargePatient } from '../src/domain/p
 import { createOrder, resultLab, reportImaging, replyConsult } from '../src/domain/orders.js';
 import { verifyMed, rejectMed, discontinueMed, recordDose } from '../src/domain/pharmacy.js';
 import { bookCase, linkCaseConsent, answerPreop, setFastingTimes, tickWho, cancelCase } from '../src/domain/theatre.js';
+import { triageExisting } from '../src/domain/er.js';
 import { signConsent } from '../src/domain/consent.js';
 import { logSupply, reverseSupplyUse } from '../src/domain/supplies.js';
-import { assignEquipment, returnEquipment, reverseAssignment } from '../src/domain/equipment.js';
+import { assignEquipment, returnEquipment, reverseAssignment, assignmentsFor } from '../src/domain/equipment.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { STAFF } from '../src/roles.js';
 import { LAB_PANELS, IMAGING_STUDIES } from '../src/domain/catalog.js';
@@ -98,6 +99,31 @@ test('each ER episode is one visit, and ER time is not a bed day', () => {
   Object.assign(s.patient(), { erVisits: [visit(iso(18, 9))], er: visit(iso(20, 8)) });
   assert.deepEqual(of(s, 'visit:er').map(l => [l.date, l.qty]), [[iso(18, 9), 1], [iso(20, 8), 1]]);
   assert.deepEqual(codes(s), ['visit:er', 'visit:er']);
+});
+
+test('an ER stay that was never triaged is still a visit', () => {
+  const s = setup({ unit: 'er' });
+  s.setNow(local(20, 9));
+  // A bed move within the ER is the same stay.
+  transferPatient(s.db, DOC, s.pid, { unit: 'er', bed: '2' });
+  s.setNow(local(20, 10));
+  transferPatient(s.db, DOC, s.pid, { unit: 'ward', bed: '9' });
+  s.setNow(local(21, 11));
+  transferPatient(s.db, DOC, s.pid, { unit: 'er', bed: '1' });
+  assert.deepEqual(of(s, 'visit:er').map(l => [l.date, l.qty]), [[iso(20, 8), 1], [iso(21, 11), 1]]);
+  assert.deepEqual(qtys(s, 'bed:ward'), [1]);
+});
+
+test('a triaged ER visit is billed once, and an untriaged return to the ER again', () => {
+  const s = setup({ unit: 'er' });
+  triageExisting(s.db, NURSE, s.pid, { arrivalMode: 'Walk-in', complaint: 'Fever', level: 3 });
+  assert.equal(of(s, 'visit:er').length, 1);
+  s.setNow(local(20, 10));
+  transferPatient(s.db, DOC, s.pid, { unit: 'ward', bed: '9' });
+  assert.equal(of(s, 'visit:er').length, 1);
+  s.setNow(local(21, 11));
+  transferPatient(s.db, DOC, s.pid, { unit: 'er', bed: '1' });
+  assert.deepEqual(of(s, 'visit:er').map(l => l.date), [iso(20, 8), iso(21, 11)]);
 });
 
 test('labs, imaging and consults are billed once finished, never when cancelled', () => {
@@ -227,6 +253,29 @@ test('theatre time is at least one half hour, and an abandoned operation has no 
   assert.deepEqual(qtys(s, 'theatre:time'), [1]);
 });
 
+test('a case cut off by discharge bills theatre time to the discharge and the anaesthetic only', () => {
+  const s = setup();
+  const c = theatreCase(s);
+  tickPhase(s, c, 'signIn');
+  record(s, c).note = { operationPerformed: 'lap_chole' };
+  s.setNow(local(20, 9, 1));
+  assert.deepEqual(caseCodes(s), []);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  s.setNow(local(25, 9));
+  assert.deepEqual(caseCodes(s), ['theatre:time', 'anaes:General']);
+  assert.deepEqual(of(s, 'theatre:time').map(l => [l.qty, l.date, l.sourceId]), [[3, iso(20, 9, 1), c.id]]);
+});
+
+test('a case cut off by discharge is at least one half hour, and one never signed in is not billed', () => {
+  const s = setup();
+  const c = theatreCase(s);
+  tickPhase(s, c, 'signIn');
+  theatreCase(s);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.deepEqual(caseCodes(s), ['theatre:time', 'anaes:General']);
+  assert.deepEqual(qtys(s, 'theatre:time'), [1]);
+});
+
 test('a cancelled case is not billed', () => {
   const s = setup();
   const c = theatreCase(s);
@@ -259,7 +308,7 @@ test('supplies are billed by quantity unless reversed', () => {
 test('equipment is billed per started 24 hours, open or returned, unless reversed', () => {
   const s = setup();
   assignEquipment(s.db, NURSE, s.pid, 'VENT-02');
-  reverseAssignment(s.db, NURSE, 'VENT-02');
+  reverseAssignment(s.db, NURSE, assignmentsFor(s.db, s.pid)[0].id);
   assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
   assert.deepEqual(qtys(s, 'eq:vent'), [1]);
   s.setNow(local(21, 8));
@@ -269,6 +318,24 @@ test('equipment is billed per started 24 hours, open or returned, unless reverse
   returnEquipment(s.db, NURSE, 'VENT-01');
   s.setNow(local(28, 9));
   assert.deepEqual(of(s, 'eq:vent').map(l => [l.qty, l.date]), [[2, iso(20, 8)]]);
+});
+
+test('reversing an earlier assignment leaves the next patient with the item billed', () => {
+  const s = setup();
+  assignEquipment(s.db, NURSE, s.pid, 'VENT-01');
+  const [wrong] = assignmentsFor(s.db, s.pid);
+  returnEquipment(s.db, NURSE, 'VENT-01');
+  const b = admitPatient(s.db, DOC, {
+    name: 'Second Person', sex: 'M', dob: '1970-01-01', diagnosis: 'x', attending: DOC.name, unit: 'icu', bed: '2',
+  }).id;
+  assignEquipment(s.db, NURSE, b, 'VENT-01');
+  const [right] = assignmentsFor(s.db, b);
+  assert.deepEqual(chargesFor(s.db, b).lines.filter(l => l.code === 'eq:vent').map(l => l.sourceId), [right.id]);
+  reverseAssignment(s.db, NURSE, wrong.id);
+  assert.deepEqual(of(s, 'eq:vent'), []);
+  assert.equal(chargesFor(s.db, b).lines.filter(l => l.code === 'eq:vent').length, 1);
+  assert.equal(assignmentsFor(s.db, b)[0].to, null);
+  assert.equal(assignmentsFor(s.db, b)[0].reversed, null);
 });
 
 test('a code with no price is shown unpriced at zero, and prices are read live', () => {
