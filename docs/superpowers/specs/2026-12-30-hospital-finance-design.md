@@ -98,7 +98,7 @@ Record: `{ id, patientId, scope, requested, status, approved, ref, at, by, decid
 
 - Finance records a request (amount requested, whole EGP) — status `requested`.
 - Finance records the insurer's answer: `approved` (approved = requested), `partial` (approved amount below requested) or `declined` (approved 0), with the insurer's reference (4–20 letters, digits or dashes) for approved/partial.
-- One pre-approval per scope. Its answer can be recorded or changed at any time; it affects invoices issued afterwards only (to apply it to an issued invoice, cancel and re-issue).
+- One pre-approval per scope per insurer. Its answer can be recorded or changed at any time; it affects invoices issued afterwards only (to apply it to an issued invoice, cancel and re-issue).
 - Only for insured patients. A pre-approval belongs to the insurer it was made with: it applies only while that is the patient's insurer (otherwise it shows "Other insurer" and is ignored).
 
 Effect on the split (no effect on what is clinically done):

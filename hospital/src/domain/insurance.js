@@ -60,7 +60,9 @@ export function requestPreapproval(db, actor, patientId, { scope, requested }) {
   const insurance = insuranceOf(getPatient(db, patientId));
   if (insurance.type !== 'insured') throw new Error('Patient is self-pay');
   if (!scopesFor(db, patientId).some(s => s.scope === scope)) throw new Error('Unknown scope');
-  if (approvalsOf(db, patientId).some(p => p.scope === scope)) throw new Error('Pre-approval already exists');
+  if (approvalsOf(db, patientId).some(p => p.scope === scope && p.insurerId === insurance.insurerId)) {
+    throw new Error('Pre-approval already exists');
+  }
   if (!wholeIn(requested, 1, MAX_AMOUNT)) {
     throw new Error('Requested amount must be a whole amount from 1 to 10,000,000');
   }
@@ -110,9 +112,10 @@ export function preapprovalsFor(db, patientId) {
   return approvalsOf(db, patientId).map(p => ({ ...structuredClone(p), applies: p.insurerId === insurerId }));
 }
 
-// Planned (non-Emergency) operations nobody has asked the insurer about.
+// Planned (non-Emergency) operations the current insurer has not been asked about; none for self-pay.
 export function missingPreapprovals(db, patientId) {
-  getPatient(db, patientId);
-  const asked = new Set(approvalsOf(db, patientId).map(p => p.scope));
+  const { type, insurerId } = insuranceOf(getPatient(db, patientId));
+  if (type !== 'insured') return [];
+  const asked = new Set(approvalsOf(db, patientId).filter(p => p.insurerId === insurerId).map(p => p.scope));
   return structuredClone(casesOf(db, patientId).filter(c => c.urgency !== 'Emergency' && !asked.has(`case|${c.id}`)));
 }

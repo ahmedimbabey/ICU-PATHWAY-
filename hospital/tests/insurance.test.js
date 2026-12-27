@@ -206,3 +206,29 @@ test('missing pre-approvals are planned, not-cancelled cases without one', () =>
   request(s, `case|${elective.id}`);
   assert.deepEqual(ids(), [urgent.id]);
 });
+
+test('each insurer is asked separately, and only the current insurer\'s record counts', () => {
+  const s = insured();
+  const c = book(s, 'lap_chole');
+  const scope = `case|${c.id}`;
+  const missing = () => missingPreapprovals(s.db, s.pid).map(x => x.id);
+  const applies = () => preapprovalsFor(s.db, s.pid).map(p => p.applies);
+  request(s, scope);
+  assert.deepEqual(missing(), []);
+  setInsurance(s.db, FIN, s.pid, { ...INSURED, insurerId: 'ins-delta' });
+  assert.deepEqual(missing(), [c.id]);
+  assert.equal(request(s, scope).insurerId, 'ins-delta');
+  assert.deepEqual(missing(), []);
+  assert.deepEqual(applies(), [false, true]);
+  setInsurance(s.db, FIN, s.pid, INSURED);
+  assert.throws(() => request(s, scope), { message: 'Pre-approval already exists' });
+  assert.deepEqual(applies(), [true, false]);
+});
+
+test('a self-pay record is missing no pre-approvals', () => {
+  const s = setup();
+  book(s, 'lap_chole');
+  assert.deepEqual(missingPreapprovals(s.db, s.pid), []);
+  setInsurance(s.db, FIN, s.pid, { type: 'self' });
+  assert.deepEqual(missingPreapprovals(s.db, s.pid), []);
+});
