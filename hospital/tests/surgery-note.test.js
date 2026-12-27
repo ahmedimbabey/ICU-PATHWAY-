@@ -251,6 +251,15 @@ test('not done sets consent-after-surgery until it is discussed, once', () => {
   refused(s, () => recordDiscussedAfterSurgery(s.db, SURGEON, c.id, 'x'), 'Already recorded as discussed');
 });
 
+test('consent after surgery is no longer flagged once the patient is discharged', () => {
+  const s = setup();
+  const c = operating(s);
+  write(s, c, extra(NOT_DONE, { findingText: 'Cyst' }));
+  assert.equal(flags(s, c).consentAfterSurgery, true);
+  dischargePatient(s.db, DOC, s.pid, 'Home');
+  assert.equal(flags(s, c).consentAfterSurgery, false);
+});
+
 test('discussed is only for a note that left something not done', () => {
   const s = setup();
   const c = operating(s);
@@ -328,6 +337,45 @@ test('a performed operation noted after sign out leaves the consents used', () =
   phase(s, c, 'signOut');
   write(s, c, { operationPerformed: 'hemiarthroplasty' });
   assert.deepEqual(usage(s).map(u => u[1]), [c.id, c.id, c.id]);
+});
+
+test('abandoned before time out: the note needs only sign in, then sign out, recovery and Done — abandoned', () => {
+  const s = setup();
+  const c = ready(s, hip);
+  refused(s, () => write(s, c, abandonedNote), 'Complete sign in first');
+  phase(s, c, 'signIn');
+  refused(s, () => write(s, c, { operationPerformed: 'hemiarthroplasty' }), 'Complete time out first');
+  refused(s, () => phase(s, c, 'signOut'), 'Complete time out first');
+  write(s, c, abandonedNote);
+  phase(s, c, 'signOut');
+  refused(s, () => tickWho(s.db, THEATRE_NURSE, c.id, 'timeOut', WHO_CHECKLIST.timeOut[0].id), 'Sign out is already complete');
+  assert.deepEqual(usage(s), [['surgical', null, null], ['anaesthesia', c.id, at(0)], ['blood', null, null]]);
+  arriveRecovery(s.db, THEATRE_NURSE, c.id, at(0));
+  score(s, c);
+  discharge(s, c);
+  assert.equal(label(s, c), 'Done — abandoned');
+});
+
+test('an abandoned operation records no additional procedure', () => {
+  const s = setup();
+  const c = operating(s, hip);
+  for (const more of [
+    extra(COVERED, { items: ['Conversion to open operation'] }),
+    extra(LIFE, { secondDoctorId: 'ana-1', procedureText: 'x' }),
+    extra(NOT_DONE, { findingText: 'x' }),
+  ]) {
+    refused(s, () => write(s, c, { ...abandonedNote, ...more }), 'An abandoned operation records no additional procedure');
+  }
+});
+
+test('giving back an abandoned case\'s consents leaves another case\'s used', () => {
+  const s = setup();
+  const first = operating(s, hip);
+  phase(s, first, 'signOut');
+  const second = operating(s, hip);
+  phase(s, second, 'signOut');
+  write(s, second, abandonedNote);
+  assert.deepEqual(usage(s).map(u => u[1]), [first.id, first.id, first.id, null, second.id, null]);
 });
 
 // ---- recovery ----

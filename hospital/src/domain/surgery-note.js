@@ -119,10 +119,12 @@ function restoreConsents(st, c) {
 export function recordOperationNote(db, actor, caseId, input) {
   assertCan(actor, 'operationNote');
   const c = openCase(db, caseId);
-  if (!c.who.timeOut.completeAt) throw new Error('Complete time out first');
-  if (c.note) throw new Error('Operation note already recorded — add an addendum');
   const { operationPerformed, specimens, bloodLoss } = input;
   const abandoned = operationPerformed === ABANDONED_BEFORE_START;
+  // An operation abandoned before it started may never reach time out.
+  if (abandoned && !c.who.signIn.completeAt) throw new Error('Complete sign in first');
+  if (!abandoned && !c.who.timeOut.completeAt) throw new Error('Complete time out first');
+  if (c.note) throw new Error('Operation note already recorded — add an addendum');
   if (!abandoned) operationInfo(operationPerformed);
   const anaesthetistId = input.anaesthetistId || null;
   if (anaesthetistId ? findStaff(db, anaesthetistId)?.role !== 'anaesthetist' : c.anaesthesiaType !== 'Local') {
@@ -134,6 +136,7 @@ export function recordOperationNote(db, actor, caseId, input) {
   const outcome = complicationsFrom(input);
   const performed = abandoned || operationPerformed === c.operationId ? null : operationPerformed;
   const additional = additionalFrom(db, actor, c, performed, input.additional);
+  if (abandoned && additional.choice !== NONE) throw new Error('An abandoned operation records no additional procedure');
 
   const suffix = additional.choice === NONE ? '' : ` (${additional.choice})`;
   db.commit(actor, 'operation-note', c.patientId, `Operation note recorded: ${operationName(c)}${suffix}`, st => {
@@ -274,6 +277,9 @@ export function dischargeRecovery(db, actor, caseId, destination) {
 
 // ---- flags ----
 
+// Nobody is left to discuss it with once the patient has left hospital.
+const needsDiscussion = (db, c) => waitingForConsent(c) && !getPatient(db, c.patientId).dischargedAt;
+
 // A transfer is needed until the patient has been in ICU since leaving recovery, or has left hospital.
 function needsIcu(db, c) {
   const { destination, dischargedAt } = c.recovery ?? {};
@@ -283,5 +289,5 @@ function needsIcu(db, c) {
 }
 
 export function caseFlags(db, c, now) {
-  return { consentAfterSurgery: waitingForConsent(c), icuTransferNeeded: needsIcu(db, c) };
+  return { consentAfterSurgery: needsDiscussion(db, c), icuTransferNeeded: needsIcu(db, c) };
 }

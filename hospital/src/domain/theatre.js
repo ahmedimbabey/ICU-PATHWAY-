@@ -414,7 +414,10 @@ export function tickWho(db, actor, caseId, phase, itemId) {
   if (c.who[phase].completeAt) throw new Error(`${PHASES[phase]} is already complete`);
   const phases = Object.keys(PHASES);
   const before = phases[phases.indexOf(phase) - 1];
-  if (before && !c.who[before].completeAt) throw new Error(`Complete ${PHASES[before].toLowerCase()} first`);
+  // An operation abandoned before it started is signed out without a time out.
+  const noTimeOut = phase === 'signOut' && signedIn(c) && c.note?.operationPerformed === ABANDONED_BEFORE_START;
+  if (before && !c.who[before].completeAt && !noTimeOut) throw new Error(`Complete ${PHASES[before].toLowerCase()} first`);
+  if (phase === 'timeOut' && finished(c)) throw new Error('Sign out is already complete');
   if (Object.hasOwn(c.who[phase].ticks, itemId)) throw new Error('Already ticked');
   if (phase === 'signIn') assertGate(db, c);
   const complete = items.every(i => i.id === itemId || Object.hasOwn(c.who[phase].ticks, i.id));
