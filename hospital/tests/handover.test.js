@@ -387,6 +387,16 @@ test('handover shows procedures done this shift and planned', () => {
   assert.ok(!('procedures' in card(db, 'icu', at(10), other)), 'empty block not omitted');
 });
 
+test('handover spells out an "Other" complication', () => {
+  const { db } = makeDb(at(9));
+  db.state.staff.push({ ...DOC });
+  const pid = admit(db, 'ICU1');
+  const id = plan(db, pid, 'iv_cannula');
+  timeOut(db, id);
+  perform(db, id, { complications: ['Bleeding', 'Other'], complicationOther: 'Haematoma' });
+  assert.equal(card(db, 'icu', at(10), pid).procedures.done[0].complications, 'Bleeding, Other: Haematoma');
+});
+
 test('procedure alerts: consent pending while planned, emergency procedure for 24 h after it is done', () => {
   const { db, setNow } = makeDb(at(9));
   db.state.staff.push({ ...DOC }, { id: 'doc-2', name: 'Dr. Juno Harrow', role: 'doctor' });

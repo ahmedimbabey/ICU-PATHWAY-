@@ -45,7 +45,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values. Planned procedures show their current status.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),

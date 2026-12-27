@@ -1585,7 +1585,17 @@ export const STEPS = [
     await page.goto(URL_ + '#/handover/ward');
     const block = page.locator('article.handover-card:has-text("Juniper Cask") .handover-procedures');
     check((await block.innerText()).includes('Lumbar puncture') && (await block.innerText()).includes('Consent pending'), `handover: ${await block.innerText()}`);
-    check(await page.locator('article.handover-card:has-text("Perdita Wexcombe") .handover-procedures:has-text("Pneumothorax")').count() === 1, 'done procedure not in handover');
+    // The seeded chest drain ended 75 minutes ago, which early in a shift is in the previous one.
+    const earlier = await page.evaluate(async () => {
+      const { db } = window.__hospital;
+      const { shiftWindow } = await import('/hospital/src/time.js');
+      const drain = db.state.procedures.find(p => p.procedureId === 'chest_drain' && p.status === 'done');
+      return Date.parse(drain.done.endAt) < shiftWindow(db.now()).start.getTime();
+    });
+    if (earlier) await page.goto(URL_ + '#/handover/ward/previous');
+    const drained = page.locator('article.handover-card:has-text("Perdita Wexcombe") .handover-procedures:has-text("Pneumothorax")');
+    await drained.waitFor({ timeout: 5000 }).catch(() => {});
+    check(await drained.count() === 1, `done procedure not in ${earlier ? 'previous' : 'current'} shift handover`);
     await signOut(page);
   }],
 ];

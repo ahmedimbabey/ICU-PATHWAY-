@@ -143,7 +143,7 @@ const ROWS = [
       inf(200, 'Noradrenaline', '8 mg in 50 mL', 'Septic shock', 5, [[18, 8], [12, 12], [7, 9], [2, 8]]), med(200, 'Meropenem', '1 g', 'IV', 'q8h', 'Septic shock', { n: 8, ev: 8 })] },
   { name: 'Maribel Tashe', sex: 'F', age: 58, h: 44, stays: ['icu ICU2'], dx: 'Severe sepsis, intra-abdominal source', pr: ['Diverticular disease'], al: ['Penicillin'],
     v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28], o2: true,
-    adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line placed. Surgical plan agreed.',
+    adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line planned. Surgical plan agreed.',
     prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
     // The central line is started by the seeded procedure record.
     ev: [['urinary_catheter', 35, [], 'Urethral']],
