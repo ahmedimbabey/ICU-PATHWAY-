@@ -23,11 +23,11 @@ const PHASES = { signIn: 'Sign in', timeOut: 'Time out', signOut: 'Sign out' };
 const WITHDRAWN_ON_CANCEL = { 'Patient declined': 'Patient withdrew', 'Entered in error': 'Entered in error' };
 
 const text = value => String(value ?? '').trim();
-const who = actor => ({ name: actor.name, role: actor.role });
+export const who = actor => ({ name: actor.name, role: actor.role });
 const find = (st, id) => st.cases.find(c => c.id === id);
 const recordById = (db, id) => structuredClone(find(db.state, id));
 const findConsent = (db, id) => db.state.consents.find(c => c.id === id);
-const operationName = c => operationInfo(c.operationId).name;
+export const operationName = c => operationInfo(c.operationId).name;
 const signedIn = c => !!c.who.signIn.completeAt;
 const finished = c => !!c.who.signOut.completeAt;
 const links = (c, consentId) => [...Object.values(c.consents), c.emergencyConsentId].includes(consentId);
@@ -40,7 +40,7 @@ function assertCanAny(actor, permissions, action) {
 }
 
 // The case a write is about to change: it exists, its patient is admitted and it is not cancelled.
-function openCase(db, caseId) {
+export function openCase(db, caseId) {
   const c = find(db.state, caseId);
   if (!c) throw new Error('Unknown case');
   guardActive(getPatient(db, c.patientId));

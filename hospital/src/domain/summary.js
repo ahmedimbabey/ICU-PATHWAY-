@@ -4,7 +4,7 @@ import { latestNews2 } from './news2.js';
 import { EVENT_TYPES } from '../data/bundles.js';
 
 export const OPEN = ['ordered', 'requested', 'pending'];
-const UNIT_NAMES = { er: 'ER', ward: 'Medical Ward', icu: 'ICU' };
+export const UNIT_NAMES = { er: 'ER', ward: 'Medical Ward', icu: 'ICU' };
 const pad = n => String(n).padStart(2, '0');
 const dateStr = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const dateTimeStr = t => `${dateStr(t)} ${pad(new Date(t).getHours())}:${pad(new Date(t).getMinutes())}`;
