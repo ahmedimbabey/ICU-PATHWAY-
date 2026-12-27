@@ -2,6 +2,7 @@ import { assertCan } from '../roles.js';
 import { onUnitChange, endAllBundles } from './bundles.js';
 import { leaveWard } from './obs.js';
 import { sendUnsent } from './specimen-send.js';
+import { returnAllFor } from './equipment-return.js';
 
 const UNITS = ['er', 'ward', 'icu'];
 const OPEN = ['ordered', 'requested', 'pending'];
@@ -128,8 +129,8 @@ export function transferPatient(db, actor, patientId, { unit, bed }) {
   return getPatient(db, patientId);
 }
 
-// Ends the visit: stay, bundles, events, open orders and drafts, and sends specimens not yet sent, so that they
-// can still be received and reported. Must run inside a commit, through its `afterLog`.
+// Ends the visit: stay, bundles, events, open orders and drafts; returns equipment; and sends specimens not yet
+// sent, so that they can still be received and reported. Must run inside a commit, through its `afterLog`.
 export function endVisit(db, st, actor, p, at, afterLog) {
   sendUnsent(db, st, actor, p.id, r => r.patientId === p.id, at, afterLog);
   if (currentStay(p).unit === 'ward') leaveWard(st, p, at);
@@ -137,6 +138,7 @@ export function endVisit(db, st, actor, p, at, afterLog) {
   p.dischargedAt = at;
   leaveEr(p, at);
   endAllBundles(st, p.id, at);
+  returnAllFor(st, p.id, at, afterLog, actor, db);
   for (const o of st.orders) {
     if (o.patientId !== p.id || !OPEN.includes(o.status)) continue;
     o.status = 'cancelled';
