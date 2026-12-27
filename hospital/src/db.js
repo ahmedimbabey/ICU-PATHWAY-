@@ -1,9 +1,13 @@
 export const STORAGE_KEY = 'hospital-prototype:v1';
 
-export const emptyState = () => ({ version: 5, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [] });
+export const emptyState = () => ({ version: 6, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {} });
 
-const isValid = s => Object.entries(emptyState()).every(([k, v]) =>
-  Array.isArray(v) ? Array.isArray(s[k]) : k !== 'seq' || (typeof s.seq === 'number' && Number.isFinite(s.seq)));
+const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isValid = s => Object.entries(emptyState()).every(([k, v]) => {
+  if (Array.isArray(v)) return Array.isArray(s[k]);
+  if (isPlainObject(v)) return isPlainObject(s[k]);
+  return k !== 'seq' || (typeof s.seq === 'number' && Number.isFinite(s.seq));
+});
 
 // `rollback: false` is for building sample data only: commits change the state in place instead of on a
 // clone, so a throwing `mutate` leaves its partial changes behind. It is much faster.

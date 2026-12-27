@@ -12,6 +12,7 @@ export const ROLES = [
   { id: 'surgeon', label: 'Surgeon' },
   { id: 'anaesthetist', label: 'Anaesthetist' },
   { id: 'theatre_nurse', label: 'Theatre nurse' },
+  { id: 'pathologist', label: 'Pathologist' },
 ];
 
 // The roles held by doctors. `isDoctor` takes a staff record or a role id.
@@ -34,6 +35,7 @@ export const STAFF = [
   { id: 'sur-2', loginId: 'S7002', name: 'Dr. Petra Sollis', role: 'surgeon' },
   { id: 'ana-1', loginId: 'A8001', name: 'Dr. Linus Carrow', role: 'anaesthetist' },
   { id: 'thn-1', loginId: 'T8101', name: 'Nurse Wren Hollow', role: 'theatre_nurse' },
+  { id: 'pat-1', loginId: 'H4101', name: 'Dr. Mira Osk', role: 'pathologist' },
 ];
 
 const PERMISSIONS = {
@@ -80,6 +82,11 @@ const PERMISSIONS = {
   operationNote: ['surgeon'],
   recovery: ['theatre_nurse'],
   recoveryOverride: ['anaesthetist'],
+  // On an operation, domain/histology.js narrows this to the theatre nurse and surgeons.
+  logSpecimen: ['theatre_nurse', ...DOCTOR_ROLES],
+  receiveSpecimen: ['lab'],
+  reportHistology: ['pathologist'],
+  reviewHistology: DOCTOR_ROLES,
 };
 
 export function can(role, action) {

@@ -70,7 +70,7 @@ export const STEPS = [
   ['sign-in page shows demo accounts and rejects a wrong password', async ({ page }) => {
     await page.goto(URL_ + '#/');
     await page.waitForSelector('#login-id');
-    check(await page.locator('table.accounts tbody tr').count() === 14, 'expected 14 demo accounts');
+    check(await page.locator('table.accounts tbody tr').count() === 15, 'expected 15 demo accounts');
     await page.fill('#login-id', 'D1001');
     await page.fill('#login-password', 'wrong');
     await page.click('button:has-text("Sign in")');

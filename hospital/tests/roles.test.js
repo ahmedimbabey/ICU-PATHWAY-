@@ -24,7 +24,7 @@ test('assertCan throws for a forbidden action', () => {
 
 test('ROLES and STAFF cover every role', () => {
   assert.deepEqual(ROLES.map(r => r.id), ['doctor', 'nurse', 'pharmacist', 'lab', 'radiology', 'consultant', 'admin',
-    'surgeon', 'anaesthetist', 'theatre_nurse']);
+    'surgeon', 'anaesthetist', 'theatre_nurse', 'pathologist']);
   for (const r of ROLES) assert.ok(STAFF.some(s => s.role === r.id));
   const cons = STAFF.filter(s => s.role === 'consultant').map(s => s.specialty);
   assert.deepEqual(cons, ['Cardiology', 'Nephrology', 'Infectious Diseases']);

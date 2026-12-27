@@ -4,7 +4,7 @@ import { createDb, emptyState } from '../src/db.js';
 import { makeDb } from './helpers.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 5, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [] });
+const seed = () => ({ version: 6, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {} });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -171,7 +171,7 @@ test('a stored version-1 state is replaced by the seed', () => {
   const db = createDb({ storage, now, seed });
   assert.deepEqual(db.state, seed());
   assert.deepEqual(JSON.parse(storage.data), seed());
-  assert.equal(emptyState().version, 5);
+  assert.equal(emptyState().version, 6);
 });
 
 test('a stored version-2 state is replaced by the seed', () => {
@@ -195,7 +195,7 @@ test('a stored version-4 state is replaced by the seed, once', () => {
 });
 
 test('emptyState has the consent and procedure arrays, and a state missing one reseeds', () => {
-  for (const key of ['consents', 'procedures', 'cases']) {
+  for (const key of ['consents', 'procedures', 'cases', 'histology', 'specimens']) {
     assert.deepEqual(emptyState()[key], [], key);
     const old = JSON.stringify({ ...emptyState(), [key]: undefined, seq: 7 });
     const db = createDb({ storage: fakeStorage(old), now, seed: emptyState });
@@ -279,4 +279,17 @@ test('after a failed save the next commit still goes through', () => {
   storage.setItem = set;
   db.commit(actor, 'note', null, 'two', () => {});
   assert.equal(JSON.parse(storage.data).audit.length, 2);
+});
+
+test('a stored version-5 state is replaced by the seed, once', () => {
+  const storage = fakeStorage(JSON.stringify({ ...seed(), version: 5, seq: 7 }));
+  assert.deepEqual(createDb({ storage, now, seed }).state, seed());
+  assert.deepEqual(JSON.parse(storage.data), seed());
+});
+
+test('a state without the specimen number counters reseeds', () => {
+  for (const histologySeq of [undefined, null, [], 3]) {
+    const storage = fakeStorage(JSON.stringify({ ...seed(), histologySeq, seq: 7 }));
+    assert.deepEqual(createDb({ storage, now, seed }).state, seed());
+  }
 });

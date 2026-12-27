@@ -9,6 +9,7 @@ import {
 import { dayKey, parseLocalDate } from '../time.js';
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
+import { allLabelled, sendSpecimens } from './histology.js';
 import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
 
 const EMERGENCY_CONSENT = CONSENT_TYPES[3];
@@ -427,15 +428,20 @@ export function tickWho(db, actor, caseId, phase, itemId) {
   if (phase === 'timeOut' && finished(c)) throw new Error('Sign out is already complete');
   if (Object.hasOwn(c.who[phase].ticks, itemId)) throw new Error('Already ticked');
   if (phase === 'signIn') assertGate(db, c);
+  if (phase === 'signOut' && itemId === 'specimens' && !allLabelled(db.state, { kind: 'case', id: c.id })) {
+    throw new Error('Confirm every specimen is labelled first');
+  }
   const complete = items.every(i => i.id === itemId || Object.hasOwn(c.who[phase].ticks, i.id));
   const summary = `${PHASES[phase]} ${complete ? 'complete' : 'item ticked'}: ${operationName(c)}`;
-  db.commit(actor, complete ? 'who-phase' : 'who-tick', c.patientId, summary, st => {
+  db.commit(actor, complete ? 'who-phase' : 'who-tick', c.patientId, summary, (st, afterLog) => {
     const record = find(st, caseId);
     const at = db.now().toISOString();
     record.who[phase].ticks[itemId] = { at, by: who(actor) };
     if (!complete) return;
     record.who[phase].completeAt = at;
-    if (phase === 'signOut') useCaseConsents(st, record, at);
+    if (phase !== 'signOut') return;
+    useCaseConsents(st, record, at);
+    sendSpecimens(db, st, actor, { kind: 'case', id: record.id }, at, afterLog);
   });
   return recordById(db, caseId);
 }

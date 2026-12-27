@@ -9,6 +9,7 @@ import { currentStay, getPatient } from './patients.js';
 import { findStaff } from './staff.js';
 import { consentKind, consentState } from './consent.js';
 import { openCase, operationName, who } from './theatre.js';
+import { specimenFields } from './histology.js';
 import { UNIT_NAMES } from './summary.js';
 
 const DAY = 86_400_000;
@@ -131,7 +132,9 @@ export function recordOperationNote(db, actor, caseId, input) {
     throw new Error('Choose an anaesthetist');
   }
   const times = timesFrom(db, input.times, abandoned);
-  if (typeof specimens !== 'boolean') throw new Error('Say whether specimens were sent');
+  // Logged specimens fill these in, and what is entered by hand is ignored.
+  const fromLog = specimenFields(db.state, { kind: 'case', id: caseId });
+  if (!fromLog && typeof specimens !== 'boolean') throw new Error('Say whether specimens were sent');
   if (!Number.isInteger(bloodLoss) || bloodLoss < 0) throw new Error('Blood loss must be a whole number of ml, 0 or more');
   const outcome = complicationsFrom(input);
   const performed = abandoned || operationPerformed === c.operationId ? null : operationPerformed;
@@ -150,8 +153,7 @@ export function recordOperationNote(db, actor, caseId, input) {
       findings: text(input.findings) || null,
       details: text(input.details) || null,
       implants: text(input.implants) || null,
-      specimens,
-      specimenText: specimens ? text(input.specimenText) || null : null,
+      ...(fromLog ?? { specimens, specimenText: specimens ? text(input.specimenText) || null : null }),
       bloodLoss,
       ...outcome,
       postOp: text(input.postOp) || null,

@@ -8,6 +8,7 @@ import {
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 import { eventActive, eventStartSummary, startEventIn } from './bundles.js';
+import { sendSpecimens, specimenFields } from './histology.js';
 import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
 
 const DAY = 86_400_000;
@@ -237,7 +238,10 @@ export function recordDone(db, actor, procId, input) {
   const times = timesFrom(db, proc, input);
   if (!Number.isInteger(attempts) || attempts < 1) throw new Error('Attempts must be a whole number, 1 or more');
   const outcome = complicationsFrom(input);
-  if (typeof specimens !== 'boolean') throw new Error('Say whether specimens were sent');
+  // Logged specimens fill these in, and what is entered by hand is ignored.
+  const source = { kind: 'procedure', id: procId };
+  const fromLog = specimenFields(db.state, source);
+  if (!fromLog && typeof specimens !== 'boolean') throw new Error('Say whether specimens were sent');
   const event = procedure.createsEvent ?? null;
   if (event && typeof input.deviceInPlace !== 'boolean') throw new Error('Say whether the device is in place');
   const deviceInPlace = event ? input.deviceInPlace : null;
@@ -263,8 +267,7 @@ export function recordDone(db, actor, procId, input) {
         ...times,
         attempts,
         ...outcome,
-        specimens,
-        specimenText: specimens ? text(input.specimenText) || null : null,
+        ...(fromLog ?? { specimens, specimenText: specimens ? text(input.specimenText) || null : null }),
         technique: text(input.technique) || null,
         deviceInPlace,
         deviceNote: alreadyRecorded ? 'already recorded' : null,
@@ -273,6 +276,7 @@ export function recordDone(db, actor, procId, input) {
         recordedAt: at,
       },
     });
+    sendSpecimens(db, st, actor, source, at, afterLog);
   });
   return recordById(db, procId);
 }
@@ -285,6 +289,8 @@ export function abandonProcedure(db, actor, procId, reason) {
   db.commit(actor, 'procedure-abandoned', proc.patientId, `Procedure abandoned: ${reason}`, (st, afterLog) => {
     const at = db.now().toISOString();
     Object.assign(find(st, procId), { status: 'abandoned', abandoned: { at, by: who(actor), reason } });
+    // What was taken before it was abandoned still goes to the lab.
+    sendSpecimens(db, st, actor, { kind: 'procedure', id: procId }, at, afterLog);
     const consent = st.consents.find(c => c.id === proc.consentId);
     if (!withdrawal || !consent || consent.usedBy || consent.withdrawn) return;
     consent.withdrawn = { at, by: who(actor), reason: withdrawal };
