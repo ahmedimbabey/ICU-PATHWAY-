@@ -21,6 +21,8 @@ import { handoverFor } from '../src/domain/handover.js';
 import { shiftWindow } from '../src/time.js';
 import { procedureStatus, procedureAlerts, proceduresFor } from '../src/domain/procedures.js';
 import { consentState, cleanSignature } from '../src/domain/consent.js';
+import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
+import { caseFlags } from '../src/domain/surgery-note.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -325,4 +327,47 @@ test('no nursing note speaks of a central line site before the line is in', () =
   const inserted = Date.parse(events.find(e => e.patientId === id && e.type === 'central_line').insertedAt);
   const early = notes.filter(n => n.patientId === id && Date.parse(n.signedAt) < inserted && /line site/i.test(n.text));
   assert.deepEqual(early, []);
+});
+
+test('seed has theatre data', () => {
+  // Both shift changes and just after midnight.
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const db = dbAt(now);
+    const patient = id => db.state.patients.find(p => p.id === id);
+    const named = name => db.state.patients.find(p => p.name === name);
+    const day = n => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const rows = (theatre, n) => casesOn(db, theatre, day(n))
+      .map(c => [patient(c.patientId).name, caseStatus(db, c, now).label]);
+
+    assert.deepEqual(rows('or1', 0), [['Rosalind Heskett', 'Done'], ['Nadia Fenton', 'Done'], ['Tobias Ancrum', 'Ready for theatre']]);
+    assert.deepEqual(rows('or2', 0), [['Bertram Oakes', 'In recovery'], ['Maribel Tashe', 'Operation in progress'],
+      ['Alaric Dunmore', 'Consent pending'], ['Hollis Brandt', 'Cancelled']]);
+    const pending = casesFor(db, named('Alaric Dunmore').id)[0];
+    const { readiness } = caseStatus(db, pending, now);
+    assert.deepEqual([readiness.surgical, readiness.anaesthesia], ['ok', 'missing']);
+    assert.equal(caseConsentPending(db, named('Alaric Dunmore'), now), true);
+    assert.equal(casesFor(db, named('Hollis Brandt').id)[0].cancelled.reason, 'Theatre time ran out');
+
+    const [emergency] = casesFor(db, named('Rosalind Heskett').id);
+    const consent = db.state.consents.find(c => c.id === emergency.emergencyConsentId);
+    assert.deepEqual([emergency.operationId, emergency.urgency, consent.secondDoctor.id], ['laparotomy', 'Emergency', 'ana-1']);
+    assert.deepEqual([emergency.note.additional.choice, emergency.note.additional.items], ['Covered by consent', ['Bowel resection']]);
+    assert.ok(named('Rosalind Heskett').er, 'came through the ER');
+
+    const after = db.state.cases.filter(c => caseFlags(db, c, now).consentAfterSurgery);
+    assert.deepEqual(after.map(c => [patient(c.patientId).name, c.date, c.note.additional.choice]),
+      [['Perdita Wexcombe', day(-1), 'Not done — needs consent after waking']]);
+    assert.equal(caseStatus(db, after[0], now).label, 'Done');
+    assert.equal(['or1', 'or2'].flatMap(t => casesOn(db, t, day(1))).length, 2);
+
+    // The smoke test builds on these.
+    for (const name of ['Juniper Cask', 'Cedric Holloway', 'Agnes Thornbury', 'Lysandra Pell']) {
+      assert.equal(casesFor(db, named(name).id).length, 0, name);
+    }
+    assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
+    assert.ok(handoverFor(db, 'icu', now).patients.some(c => c.theatre?.listed.length));
+  }
 });

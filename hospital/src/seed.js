@@ -12,7 +12,12 @@ import { verifyMed, rejectMed, recordDose } from './domain/pharmacy.js';
 import { startEvent, endEvent, tickItem, windowFor } from './domain/bundles.js';
 import { recordFluid, recordHourlyObs, recordVent } from './domain/icu-entries.js';
 import { recordRate } from './domain/infusions.js';
-import { entryWindowStart } from './time.js';
+import { entryWindowStart, dayKey } from './time.js';
+import {
+  THEATRES, OPERATIONS, ANAESTHESIA_RISKS, PREOP_CHECKLIST, WHO_CHECKLIST, ALDRETE, CANCEL_REASONS, ADDITIONAL_CHOICES,
+} from './data/theatre.js';
+import { bookCase, linkCaseConsent, recordCaseEmergencyConsent, setFastingTimes, answerPreop, skipPreop, tickWho, cancelCase } from './domain/theatre.js';
+import { recordOperationNote, arriveRecovery, scoreAldrete, dischargeRecovery } from './domain/surgery-note.js';
 import { buildDischargeSummary } from './domain/summary.js';
 import { triagePatient, triageExisting, markSeen, setDecision } from './domain/er.js';
 import { makeAccount } from './domain/staff.js';
@@ -34,6 +39,7 @@ const MIN = 60_000;
 const staff = id => STAFF.find(s => s.id === id);
 const [DOC, NURSE, PHARM, LAB, RAD, ADMIN] = ['doc-1', 'nur-1', 'pha-1', 'lab-1', 'rad-1', 'adm-1'].map(staff);
 const CONSULTANT = Object.fromEntries(STAFF.filter(s => s.specialty).map(s => [s.specialty, s]));
+const [SURGEON, SURGEON_2, ANAES, THEATRE_NURSE] = ['sur-1', 'sur-2', 'ana-1', 'thn-1'].map(staff);
 const ENDS_ON_MOVE = ['sepsis', 'chest_pain', 'stroke', 'intubated'];
 const FOLLOW_UP = 'Medical clinic review in 2 weeks; repeat chemistry and chest X-ray in 6 weeks.';
 
@@ -237,6 +243,46 @@ const SEED_PROCEDURES = {
     emergency: { at: 13, reason: EMERGENCY_REASONS[1], secondDoctorId: 'doc-2' }, timeout: 12, done: [19, 16, 10] }],
 };
 
+// Theatre cases, by patient name, booked in this order (which is the list order, an Emergency going to the top).
+// Today's times are minutes before now, so at night some of today's steps fall on the evening before; with
+// `yesterday` they are minutes after 09:00 yesterday. day: the list's date in days from today. list: index of
+// the theatre. consents: [slot, at]. preop = when the checklist is done. signIn, timeOut, signOut = WHO phases.
+// note.times = into theatre, anaesthesia start, knife to skin, closure, out of theatre. recovery: aldrete =
+// [when, points of each item], discharge = [when, destination].
+const SEED_CASES = [
+  { name: 'Nadia Fenton', op: 'lap_appendix', book: 600, list: 0, urgency: 'Urgent', indication: 'Acute appendicitis',
+    consents: [['surgical', 590], ['anaesthesia', 580]], preop: 550, signIn: 520, timeOut: 505, signOut: 445,
+    note: { at: 435, times: [525, 515, 500, 455, 440], findings: 'Inflamed appendix, not perforated', specimens: 'Appendix', bloodLoss: 20 },
+    recovery: { arrive: 438, aldrete: [400, [2, 2, 2, 2, 2]], discharge: [390, 'unit'] } },
+  { name: 'Tobias Ancrum', op: 'tracheostomy', book: 540, list: 0, urgency: 'Elective', indication: 'Prolonged ventilation',
+    decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
+    consents: [['surgical', 530], ['anaesthesia', 525]], preop: 100 },
+  { name: 'Bertram Oakes', op: 'hernia', side: 'Right', book: 500, list: 1, urgency: 'Elective', indication: 'Symptomatic right inguinal hernia',
+    anaesthesia: 'Spinal', consents: [['surgical', 490], ['anaesthesia', 485]], preop: 300, signIn: 200, timeOut: 190, signOut: 60,
+    note: { at: 50, times: [205, 198, 185, 70, 62], findings: 'Indirect hernia, mesh repair', implants: 'Polypropylene mesh', bloodLoss: 30 },
+    recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] } },
+  { name: 'Maribel Tashe', op: 'laparotomy', book: 480, list: 1, urgency: 'Urgent', indication: 'Perforated sigmoid diverticulitis',
+    consents: [['surgical', 470], ['anaesthesia', 465], ['blood', 460]], preop: 150, signIn: 80, timeOut: 70 },
+  { name: 'Alaric Dunmore', op: 'debridement', side: 'Left', book: 460, list: 1, urgency: 'Elective', indication: 'Necrotic heel ulcer',
+    consents: [['surgical', 450]] },
+  { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 440, list: 1, urgency: 'Elective', indication: 'Locked left knee',
+    anaesthesia: 'Regional block', cancel: [120, CANCEL_REASONS.indexOf('Theatre time ran out')] },
+  { name: 'Rosalind Heskett', op: 'laparotomy', book: 270, list: 0, urgency: 'Emergency', indication: 'Peritonitis with septic shock',
+    emergency: 265, skip: 260, signIn: 250, timeOut: 235, signOut: 145,
+    note: { at: 135, times: [255, 248, 232, 150, 142], findings: 'Ischaemic small bowel, resected', specimens: 'Small bowel', bloodLoss: 400,
+      covered: 'Bowel resection' },
+    recovery: { arrive: 140, aldrete: [100, [2, 2, 1, 2, 2]], discharge: [90, 'icu'] } },
+  { name: 'Perdita Wexcombe', op: 'lap_chole', yesterday: true, book: 0, list: 0, day: -1, urgency: 'Urgent', indication: 'Acute cholecystitis',
+    surgeon: SURGEON_2.id, consents: [['surgical', 10], ['anaesthesia', 20]], preop: 60, signIn: 90, timeOut: 105, signOut: 200,
+    note: { at: 210, times: [80, 85, 110, 185, 195], findings: 'Inflamed gallbladder. Incidental right ovarian cyst.', specimens: 'Gallbladder',
+      bloodLoss: 50, notDone: 'Right ovarian cyst, about 6 cm' },
+    recovery: { arrive: 205, aldrete: [235, [2, 2, 2, 2, 2]], discharge: [245, 'unit'] } },
+  { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 28, list: 0, day: 1, urgency: 'Elective', indication: 'Locked left knee, rebooked',
+    anaesthesia: 'Regional block', consents: [['surgical', 26], ['anaesthesia', 24]] },
+  { name: 'Orin Vexley', op: 'debridement', side: 'Right', book: 20, list: 0, day: 1, minutes: 30, urgency: 'Elective',
+    indication: 'Pressure injury of the right heel', surgeon: SURGEON_2.id },
+];
+
 // Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.
 const riskAnswers = (tool, picks) => Object.fromEntries(tool.items.map((item, i) => [item.id, Math.min(picks[i] ?? 0, item.options.length - 1)]));
 
@@ -387,6 +433,89 @@ export function buildSeed(now) {
     }
   };
 
+  // One sample theatre case. The catalogue and the theatres are user-editable, so a case whose operation has gone
+  // is left out.
+  const scheduleCase = (spec, index) => {
+    if (!Object.hasOwn(OPERATIONS, spec.op)) return;
+    const operation = OPERATIONS[spec.op];
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 9).getTime();
+    const when = m => (spec.yesterday ? yesterday + m * MIN : nowMs - m * MIN);
+    const iso = m => new Date(when(m)).toISOString();
+    const sign = who => squiggle(`${spec.name} theatre ${index} ${who}`);
+    const side = operation.sides ? spec.side : null;
+    const anaesthesiaType = spec.anaesthesia ?? 'General';
+    const surgeon = staff(spec.surgeon ?? SURGEON.id);
+    const patient = () => db.state.patients.find(p => p.name === spec.name);
+    const booked = { id: null };
+    const step = (m, fn) => { if (m != null) at(when(m), fn); };
+    const record = () => db.state.cases.find(c => c.id === booked.id);
+
+    step(spec.book, () => {
+      booked.id = bookCase(db, surgeon, patient().id, {
+        operationId: spec.op, side, urgency: spec.urgency, indication: spec.indication, anaesthesiaType,
+        theatreId: (THEATRES[spec.list] ?? THEATRES[0]).id, date: dayKey(now, spec.day ?? 0),
+        surgeonId: surgeon.id, anaesthetistId: ANAES.id, ...(spec.minutes && { minutes: spec.minutes }),
+      }).id;
+    });
+    for (const [slot, m] of spec.consents ?? []) {
+      step(m, () => {
+        // Blood is the transfusion consent, taken by any doctor; it is skipped if the case needs none.
+        if (slot === 'blood' && !record().bloodLikely) return;
+        const actor = { surgical: surgeon, anaesthesia: ANAES, blood: DOC }[slot];
+        const subject = {
+          surgical: { kind: 'surgical', procedureId: spec.op, side, additional: operation.additional },
+          anaesthesia: { kind: 'anaesthesia', anaesthesiaType },
+          blood: { procedureId: 'transfusion' },
+        }[slot];
+        const info = { surgical: operation, anaesthesia: { risks: ANAESTHESIA_RISKS[anaesthesiaType] }, blood: PROCEDURES.transfusion }[slot];
+        const { decisionMaker } = spec;
+        const consent = signConsent(db, actor, patient().id, {
+          ...subject, type: decisionMaker ? CONSENT_TYPES[2] : CONSENT_TYPES[0], capacity: !decisionMaker, decisionMaker,
+          risks: info?.risks ?? [], benefits: info?.benefits ?? [], alternatives: info?.alternatives ?? [],
+          consenter: { name: decisionMaker?.name ?? spec.name, signature: sign(`${slot} consenter`) },
+          witness: { staffId: NURSE.id, signature: sign(`${slot} witness`) },
+          doctorSignature: sign(`${slot} doctor`),
+        });
+        linkCaseConsent(db, actor, booked.id, slot, consent.id);
+      });
+    }
+    step(spec.emergency, () => recordCaseEmergencyConsent(db, surgeon, booked.id, {
+      reason: EMERGENCY_REASONS[0], secondDoctorId: ANAES.id, additional: operation.additional,
+      doctorSignature: sign('doctor'), secondDoctorSignature: sign('second doctor'),
+    }));
+    step(spec.skip, () => skipPreop(db, surgeon, booked.id));
+    step(spec.preop, () => {
+      setFastingTimes(db, NURSE, booked.id, { lastFood: iso(spec.preop + (spec.yesterday ? -480 : 480)), lastFluid: iso(spec.preop + (spec.yesterday ? -180 : 180)) });
+      for (const item of PREOP_CHECKLIST) answerPreop(db, NURSE, booked.id, item.id, item.id === 'pregnancy' ? 'N/A' : 'Yes');
+    });
+    for (const phase of ['signIn', 'timeOut', 'signOut']) {
+      step(spec[phase], () => WHO_CHECKLIST[phase].forEach(item => tickWho(db, THEATRE_NURSE, booked.id, phase, item.id)));
+    }
+    const { note, recovery, cancel } = spec;
+    if (note) {
+      step(note.at, () => {
+        const [intoTheatre, anaesthesiaStart, knifeToSkin, closure, outOfTheatre] = note.times.map(iso);
+        let additional = { choice: ADDITIONAL_CHOICES[0] };
+        if (operation.additional.includes(note.covered)) additional = { choice: ADDITIONAL_CHOICES[1], items: [note.covered] };
+        if (note.notDone) additional = { choice: ADDITIONAL_CHOICES[3], findingText: note.notDone };
+        recordOperationNote(db, surgeon, booked.id, {
+          operationPerformed: spec.op, anaesthetistId: ANAES.id,
+          times: { intoTheatre, anaesthesiaStart, knifeToSkin, closure, outOfTheatre },
+          findings: note.findings, implants: note.implants, specimens: !!note.specimens, specimenText: note.specimens,
+          bloodLoss: note.bloodLoss, complications: ['None'], additional,
+        });
+      });
+    }
+    if (recovery) {
+      step(recovery.arrive, () => arriveRecovery(db, THEATRE_NURSE, booked.id, clock.toISOString()));
+      const [m, points] = recovery.aldrete;
+      step(m, () => scoreAldrete(db, THEATRE_NURSE, booked.id, Object.fromEntries(ALDRETE.map((item, i) => [item.id, points[i] ?? 2]))));
+      const [left, destination] = recovery.discharge ?? [];
+      step(left, () => dischargeRecovery(db, THEATRE_NURSE, booked.id, destination));
+    }
+    if (cancel) step(cancel[0], () => cancelCase(db, surgeon, booked.id, CANCEL_REASONS[cancel[1]] ?? CANCEL_REASONS[0]));
+  };
+
   for (const s of ROWS) {
     const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
     const end = s.out != null ? startMs + s.out * H : Infinity;
@@ -494,6 +623,8 @@ export function buildSeed(now) {
     if (a.decision) at(ago(a.decision[1]), () => setDecision(db, DOC, id.value, a.decision[0]));
     if (a.unidentified) scheduleProcedures('unidentified', id);
   }
+
+  SEED_CASES.forEach(scheduleCase);
 
   // Per unit, the first shift bundle (else daily) gets its last item missed in the previous and current
   // window of `now`, so overdue items exist whatever the clock. Derived from the live bundle list.

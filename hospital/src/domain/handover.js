@@ -1,7 +1,7 @@
 // Shift handover: one card per active patient, built from the chart, plus a concerns line per shift.
 // Only signed notes are read, never drafts. The concerns text never goes into an audit summary.
 import { assertCan } from '../roles.js';
-import { shiftWindow } from '../time.js';
+import { shiftWindow, dayKey } from '../time.js';
 import { getPatient, guardActive, listUnit, currentStay } from './patients.js';
 import { latestNews2 } from './news2.js';
 import { vitalsFor, flagVitals } from './vitals.js';
@@ -15,6 +15,8 @@ import { riskStatus } from './risk.js';
 import { dischargePlanStatus } from './discharge-plan.js';
 import { proceduresFor, procedureStatus } from './procedures.js';
 import { procedureInfo } from '../data/procedures.js';
+import { casesFor, caseStatus, operationName } from './theatre.js';
+import { operationInfo, ADDITIONAL_CHOICES, ABANDONED_BEFORE_START } from '../data/theatre.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
@@ -89,6 +91,47 @@ function procedureBlock(db, patientId, shift) {
   return done.length || planned.length ? { done, planned } : null;
 }
 
+// An operation is done, for handover, once signed out: at the noted time out of theatre, else at sign out.
+const finishedAt = c => c.note?.times.outOfTheatre ?? c.who.signOut.completeAt;
+
+function doneOperation(c) {
+  const { note } = c;
+  const abandoned = note?.operationPerformed === ABANDONED_BEFORE_START;
+  const performed = note && !abandoned ? operationInfo(note.operationPerformed).name : operationName(c);
+  const { choice, items } = note?.additional ?? {};
+  return {
+    name: performed,
+    side: c.side,
+    at: finishedAt(c),
+    abandoned,
+    // null until the operation note is written.
+    complications: note ? note.complications.map(x => (x === 'Other' ? `Other: ${note.complicationOther}` : x)).join(', ') : null,
+    additional: !choice || choice === ADDITIONAL_CHOICES[0] ? null : [choice, items.join(', ')].filter(Boolean).join(': '),
+  };
+}
+
+// Operations done within the shift, and those of today and tomorrow with their status now, along with any the
+// patient is still in theatre or recovery for; null when there are neither.
+function theatreBlock(db, patientId, shift) {
+  const now = db.now();
+  const all = casesFor(db, patientId);
+  const [today, tomorrow] = [dayKey(now), dayKey(now, 1)];
+  const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
+  const done = all.filter(c => !c.cancelled && c.who.signOut.completeAt && inShift(finishedAt(c)))
+    .sort((a, b) => Date.parse(finishedAt(a)) - Date.parse(finishedAt(b)))
+    .map(doneOperation);
+  const inTheatre = c => !c.cancelled && c.who.signIn.completeAt && !c.recovery?.dischargedAt;
+  const listed = all.filter(c => c.date === today || c.date === tomorrow || inTheatre(c))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.theatreId.localeCompare(b.theatreId) || a.position - b.position)
+    .map(c => ({
+      name: operationName(c),
+      side: c.side,
+      day: c.date === today ? 'Today' : c.date === tomorrow ? 'Tomorrow' : c.date,
+      label: caseStatus(db, c, now).label,
+    }));
+  return done.length || listed.length ? { done, listed } : null;
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -104,6 +147,7 @@ function card(db, patient, shift, now) {
   };
   const drug = orderId => db.state.orders.find(o => o.id === orderId)?.details.drug ?? 'Unknown drug';
   const procedures = procedureBlock(db, pid, shift);
+  const theatre = theatreBlock(db, pid, shift);
 
   return {
     patient: structuredClone(patient),
@@ -112,6 +156,7 @@ function card(db, patient, shift, now) {
     ...(currentStay(patient).unit === 'er' ? { er: erBlock(db, patient) } : {}),
     ...(currentStay(patient).unit === 'ward' ? { ward: wardBlock(db, patient, shift) } : {}),
     ...(procedures ? { procedures } : {}),
+    ...(theatre ? { theatre } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeDb, DOC, NURSE, ADMIN, PHARM, LAB } from './helpers.js';
+import { makeDb, DOC, NURSE, ADMIN, PHARM, LAB, SURGEON, ANAES, THEATRE_NURSE } from './helpers.js';
+import { bookCase, recordCaseEmergencyConsent, skipPreop, tickWho, cancelCase } from '../src/domain/theatre.js';
+import { recordOperationNote } from '../src/domain/surgery-note.js';
+import { makeAccount } from '../src/domain/staff.js';
+import { STAFF } from '../src/roles.js';
+import { WHO_CHECKLIST } from '../src/data/theatre.js';
 import { admitPatient, transferPatient, dischargePatient } from '../src/domain/patients.js';
 import { recordVitals } from '../src/domain/vitals.js';
 import { createOrder, resultLab } from '../src/domain/orders.js';
@@ -420,4 +425,57 @@ test('procedure alerts: consent pending while planned, emergency procedure for 2
   dischargePatient(db, DOC, pid, 'Home');
   setNow(at(10));
   assert.deepEqual(alerts(at(10)), { consentPending: false, emergencyProcedure: false });
+});
+
+test('handover shows theatre cases today/tomorrow and done this shift', () => {
+  const { db, setNow } = makeDb(at(8));
+  db.state.staff = STAFF.map(s => makeAccount({ ...s, password: 'demo1234', salt: `t-${s.id}` }));
+  const pid = admit(db, 'W1', 'ward');
+  const other = admit(db, 'W2', 'ward');
+  const signature = squiggle('x');
+  const book = (patientId, over = {}) => bookCase(db, SURGEON, patientId, {
+    operationId: 'laparotomy', urgency: 'Emergency', theatreId: 'or1', date: '2026-12-20', anaesthesiaType: 'General',
+    indication: 'Secret indication', surgeonId: SURGEON.id, anaesthetistId: ANAES.id, ...over,
+  });
+  const block = (now = db.now()) => card(db, 'ward', now, pid).theatre;
+  assert.equal(block(), undefined, 'omitted when there is nothing');
+
+  // Outside today and tomorrow: not listed.
+  book(pid, { date: '2026-12-22', urgency: 'Elective' });
+  assert.equal(block(), undefined);
+
+  const run = book(pid);
+  recordCaseEmergencyConsent(db, SURGEON, run.id, {
+    reason: 'Life-threatening emergency', secondDoctorId: ANAES.id, additional: ['Bowel resection'],
+    doctorSignature: signature, secondDoctorSignature: signature,
+  });
+  skipPreop(db, SURGEON, run.id);
+  const phase = (c, name) => WHO_CHECKLIST[name].forEach(i => tickWho(db, THEATRE_NURSE, c.id, name, i.id));
+  phase(run, 'signIn');
+  phase(run, 'timeOut');
+  const next = book(pid, { date: '2026-12-21', urgency: 'Elective', operationId: 'lap_chole' });
+  cancelCase(db, SURGEON, next.id, 'Theatre time ran out');
+  assert.deepEqual(block().listed.map(x => [x.day, x.name, x.label]), [
+    ['Today', 'Laparotomy', 'Operation in progress'],
+    ['Tomorrow', 'Laparoscopic cholecystectomy', 'Cancelled'],
+  ]);
+  assert.deepEqual(block().done, []);
+
+  setNow(at(10));
+  phase(run, 'signOut');
+  const time = m => at(9, m).toISOString();
+  recordOperationNote(db, SURGEON, run.id, {
+    operationPerformed: 'laparotomy', anaesthetistId: ANAES.id, specimens: false, bloodLoss: 100, complications: ['Other'],
+    complicationOther: 'Ileus', additional: { choice: 'Covered by consent', items: ['Bowel resection'] },
+    times: { intoTheatre: time(0), anaesthesiaStart: time(5), knifeToSkin: time(10), closure: time(40), outOfTheatre: time(50) },
+  });
+  assert.deepEqual(block().done, [{
+    name: 'Laparotomy', side: null, at: time(50), abandoned: false, complications: 'Other: Ileus',
+    additional: 'Covered by consent: Bowel resection',
+  }]);
+  assert.equal(card(db, 'ward', db.now(), other).theatre, undefined);
+  // Two days on, nothing was done this shift; a patient still not out of recovery stays listed under the case's date.
+  setNow(at(8, 0, 22));
+  assert.deepEqual(block().done, []);
+  assert.deepEqual(block().listed.map(x => [x.day, x.label]), [['2026-12-20', 'Sign out done'], ['Today', 'Consent pending']]);
 });

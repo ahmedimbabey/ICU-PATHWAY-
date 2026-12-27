@@ -42,8 +42,9 @@ const whoAt = x => `${x.by.name}, ${fmtDateTime(x.at)}`;
 
 // ---- chips ----
 
-// { text, cls } for each theatre chip of an admitted patient: open cases left on a past date and never signed
-// in, the next open case from today on, whether the patient is in theatre, and what is left to do afterwards.
+// { text, board, cls } for each theatre chip of an admitted patient: open cases left on a past date and never
+// signed in, the next open case from today on, whether the patient is in theatre, and what is left to do
+// afterwards. `board` is the short text of the unit boards, null where they show nothing (a future case).
 export function surgeryChipList(db, patient, now) {
   if (patient.dischargedAt) return [];
   const cases = casesFor(db, patient.id);
@@ -56,12 +57,17 @@ export function surgeryChipList(db, patient, now) {
   for (const c of [...left, ...(next ? [next] : [])]) {
     const { label } = caseStatus(db, c, now);
     const day = c.date === today ? 'today' : fmtDayMonth(`${c.date}T00:00`);
-    chips.push({ text: `Theatre ${day}: ${operationName(c)} · ${label.toLowerCase()}`, cls: label === 'Consent pending' ? 'review' : 'pending' });
+    chips.push({
+      text: `Theatre ${day}: ${operationName(c)} · ${label.toLowerCase()}`,
+      board: c.date > today ? null : `Theatre ${day}`,
+      cls: label === 'Consent pending' ? 'review' : 'pending',
+    });
   }
-  if (cases.some(c => signedIn(c) && !over(c))) chips.push({ text: 'In theatre', cls: 'pending' });
+  const flag = (text, cls) => chips.push({ text, board: text, cls });
+  if (cases.some(c => signedIn(c) && !over(c))) flag('In theatre', 'pending');
   const flags = cases.map(c => caseFlags(db, c, now));
-  if (flags.some(f => f.consentAfterSurgery)) chips.push({ text: 'Consent needed after surgery', cls: 'review' });
-  if (flags.some(f => f.icuTransferNeeded)) chips.push({ text: 'ICU transfer needed', cls: 'review' });
+  if (flags.some(f => f.consentAfterSurgery)) flag('Consent needed after surgery', 'review');
+  if (flags.some(f => f.icuTransferNeeded)) flag('ICU transfer needed', 'review');
   return chips;
 }
 
@@ -191,13 +197,13 @@ function moveForm(ctx, c, close) {
 
 // ---- the case card ----
 
-function statusChip(label) {
+export function statusChip(label) {
   const cls = label === 'Consent pending' || label === 'Cancelled' || label === 'Not done — discharged' ? 'review'
     : label.startsWith('Done') ? 'state-done' : 'pending';
   return el('span', { cls: `chip ${cls}`, text: label });
 }
 
-function readinessChips(c, readiness) {
+export function readinessChips(readiness) {
   const chip = (label, state) => el('span', {
     cls: `chip ${state === 'na' ? '' : state === 'ok' || state === 'skipped' ? 'state-done' : 'review'}`,
     text: `${label} ${state === 'na' ? '—' : state === 'ok' || state === 'skipped' ? '✓' : '✗'}`,
@@ -219,7 +225,7 @@ function caseCard(ctx, patient, c) {
     el('p', { cls: 'note-text', text: `Indication: ${c.indication}` }),
     el('p', { cls: 'muted', text: `Booked ${fmtDateTime(c.bookedAt)} by ${c.bookedBy.name}` }));
   if (c.cancelled) card.append(el('p', { text: `Cancelled ${fmtDateTime(c.cancelled.at)} by ${c.cancelled.by.name}: ${c.cancelled.reason}` }));
-  else if (open) card.append(readinessChips(c, readiness));
+  else if (open) card.append(readinessChips(readiness));
 
   card.append(consentBlock(ctx, patient, c, readiness, open));
   card.append(preopBlock(ctx, c, open));

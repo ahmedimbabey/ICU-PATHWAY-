@@ -1,6 +1,6 @@
 # Hospital record prototype
 
-A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, department order queues, and per-unit care bundles with compliance reporting.
+A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, department order queues, and per-unit care bundles with compliance reporting.
 
 > **Prototype — sample data only, not for clinical use.** This text is shown on every screen. All patients and staff are fictional.
 
@@ -42,17 +42,17 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Role | What they do |
 |---|---|
 | Doctor | ER triage, mark seen and decide disposition; admit, transfer and discharge; doctor notes; place orders; record vitals; tick bundle items and start/end events; take consent, plan and record procedures, time-out; shift handover |
-| Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; procedure time-out; shift handover |
+| Nurse | ER triage and bed assignment; nursing notes; record vitals; give doses on the MAR; tick bundle items and start/end events; procedure time-out; pre-op checklist; shift handover |
 | Pharmacist | Pharmacy queue: verify or reject medication orders (allergy warnings shown) |
 | Lab | Lab queue: enter results |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts |
-| Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures |
-| Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures |
-| Theatre nurse | Reads charts; operating theatre work is not built yet |
+| Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note |
+| Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
+| Theatre nurse | Pre-op checklist; WHO checklist; recovery (arrival, Aldrete score, discharge) |
 
-Everyone can read charts and the compliance page. The audit page is admin-only.
+Everyone can read charts, the Theatres page and the compliance page. Surgeons, anaesthetists and theatre nurses start on the Theatres page. The audit page is admin-only.
 
 ## Draft notes
 
@@ -140,15 +140,35 @@ The **Procedures** tab of a chart holds the patient's procedure records and cons
 
 The catalogue, its consent requirements, the risks, benefits and alternatives, the lists, the time-out checklist, the 30 days and the 2 hours are placeholders in `src/data/procedures.js`.
 
+## Operating theatre
+
+The **Theatres** page shows one list per theatre for a day: **Previous day**, **Today**, **Next day** or a chosen date. Each case has its position, estimated start, patient, operation and side, urgency, surgeon, status and what is ready (surgical, anaesthesia and blood consent, pre-op). A summary counts the day's cases, those waiting for consent, patients in theatre (signed in and not yet out of recovery) and cancellations. Each patient's cases are worked on the **Surgery** tab of their chart.
+
+**Flow.** A surgeon **books** a case (operation, side, urgency, theatre, date up to 60 days ahead, anaesthesia, blood likely, minutes, indication, surgeon and anaesthetist). A nurse completes the **pre-op checklist**. The theatre team ticks the WHO checklist in order: **sign in**, **time out**, **sign out**. The surgeon writes the **operation note** (written once; corrections are addenda). A theatre nurse records **arrival in recovery** and **Aldrete** scores, and discharges the patient back to their unit, or to ICU, when the latest score is 9 or more (or an anaesthetist overrides) and the note is written. A case can be cancelled, with a reason, until sign in is complete.
+
+**Consent before the operating room.** Surgical consent (surgeon), which lists the additional procedures that may be needed; anaesthesia consent (anaesthetist), not needed for a local anaesthetic; and transfusion consent when blood is likely. Sign in is refused until the pre-op checklist is done and each required consent is linked and valid. For an **Emergency** case two doctors can sign instead (this covers blood only for a life-threatening emergency), and the pre-op checklist can be skipped.
+
+**Consent in the operating room.** The operation note states how any unplanned additional procedure was consented: **none**, **covered by consent** (picked from the consented list), **life-threatening** (a second doctor agrees) or **not done — needs consent after waking**, which stays flagged until a surgeon records that it was discussed with the patient.
+
+**The patient keeps their bed** while in theatre and recovery: there is no theatre unit, and the case status says where they are. Discharging to ICU raises **ICU transfer needed** until a doctor transfers them.
+
+**Scheduling is a simple list.** A new case goes to the end of its theatre's list for that day, an Emergency to the top; surgeons move cases with ▲ ▼ until sign in. Start times are estimates: 08:00 plus the minutes of the cases before, cancelled ones skipped. There are no sessions, rosters or clash checks.
+
+**Boards and handover.** Unit boards show **Theatre today** (or the date of a case left over from an earlier day), **In theatre**, **Consent needed after surgery** and **ICU transfer needed** in Alerts; **Consent pending** also covers a case booked for today or tomorrow without its consents. Handover cards list the operations done in the shift (complications and any additional procedure, or abandoned) and those of today and tomorrow, with status.
+
+**Sample data.** Today's lists hold cases at each stage, including an emergency laparotomy from the ER; there is one case yesterday waiting for consent after waking and two tomorrow. The times are set back from when the data is made, so just after midnight some of today's cases show steps timed the previous evening.
+
+The theatres, operations, anaesthesia types and risks, checklists, lists and Aldrete wording are placeholders in `src/data/theatre.js`.
+
 ## Shift handover
 
 Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
 
-There is one card per active patient in bed order (waiting ER patients last): bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, procedures done this shift and planned (when there are any), bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
+There is one card per active patient in bed order (waiting ER patients last): bed, name, age/sex, diagnosis, allergies, NEWS2, abnormal values from the newest vitals set (whenever it was taken), abnormal labs, doses given, held or refused this shift, pending orders and consults, procedures done this shift and planned (when there are any), operations done this shift and booked for today and tomorrow, bundle items due or overdue, the latest signed nursing and doctor note this shift (first line), with any addendum signed since on its own **Addendum:** line, and a **Concerns / plan** line.
 
 The concerns line belongs to one shift: saving again replaces it, showing who saved it and when, and the next shift starts empty. A page opened in one shift cannot save into the next: it reloads and asks you to check first. **Print** opens the browser's print dialog; controls are left off and each card is kept on one page. Only saved concerns are printed; you are asked first if some are unsaved.
 
-**Show previous shift** opens the shift that just ended, read-only: its doses, notes, concerns and procedures done, with the latest NEWS2, vitals, labs and orders. For the first hour of a shift the current page also shows a notice that the shift has changed, linking to it. Both cover the patients in the unit now.
+**Show previous shift** opens the shift that just ended, read-only: its doses, notes, concerns, procedures and operations done, with the latest NEWS2, vitals, labs and orders. For the first hour of a shift the current page also shows a notice that the shift has changed, linking to it. Both cover the patients in the unit now.
 
 The top-bar **Handover** link opens the unit you are viewing, otherwise ICU.
 

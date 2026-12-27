@@ -15,6 +15,8 @@ import { escalationStatus } from '../domain/escalation.js';
 import { riskStatus } from '../domain/risk.js';
 import { dischargePlanStatus } from '../domain/discharge-plan.js';
 import { procedureAlerts } from '../domain/procedures.js';
+import { caseConsentPending } from '../domain/theatre.js';
+import { surgeryChipList } from './surgery.js';
 import { obsText, escalationText, escalationFlag, riskChips, dischargeText } from './ward.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
@@ -116,7 +118,12 @@ function icuCells(db, patientId, now) {
   ];
 }
 
-export function alertChips(a, news2Score, procedures) {
+const theatreAlerts = (db, p, now) => ({
+  chips: surgeryChipList(db, p, now).filter(c => c.board),
+  consentPending: caseConsentPending(db, p, now),
+});
+
+export function alertChips(a, news2Score, procedures, theatre) {
   const chips = [];
   if (a.news2Band) {
     const { label, colour } = NEWS2_BANDS[a.news2Band];
@@ -126,8 +133,9 @@ export function alertChips(a, news2Score, procedures) {
   if (a.abnormalLabs) chips.push(el('span', { cls: 'chip lab', text: plural(a.abnormalLabs, 'abnormal lab') }));
   if (a.overdueBundles) chips.push(el('span', { cls: 'chip overdue', text: `${a.overdueBundles} overdue` }));
   if (a.pendingOrders) chips.push(el('span', { cls: 'chip pending', text: `${a.pendingOrders} pending` }));
-  if (procedures.consentPending) chips.push(el('span', { cls: 'chip review', text: 'Consent pending' }));
+  if (procedures.consentPending || theatre.consentPending) chips.push(el('span', { cls: 'chip review', text: 'Consent pending' }));
   if (procedures.emergencyProcedure) chips.push(el('span', { cls: 'chip overdue', text: 'Emergency procedure' }));
+  for (const c of theatre.chips) chips.push(el('span', { cls: `chip ${c.cls}`, text: c.board }));
   return el('div', { cls: 'chips' }, ...chips);
 }
 
@@ -168,7 +176,7 @@ function erRow(db, { p, status, time }, now) {
   const link = text => el('a', { text, attrs: { href: patientHref(p) } });
   const plain = content => el('div', {}, content);
   const latest = latestNews2(db, p.id);
-  const alerts = alertChips(patientAlerts(db, p, now), latest?.score, procedureAlerts(db, p, now));
+  const alerts = alertChips(patientAlerts(db, p, now), latest?.score, procedureAlerts(db, p, now), theatreAlerts(db, p, now));
   if (sepsisScreen(db, p, now)?.result === 'positive') alerts.append(el('span', { cls: 'chip overdue', text: 'Sepsis screen +' }));
   const complaint = p.er?.complaintOther ? `Other: ${p.er.complaintOther}` : p.er?.complaint;
   return el('tr', {},
@@ -236,7 +244,7 @@ export function boardView(ctx, root, { unit }) {
       ...(ward ? wardCells(row, now).map((content, i) => cell(WARD_HEADS[i], content)) : []),
       ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
       cell('Attending', plain(p.attending ?? '—')),
-      cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score, procedureAlerts(db, p, now))),
+      cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score, procedureAlerts(db, p, now), theatreAlerts(db, p, now))),
     );
   });
   root.append(boardTable(icu ? 'board icu-board' : ward ? 'board ward-board' : 'board', heads, rows));

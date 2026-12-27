@@ -1,5 +1,5 @@
 // Shift handover pages (current shift, and the previous one read-only): one card per active patient, printable.
-import { el, fmtDateTime, fmtShortTime, ageYears, hhmm, showError, signed } from './dom.js';
+import { el, fmtDateTime, fmtShortTime, fmtDayMonth, ageYears, hhmm, showError, signed } from './dom.js';
 import { can } from '../roles.js';
 import { handoverFor, saveHandoverNote, SHIFT_CHANGED } from '../domain/handover.js';
 import { NEWS2_BANDS } from '../domain/news2.js';
@@ -45,7 +45,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values. Planned procedures show their current status.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values. Planned procedures and theatre lists show their current status.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -149,6 +149,18 @@ function proceduresField({ done, planned }, which) {
     planned.length ? list('Procedures planned', planned.map(p => `${title(p)} · ${p.label}`)) : null);
 }
 
+function theatreField({ done, listed }, which) {
+  const title = c => `${c.name}${c.side ? ` — ${c.side}` : ''}`;
+  const outcome = c => (c.abandoned ? ['abandoned'] : [
+    c.complications === null ? 'Operation note not recorded' : `Complications: ${c.complications}`,
+    c.additional && `Additional: ${c.additional}`,
+  ]).filter(Boolean).join(' · ');
+  const day = c => (c.day === 'Today' || c.day === 'Tomorrow' ? c.day : fmtDayMonth(`${c.day}T00:00`));
+  return el('div', { cls: 'handover-theatre' },
+    done.length ? list(`Operations done ${which}`, done.map(c => `${hhmm(c.at)} ${title(c)} · ${outcome(c)}`)) : null,
+    listed.length ? list('Operations today and tomorrow', listed.map(c => `${day(c)}: ${title(c)} · ${c.label}`)) : null);
+}
+
 // The shift's note (or None), and on its own line any addendum signed since.
 function noteField(title, { note, addendum }) {
   return field(title,
@@ -175,6 +187,7 @@ function handoverCard(c, now, ended, concerns) {
     list(`Doses ${which}`, c.doses.map(d => `${hhmm(d.at)} ${d.drug} — ${d.outcome}${d.note ? `: ${d.note}` : ''}`)),
     list('Pending orders and consults', c.pendingOrders),
     c.procedures ? proceduresField(c.procedures, which) : null,
+    c.theatre ? theatreField(c.theatre, which) : null,
     list('Bundle items due or overdue', c.bundleItems.map(i => `${i.state}: ${i.item} (${i.bundle})`)),
     noteField(`Latest nursing note ${which}`, c.lastNotes.nursing),
     noteField(`Latest doctor note ${which}`, c.lastNotes.doctor),

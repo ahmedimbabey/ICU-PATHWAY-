@@ -16,11 +16,13 @@ import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
 import { triageView } from './er.js';
 import { consentPageView, consentPrintView } from './consent.js';
+import { theatresView } from './theatre.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
 const UNIT_SHORT = { er: 'ER', ward: 'Ward', icu: 'ICU', discharged: 'Discharged' };
 const QUEUE_LABEL = { pharmacy: 'Pharmacy', lab: 'Lab', radiology: 'Radiology', consult: 'Consults' };
+const THEATRE_ROLES = ['surgeon', 'anaesthetist', 'theatre_nurse']; // start on the theatre lists
 
 const ctx = { db: null, actor: null, rerender: () => render() };
 
@@ -36,6 +38,8 @@ registerRoute('/patient/:id', chartView);
 registerRoute('/queue/:dept', queueView);
 registerRoute('/handover/:unit', handoverView);
 registerRoute('/handover/:unit/previous', handoverPreviousView);
+registerRoute('/theatres', theatresView);
+registerRoute('/theatres/:date', theatresView);
 registerRoute('/admit', admitView);
 registerRoute('/triage', triageView);
 registerRoute('/compliance', complianceView);
@@ -84,6 +88,7 @@ function signInView(ctx, root) {
 function defaultPath(actor) {
   const queue = QUEUE_BY_ROLE[actor.role];
   if (queue && hasRoute(`/queue/${queue}`)) return `/queue/${queue}`;
+  if (THEATRE_ROLES.includes(actor.role)) return '/theatres';
   return ['nurse', 'doctor', 'admin'].includes(actor.role) ? '/unit/icu' : '/unit/er';
 }
 
@@ -95,6 +100,9 @@ function topbar(path) {
   const link = (href, text) => el('a', { cls: 'navlink', text, attrs: { href: `#${href}`, ...(path === href ? { 'aria-current': 'page' } : {}) } });
   const nav = el('nav', { attrs: { 'aria-label': 'Main' } });
   for (const u of Object.keys(UNIT_LABELS)) nav.append(link(`/unit/${u}`, UNIT_SHORT[u]));
+  const theatres = link('/theatres', 'Theatres');
+  if (path.startsWith('/theatres/')) theatres.setAttribute('aria-current', 'page');
+  nav.append(theatres);
   const q = QUEUE_BY_ROLE[actor.role];
   if (q) nav.append(link(`/queue/${q}`, QUEUE_LABEL[q]));
   if (can(actor.role, 'handover')) {

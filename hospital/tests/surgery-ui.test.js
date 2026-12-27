@@ -110,3 +110,13 @@ test('surgery chips: a case left on a past date keeps a dated chip until signed 
   phase(s, signed, 'signIn');
   assert.deepEqual(at(), ['Theatre 23 Dec: Inguinal hernia repair · consent pending', 'In theatre']);
 });
+
+test('board labels: today, an overdue date and what is left to do; nothing for a future date', () => {
+  const s = setup();
+  const board = () => surgeryChipList(s.db, s.current(), NOW).map(c => c.board);
+  s.book({ date: '2026-12-23' });
+  assert.deepEqual(board(), [null]);
+  s.book();
+  assert.deepEqual(board(), ['Theatre today']);
+  assert.deepEqual(surgeryChipList(s.db, s.current(), new Date(2026, 11, 21, 8, 0)).map(c => c.board), ['Theatre 20 Dec', null]);
+});

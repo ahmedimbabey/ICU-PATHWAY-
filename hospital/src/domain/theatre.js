@@ -6,7 +6,7 @@ import {
   THEATRES, operationInfo, ANAESTHESIA_TYPES, CASE_URGENCY, PREOP_CHECKLIST, WHO_CHECKLIST, CANCEL_REASONS,
   ABANDONED_BEFORE_START, CASE_MAX_DAYS, LIST_START,
 } from '../data/theatre.js';
-import { parseLocalDate } from '../time.js';
+import { dayKey, parseLocalDate } from '../time.js';
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
@@ -457,4 +457,13 @@ export function caseStatus(db, c, now) {
     preop: preopState(c),
   };
   return { label: caseLabel(db, c, readiness), readiness };
+}
+
+// Whether a case booked for today or tomorrow still lacks a valid required consent. A case past sign in is
+// left alone: a later withdrawal does not undo it.
+export function caseConsentPending(db, patient, now) {
+  if (patient.dischargedAt) return false;
+  const soon = [dayKey(now), dayKey(now, 1)];
+  return db.state.cases.some(c => c.patientId === patient.id && soon.includes(c.date) && !c.cancelled && !signedIn(c)
+    && !consentsReady(db, c, now));
 }

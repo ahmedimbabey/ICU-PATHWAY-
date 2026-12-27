@@ -171,6 +171,21 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 .preop-item legend{font-size:14px}
 .surgery-card .form.fasting{padding:4px 0;max-width:480px}
 .surgery-card label.check:has(input:disabled:not(:checked)){color:var(--muted)}
+/* Theatres page: one column per theatre, stacked where they do not fit. */
+.theatre-lists{display:grid;gap:0 16px;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));align-items:start}
+.theatre-lists ol{list-style:none;margin:0;padding:0}
+.theatre-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;overflow-wrap:anywhere}
+.theatre-row>[data-label="Patient"]{font-weight:600}
+.theatre-row>[data-label="Readiness"],.theatre-row>.toolbar{flex:1 1 100%}
+.theatre-row>.toolbar{margin:0;gap:8px}
+.theatre-row .chip{white-space:normal}
+.theatre-row.cancelled>[data-label]{text-decoration:line-through;color:var(--muted)}
+.theatre-row button:disabled{opacity:.4;cursor:default}
+.toolbar input[type=date]{font:inherit;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+@media (max-width:699px){
+  .theatre-row{display:block}
+  .theatre-row>[data-label]::before{content:attr(data-label);display:block;margin-top:4px;font-size:12px;text-transform:uppercase;color:var(--muted)}
+}
 /* ICU chart: a wide sheet that scrolls sideways, with the row labels fixed. */
 .icu-days h2{margin:0;flex:1 1 100%;text-transform:none;letter-spacing:0}
 .icu-scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}

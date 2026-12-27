@@ -1976,6 +1976,61 @@ export const STEPS = [
     check(await page.locator('.tab-body button, .tab-body input:not(:disabled)').count() === 0, 'discharged surgery tab has controls');
     await signOut(page);
   }],
+  ['theatres page lists cases in order with summary and readiness', async ({ page }) => {
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await page.evaluate(() => window.__hospital.db.reset()); // the seeded lists, whatever earlier steps booked
+    await signInAs(page, 'S7001');
+    await page.waitForFunction(() => location.hash === '#/theatres');
+    const summary = page.locator('[data-testid="theatre-summary"]');
+    const column = name => page.locator(`section[aria-label="${name}"]`);
+    const field = (name, label) => column(name).locator(`.theatre-row [data-label="${label}"]`).allInnerTexts();
+    check(await summary.innerText() === '7 cases · 1 consent pending · 2 in theatre · 1 cancelled', `summary: ${await summary.innerText()}`);
+    const names = async name => (await field(name, 'Patient')).join();
+    check(await names('OR 1') === 'Rosalind Heskett,Nadia Fenton,Tobias Ancrum', `OR 1: ${await names('OR 1')}`);
+    check(await names('OR 2') === 'Bertram Oakes,Maribel Tashe,Alaric Dunmore,Hollis Brandt', `OR 2: ${await names('OR 2')}`);
+    check((await field('OR 1', 'Start')).join() === '08:00,10:30,11:30', `OR 1 starts: ${await field('OR 1', 'Start')}`);
+    check((await field('OR 2', 'Start')).join() === '08:00,09:00,11:30,—', `OR 2 starts: ${await field('OR 2', 'Start')}`);
+    const row = name => page.locator(`.theatre-row:has-text("${name}")`);
+    check((await row('Alaric Dunmore').locator('[data-testid="readiness"]').innerText()).replace(/\s+/g, ' ')
+      === 'Surgical ✓ Anaesthesia ✗ Blood — Pre-op ✗', 'readiness chips');
+    check(await row('Rosalind Heskett').locator('.chip.overdue:text-is("Emergency")').count() === 1, 'emergency not red');
+    check(await row('Hollis Brandt').evaluate(n => n.classList.contains('cancelled')), 'cancelled row not struck through');
+
+    await page.click('a:text-is("Next day")');
+    await summary.getByText('2 cases ·').waitFor();
+    check(await names('OR 1') === 'Hollis Brandt,Orin Vexley', `tomorrow: ${await names('OR 1')}`);
+    await row('Orin Vexley').locator('button[data-dir="up"]').click();
+    await page.waitForFunction(() => document.querySelector('.theatre-row [data-label="Patient"]').innerText === 'Orin Vexley');
+    check((await field('OR 1', 'Start')).join() === '08:00,08:30', `starts after reorder: ${await field('OR 1', 'Start')}`);
+    check(await page.evaluate(() => document.activeElement?.dataset.dir !== undefined), 'focus lost after reorder');
+
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 800 });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'theatres page scrolls sideways');
+    await page.setViewportSize(size);
+    await page.click('a:text-is("Today")');
+    await page.waitForFunction(() => location.hash === '#/theatres');
+    await page.click('a:text-is("Previous day")');
+    await summary.getByText('1 case ·').waitFor();
+
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.click('#topbar a:text-is("Theatres")');
+    await summary.waitFor();
+    check(await page.locator('button[data-dir]').count() === 0, 'a nurse can reorder');
+    const alerts = async (unit, name) => {
+      await page.goto(URL_ + `#/unit/${unit}`);
+      return page.locator(`table.board tbody tr:has-text("${name}") td[data-label="Alerts"]`).innerText();
+    };
+    const has = async (unit, name, chip) => check((await alerts(unit, name)).includes(chip), `${name}: no ${chip} in ${await alerts(unit, name)}`);
+    await has('icu', 'Maribel Tashe', 'In theatre');
+    await has('icu', 'Maribel Tashe', 'Theatre today');
+    await has('ward', 'Alaric Dunmore', 'Consent pending');
+    await has('ward', 'Perdita Wexcombe', 'Consent needed after surgery');
+    await has('er', 'Rosalind Heskett', 'ICU transfer needed');
+    await page.evaluate(() => window.__hospital.db.reset());
+    await signOut(page);
+  }],
 ];
 
 async function main() {

@@ -42,6 +42,13 @@ export function parseLocalDate(text) {
   return date.getMonth() === m - 1 && date.getDate() === d ? date : null;
 }
 
+// The `yyyy-mm-dd` local date of `t`, `offset` days later.
+export function dayKey(t, offset = 0) {
+  const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset);
+  const two = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
 export const parseDob = parseLocalDate;
 
 // Whole years at `now`; null without a real date of birth, or with one after `now`.
