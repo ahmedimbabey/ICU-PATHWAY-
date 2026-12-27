@@ -87,6 +87,11 @@ const PERMISSIONS = {
   receiveSpecimen: ['lab'],
   reportHistology: ['pathologist'],
   reviewHistology: DOCTOR_ROLES,
+  logSupply: ['nurse', 'theatre_nurse', ...DOCTOR_ROLES],
+  restock: ['admin'],
+  equipment: ['nurse', ...DOCTOR_ROLES],
+  prices: ['admin'],
+  viewCharges: ['admin'],
 };
 
 export function can(role, action) {

@@ -111,3 +111,13 @@ test('isDoctor takes a staff record or a role', () => {
   assert.equal(isDoctor({ role: 'theatre_nurse' }), false);
   for (const other of ['nurse', 'consultant', 'radiology', null, undefined, {}]) assert.equal(isDoctor(other), false);
 });
+
+test('supply, equipment and price permissions', () => {
+  const table = {
+    logSupply: ['nurse', 'theatre_nurse', ...DOCTORS], restock: ['admin'], equipment: ['nurse', ...DOCTORS],
+    prices: ['admin'], viewCharges: ['admin'],
+  };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});

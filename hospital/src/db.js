@@ -1,6 +1,6 @@
 export const STORAGE_KEY = 'hospital-prototype:v1';
 
-export const emptyState = () => ({ version: 6, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {} });
+export const emptyState = () => ({ version: 7, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {}, prices: [], stock: {}, stockMin: {}, supplyUses: [], equipment: [] });
 
 const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isValid = s => Object.entries(emptyState()).every(([k, v]) => {

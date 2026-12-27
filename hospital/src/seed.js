@@ -35,6 +35,9 @@ import { signConsent, withdrawConsent, squiggle } from './domain/consent.js';
 import {
   planProcedure, linkConsent, tickTimeout, recordDone, abandonProcedure, recordEmergencyConsent,
 } from './domain/procedures.js';
+import { STARTING_PRICES } from './data/prices.js';
+import { SUPPLIES, STORES } from './data/supplies.js';
+import { equipmentItems } from './data/equipment.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -326,6 +329,10 @@ const ARRIVALS = [
     vitals: { hr: 76, sbp: 132, dbp: 82, rr: 14, spo2: 98, temp: 36.6, gcs: 15, pain: 3 } },
 ];
 
+// Items short of the minimum in the sample stores, so that there are low-stock warnings to see.
+const SEED_LOW = { icu: { central_line_kit: 3, et_tube: 6 }, ward: { dressing_pack: 8 }, er: { iv_cannula: 7 }, theatre: { drape_pack: 4 } };
+const SEED_STOCK_MIN = 10;
+
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const round1 = x => Math.round(x * 10) / 10;
 // Small deterministic wobble so successive readings differ.
@@ -345,6 +352,11 @@ export function buildSeed(now) {
   const db = createDb({ storage: null, now: () => clock, seed: emptyState, rollback: false });
   // Before the first commit, so every cloned draft carries the accounts.
   db.state.staff = STAFF.map(s => makeAccount({ ...s, password: 'demo1234', salt: `seed-${s.id}` }));
+  db.state.prices = STARTING_PRICES;
+  db.state.stock = Object.fromEntries(Object.keys(STORES).map(store => [store,
+    Object.fromEntries(SUPPLIES.map((item, i) => [item.id, SEED_LOW[store]?.[item.id] ?? 20 + (i * 7) % 30]))]));
+  db.state.stockMin = Object.fromEntries(SUPPLIES.map(item => [item.id, SEED_STOCK_MIN]));
+  db.state.equipment = equipmentItems().map(item => ({ ...item, assignments: [] }));
 
   const plan = [];
   const at = (t, fn) => plan.push({ t, seq: plan.length, fn });

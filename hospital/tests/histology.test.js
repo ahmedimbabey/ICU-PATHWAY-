@@ -115,7 +115,7 @@ test('lists, roles and storage', () => {
   assert.deepEqual(holders('receiveSpecimen'), ['lab']);
   assert.deepEqual(holders('reportHistology'), ['pathologist']);
   assert.deepEqual(holders('reviewHistology'), ['doctor', 'surgeon', 'anaesthetist']);
-  assert.deepEqual([emptyState().version, emptyState().histology, emptyState().specimens, emptyState().histologySeq], [6, [], [], {}]);
+  assert.deepEqual([emptyState().version, emptyState().histology, emptyState().specimens, emptyState().histologySeq], [7, [], [], {}]);
 });
 
 test('a case specimen is logged only between time out and sign out', () => {
