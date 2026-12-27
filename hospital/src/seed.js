@@ -3,7 +3,7 @@
 // and bundle ticks are consistent. All names are invented. No randomness, no real clock.
 import { createDb, emptyState } from './db.js';
 import { STAFF } from './roles.js';
-import { BUNDLES, EVENT_TYPES } from './data/bundles.js';
+import { BUNDLES, EVENT_TYPES, DEVICES } from './data/bundles.js';
 import { admitPatient, transferPatient, dischargePatient, currentStay } from './domain/patients.js';
 import { addNote } from './domain/notes.js';
 import { recordVitals } from './domain/vitals.js';
@@ -21,6 +21,13 @@ import { recordInformed, recordReviewed } from './domain/escalation.js';
 import { recordRisk } from './domain/risk.js';
 import { setEdd, setMedicallyFit, setChecklistItem } from './domain/discharge-plan.js';
 import { RISK_TOOLS, DISCHARGE_CHECKLIST } from './data/ward.js';
+import {
+  PROCEDURES, CONSENT_TYPES, EMERGENCY_REASONS, WITHDRAW_REASONS, ABANDON_REASONS, TIMEOUT_CHECKLIST,
+} from './data/procedures.js';
+import { signConsent, withdrawConsent, squiggle } from './domain/consent.js';
+import {
+  planProcedure, linkConsent, tickTimeout, recordDone, abandonProcedure, recordEmergencyConsent,
+} from './domain/procedures.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -43,6 +50,7 @@ const inf = (m, drug, dose, ind, start, rates) => med(m, drug, dose, 'IV', 'cont
 // ev = [eventType, minutes after admission, ER tick plan [[item position in the bundle, minutes after event]], device site].
 // er = the visit of a patient admitted through the ER: arrival mode, complaint, CTAS level, suspected infection,
 // seen (minutes after arrival) and decision [kind, minutes after arrival].
+// longStay: days before now that the patient was admitted; the rest of their charting is as for anyone else.
 // Current ICU patients also have: icu = { rass, urine (mL/h), intake [[category, mL/h]], drain (mL every 4 h),
 // vent [[hours before now (null = start of the chart), mode, fio2, peep, vt, rate, ps]] }.
 const ROWS = [
@@ -102,7 +110,7 @@ const ROWS = [
     ord: [lab(20, 'BMP', { na: 138, k: 5.4, cr: 310, urea: 22.1, glu: 6.2 }, { u: 'urgent' }), img(40, 'Ultrasound abdomen', 'AKI', 'Normal sized kidneys, no hydronephrosis.'),
       con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
       med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
-  { name: 'Agnes Thornbury', sex: 'F', age: 88, h: 40, stays: ['ward W5'], dx: 'Fall with fractured neck of femur, repaired', pr: ['Osteoporosis', 'Mild dementia'], al: [],
+  { name: 'Agnes Thornbury', sex: 'F', age: 88, h: 40, longStay: 34, stays: ['ward W5'], dx: 'Fall with fractured neck of femur, repaired', pr: ['Osteoporosis', 'Mild dementia'], al: [],
     v: [92, 118, 70, 18, 96, 36.8, 15, 3, null],
     adm: 'Fall at home with a fractured neck of femur. Surgically repaired, admitted to the ward for recovery.',
     prog: 'Wound clean. Slow to mobilise, physiotherapy continuing.', nn: 'Needs two staff to transfer. Pressure areas checked and repositioned.',
@@ -137,7 +145,8 @@ const ROWS = [
     v: [110, 96, 58, 22, 95, 38.3, 14, 4, 28], o2: true,
     adm: 'Perforated sigmoid diverticulitis with severe sepsis, penicillin allergy documented. Central line placed. Surgical plan agreed.',
     prog: 'Lactate falling. Infectious Diseases reviewed antibiotic choice given allergy. Hydrocortisone continued.', nn: 'Central line site clean. Abdomen soft, drain output recorded.',
-    ev: [['central_line', 30, [], 'R IJ'], ['urinary_catheter', 35, [], 'Urethral']],
+    // The central line is started by the seeded procedure record.
+    ev: [['urinary_catheter', 35, [], 'Urethral']],
     icu: { rass: 0, urine: 90, intake: [['IV fluids', 60]], drain: 40 },
     ord: [lab(10, 'LACTATE', { lac: 3.2 }, { u: 'stat' }), lab(10, 'BMP', { na: 137, k: 3.9, cr: 132, urea: 10.1, glu: 9.1 }), lab(10, 'CBC', { hb: 10.5, wbc: 19.8, plt: 190 }),
       img(40, 'CT abdomen/pelvis', 'Peritonitis', 'Sigmoid diverticulitis with a contained perforation and localised collection.', { u: 'stat' }),
@@ -206,6 +215,26 @@ const WARD = {
   'Bertram Oakes': { obs: [[300, [92, 124, 72, 18, 96, 36.8, 15, 0, null]]],
     risk: { morse: [0, 1, 1, 0, 1, 0], braden: [3, 2, 2, 2, 2, 1], padua: [0, 0, 0, 0, 0, 1, 0, 0, 1], must: [0, 0, 0] },
     plan: { edd: [200, 0], ticked: 'half' } },
+};
+
+// Sample procedures and consents, by patient name (the unidentified arrival under 'unidentified'). Times are
+// minutes after admission (`m: true`), else minutes before now. Signatures are generated squiggles.
+// consent: who signs ({ type } and, for a decision-maker, their name and relationship); at = when.
+// plan: the record; timeout = all items ticked; done = [start, end, recorded]; abandon: [when, reason].
+const SEED_PROCEDURES = {
+  'Maribel Tashe': [{ id: 'cvc', m: true, plan: [20, 'Urgent', 'Right', 'R IJ', 'Vasopressor support and antibiotics'],
+    consent: { at: 24 }, timeout: 28, done: [32, 42, 45] }],
+  'Perdita Wexcombe': [{ id: 'chest_drain', plan: [170, 'Urgent', 'Right', null, 'Parapneumonic effusion'],
+    consent: { at: 160 }, timeout: 100, done: [95, 75, 70], complications: ['Pneumothorax'], specimens: 'Pleural fluid: culture and cytology' }],
+  'Rosalind Heskett': [{ id: 'lumbar_puncture', plan: [55, 'Urgent', null, null, 'Confusion with fever: exclude meningitis'] }],
+  'Hollis Brandt': [{ id: 'thoracentesis', plan: [200, 'Elective', 'Right', null, 'Persistent pleural effusion'], consent: { at: 190 } }],
+  'Alaric Dunmore': [{ id: 'urinary_catheter', plan: [400, 'Elective', null, null, 'Strict urine output'],
+    abandon: [380, ABANDON_REASONS[0]] }],
+  'Cedric Holloway': [{ id: 'thoracentesis', consent: { at: 500, side: 'Left', withdraw: [450, WITHDRAW_REASONS[0]] } }],
+  'Agnes Thornbury': [{ id: 'transfusion', m: true,
+    consent: { at: 120, type: CONSENT_TYPES[2], decisionMaker: { name: 'Rowan Thornbury', relationship: 'Daughter' } } }],
+  unidentified: [{ id: 'intubation', plan: [21, 'Emergency', null, 'Oral', 'Unable to protect airway'],
+    emergency: { at: 13, reason: EMERGENCY_REASONS[1], secondDoctorId: 'doc-2' }, timeout: 12, done: [19, 16, 10] }],
 };
 
 // Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.
@@ -306,6 +335,58 @@ export function buildSeed(now) {
     }
   };
 
+  // One patient's sample procedures; `when` turns a spec's time into milliseconds. The catalogue is
+  // user-editable, so anything it no longer allows is left out.
+  const scheduleProcedures = (name, id, admittedMs) => {
+    for (const s of SEED_PROCEDURES[name] ?? []) {
+      if (!Object.hasOwn(PROCEDURES, s.id)) continue;
+      const info = PROCEDURES[s.id];
+      const when = m => (s.m ? admittedMs + m * MIN : nowMs - m * MIN);
+      const sign = who => squiggle(`${name} ${s.id} ${who}`);
+      const proc = { id: null };
+      const patient = () => db.state.patients.find(p => p.id === id.value);
+      const sideOf = side => (info.sides ? side : null);
+      if (s.plan) {
+        const [m, urgency, side, site, indication] = s.plan;
+        at(when(m), () => {
+          proc.id = planProcedure(db, DOC, id.value, { procedureId: s.id, urgency, indication, side: sideOf(side),
+            site: DEVICES[info.createsEvent]?.sites.includes(site) ? site : null }).id;
+        });
+      }
+      if (s.consent && info.consent !== 'none') {
+        const { at: m, type = CONSENT_TYPES[0], side = s.plan?.[2], decisionMaker, withdraw } = s.consent;
+        const signed = { id: null };
+        at(when(m), () => {
+          const capacity = type === CONSENT_TYPES[0];
+          signed.id = signConsent(db, DOC, id.value, {
+            procedureId: s.id, side: sideOf(side), type, capacity, decisionMaker,
+            risks: info.risks, benefits: info.benefits, alternatives: info.alternatives,
+            consenter: { name: decisionMaker?.name ?? patient().name, signature: sign('consenter') },
+            witness: { staffId: NURSE.id, signature: sign('witness') },
+            doctorSignature: sign('doctor'),
+          }).id;
+          if (proc.id) linkConsent(db, DOC, proc.id, signed.id);
+        });
+        if (withdraw) at(when(withdraw[0]), () => withdrawConsent(db, DOC, signed.id, withdraw[1]));
+      }
+      if (s.emergency && info.consent !== 'none') {
+        const { at: m, reason, secondDoctorId } = s.emergency;
+        at(when(m), () => recordEmergencyConsent(db, DOC, proc.id, {
+          reason, secondDoctorId, doctorSignature: sign('doctor'), secondDoctorSignature: sign('second doctor'),
+        }));
+      }
+      if (s.timeout != null) at(when(s.timeout), () => TIMEOUT_CHECKLIST.forEach(item => tickTimeout(db, NURSE, proc.id, item.id, true)));
+      if (s.done) {
+        const [start, end, recorded] = s.done;
+        at(when(recorded), () => recordDone(db, DOC, proc.id, {
+          operatorId: DOC.id, startAt: new Date(when(start)).toISOString(), endAt: new Date(when(end)).toISOString(), attempts: 1,
+          complications: s.complications ?? ['None'], specimens: !!s.specimens, specimenText: s.specimens, deviceInPlace: true,
+        }));
+      }
+      if (s.abandon) at(when(s.abandon[0]), () => abandonProcedure(db, DOC, proc.id, s.abandon[1]));
+    }
+  };
+
   for (const s of ROWS) {
     const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
     const end = s.out != null ? startMs + s.out * H : Infinity;
@@ -314,7 +395,8 @@ export function buildSeed(now) {
     const sched = (t, fn) => { if (t < end && t <= nowMs) at(t, fn); };
     const [first, ...moves] = s.stays.map(x => x.split(' '));
 
-    at(t0, () => {
+    const admitted = s.longStay ? nowMs - s.longStay * 24 * H : t0;
+    at(admitted, () => {
       id.value = admitPatient(db, ADMIN, {
         name: s.name, sex: s.sex, dob: `${now.getFullYear() - s.age}-01-15`, diagnosis: s.dx, attending: DOC.name,
         unit: first[0], bed: first[1], allergies: s.al, problems: s.pr,
@@ -336,7 +418,7 @@ export function buildSeed(now) {
       });
     }
 
-    sched(when(15), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
+    sched(admitted + 15 * MIN, () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
     sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
     const ward = WARD[s.name];
@@ -382,6 +464,16 @@ export function buildSeed(now) {
 
     if (s.icu) scheduleIcuChart(s, id, chartFrom, sched);
     if (ward) scheduleWard(ward, id);
+    scheduleProcedures(s.name, id, admitted);
+    // A long stay: the admission one-off bundles were done on arrival.
+    if (s.longStay) {
+      at(admitted + 2 * H, () => {
+        for (const inst of db.state.bundleInstances.filter(i => i.patientId === id.value)) {
+          const bundle = BUNDLES.find(b => b.id === inst.bundleId);
+          if (bundle?.frequency === 'once') for (const item of bundle.items) tickItem(db, NURSE, inst.id, item.id);
+        }
+      });
+    }
 
     if (s.out != null) {
       at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));
@@ -400,6 +492,7 @@ export function buildSeed(now) {
     });
     if (a.seen) at(ago(a.seen), () => markSeen(db, DOC, id.value));
     if (a.decision) at(ago(a.decision[1]), () => setDecision(db, DOC, id.value, a.decision[0]));
+    if (a.unidentified) scheduleProcedures('unidentified', id);
   }
 
   // Per unit, the first shift bundle (else daily) gets its last item missed in the previous and current
@@ -427,7 +520,8 @@ export function buildSeed(now) {
       });
     }
   };
-  for (let t = startMs; t <= nowMs; t += H) at(t, nursingRound);
+  // Compliance looks back a week, so a long stay needs rounds from before the timeline starts.
+  for (let t = startMs - 96 * H; t <= nowMs; t += H) at(t, nursingRound);
   at(nowMs, nursingRound);
 
   plan.sort((a, b) => a.t - b.t || a.seq - b.seq);

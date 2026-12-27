@@ -63,7 +63,7 @@ function failed(form, err) {
 }
 
 function formShell(title, submitText, onCancel) {
-  const form = el('form', { cls: 'card form', attrs: { 'aria-label': title, novalidate: '' } }, el('h2', { text: title }));
+  const form = el('form', { cls: 'card form procedure-form', attrs: { 'aria-label': title, novalidate: '' } }, el('h2', { text: title }));
   const actions = el('div', { cls: 'toolbar' },
     el('button', { cls: 'btn', text: submitText, attrs: { type: 'submit' } }),
     el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => (onCancel ? onCancel() : form.remove()) } }));

@@ -14,6 +14,9 @@ import { triagePatient, markSeen, setDecision } from '../src/domain/er.js';
 import { recordReviewed, recordInformed } from '../src/domain/escalation.js';
 import { recordRisk } from '../src/domain/risk.js';
 import { setEdd, setChecklistItem, setMedicallyFit } from '../src/domain/discharge-plan.js';
+import { planProcedure, tickTimeout, recordDone, abandonProcedure, recordEmergencyConsent, procedureAlerts } from '../src/domain/procedures.js';
+import { squiggle } from '../src/domain/consent.js';
+import { TIMEOUT_CHECKLIST } from '../src/data/procedures.js';
 
 const at = (h, m = 0, day = 20) => new Date(2026, 11, day, h, m);
 
@@ -344,4 +347,67 @@ test('handover ward card has ward block; ER/ICU card none', () => {
 
   assert.equal(card(db, 'icu', at(9), icu).ward, undefined);
   assert.equal(card(db, 'er', at(9), er).ward, undefined);
+});
+
+const plan = (db, pid, procedureId, extra = {}) =>
+  planProcedure(db, DOC, pid, { procedureId, indication: 'Test', urgency: 'Elective', ...extra }).id;
+const timeOut = (db, id) => TIMEOUT_CHECKLIST.forEach(i => tickTimeout(db, NURSE, id, i.id, true));
+function perform(db, id, extra = {}) {
+  const t = db.now().toISOString();
+  recordDone(db, DOC, id, { operatorId: DOC.id, startAt: t, endAt: t, attempts: 1, complications: ['None'], specimens: false, deviceInPlace: true, ...extra });
+}
+
+test('handover shows procedures done this shift and planned', () => {
+  const { db, setNow } = makeDb(at(6));
+  db.state.staff.push({ ...DOC });
+  const pid = admit(db, 'ICU1');
+  const other = admit(db, 'ICU2');
+  const early = plan(db, pid, 'iv_cannula');
+  timeOut(db, early);
+  perform(db, early);
+  setNow(at(9));
+  const done = plan(db, pid, 'iv_cannula');
+  timeOut(db, done);
+  perform(db, done, { complications: ['Bleeding', 'Vasovagal'] });
+  plan(db, pid, 'chest_drain', { side: 'Right' });
+  const ready = plan(db, pid, 'iv_cannula');
+  timeOut(db, ready);
+  abandonProcedure(db, DOC, plan(db, pid, 'paracentesis'), 'Patient declined');
+
+  assert.deepEqual(card(db, 'icu', at(10), pid).procedures, {
+    done: [{ name: 'Peripheral IV cannula', side: null, at: at(9).toISOString(), complications: 'Bleeding, Vasovagal' }],
+    planned: [
+      { name: 'Chest drain', side: 'Right', label: 'Consent pending' },
+      { name: 'Peripheral IV cannula', side: null, label: 'Time-out done' },
+    ],
+  });
+  // The previous shift's page lists what was done in that shift.
+  assert.deepEqual(card(db, 'icu', at(6, 30), pid).procedures.done,
+    [{ name: 'Peripheral IV cannula', side: null, at: at(6).toISOString(), complications: 'None' }]);
+  assert.ok(!('procedures' in card(db, 'icu', at(10), other)), 'empty block not omitted');
+});
+
+test('procedure alerts: consent pending while planned, emergency procedure for 24 h after it is done', () => {
+  const { db, setNow } = makeDb(at(9));
+  db.state.staff.push({ ...DOC }, { id: 'doc-2', name: 'Dr. Juno Harrow', role: 'doctor' });
+  const pid = admit(db, 'ICU1');
+  const alerts = now => procedureAlerts(db, db.state.patients.find(p => p.id === pid), now);
+  assert.deepEqual(alerts(at(9)), { consentPending: false, emergencyProcedure: false });
+  abandonProcedure(db, DOC, plan(db, pid, 'lumbar_puncture'), 'Patient declined');
+  plan(db, pid, 'iv_cannula');
+  assert.deepEqual(alerts(at(9)), { consentPending: false, emergencyProcedure: false });
+  const tube = plan(db, pid, 'intubation', { urgency: 'Emergency' });
+  assert.deepEqual(alerts(at(9)), { consentPending: true, emergencyProcedure: false });
+  recordEmergencyConsent(db, DOC, tube, {
+    reason: 'Life-threatening emergency', secondDoctorId: 'doc-2', doctorSignature: squiggle(1), secondDoctorSignature: squiggle(2),
+  });
+  timeOut(db, tube);
+  assert.deepEqual(alerts(at(9)), { consentPending: false, emergencyProcedure: false });
+  perform(db, tube);
+  assert.equal(alerts(at(9)).emergencyProcedure, true);
+  assert.equal(alerts(at(8, 59, 21)).emergencyProcedure, true);
+  assert.equal(alerts(at(9, 0, 21)).emergencyProcedure, false);
+  dischargePatient(db, DOC, pid, 'Home');
+  setNow(at(10));
+  assert.deepEqual(alerts(at(10)), { consentPending: false, emergencyProcedure: false });
 });

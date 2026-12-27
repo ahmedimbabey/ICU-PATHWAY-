@@ -45,7 +45,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, procedures done, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -142,6 +142,13 @@ function icuField(icu, now, ended) {
       : labelled('Balance this ICU day so far', `${signed(icu.balanceToday)} mL since ${at(dayWindow(now).start)}`)));
 }
 
+function proceduresField({ done, planned }, which) {
+  const title = p => `${p.name}${p.side ? ` — ${p.side}` : ''}`;
+  return el('div', { cls: 'handover-procedures' },
+    done.length ? list(`Procedures done ${which}`, done.map(p => `${hhmm(p.at)} ${title(p)} · Complications: ${p.complications}`)) : null,
+    planned.length ? list('Procedures planned', planned.map(p => `${title(p)} · ${p.label}`)) : null);
+}
+
 // The shift's note (or None), and on its own line any addendum signed since.
 function noteField(title, { note, addendum }) {
   return field(title,
@@ -167,6 +174,7 @@ function handoverCard(c, now, ended, concerns) {
     list('Abnormal labs', c.abnormalLabs),
     list(`Doses ${which}`, c.doses.map(d => `${hhmm(d.at)} ${d.drug} — ${d.outcome}${d.note ? `: ${d.note}` : ''}`)),
     list('Pending orders and consults', c.pendingOrders),
+    c.procedures ? proceduresField(c.procedures, which) : null,
     list('Bundle items due or overdue', c.bundleItems.map(i => `${i.state}: ${i.item} (${i.bundle})`)),
     noteField(`Latest nursing note ${which}`, c.lastNotes.nursing),
     noteField(`Latest doctor note ${which}`, c.lastNotes.doctor),

@@ -13,6 +13,8 @@ import { obsStatus, wardStayStart } from './obs.js';
 import { escalationStatus } from './escalation.js';
 import { riskStatus } from './risk.js';
 import { dischargePlanStatus } from './discharge-plan.js';
+import { proceduresFor, procedureStatus } from './procedures.js';
+import { procedureInfo } from '../data/procedures.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
@@ -70,6 +72,23 @@ function wardBlock(db, patient, shift) {
   };
 }
 
+// Procedures done within the shift, and those still planned with their status now; null when there are neither.
+function procedureBlock(db, patientId, shift) {
+  const now = db.now();
+  const all = proceduresFor(db, patientId);
+  const named = p => ({ name: procedureInfo(p.procedureId).name, side: p.side });
+  const done = all.filter(p => p.status === 'done' && Date.parse(p.done.endAt) >= shift.start.getTime() && Date.parse(p.done.endAt) < shift.end.getTime())
+    .sort((a, b) => Date.parse(a.done.endAt) - Date.parse(b.done.endAt))
+    .map(p => ({
+      ...named(p),
+      at: p.done.endAt,
+      complications: p.done.complications.map(c => (c === 'Other' ? `Other: ${p.done.complicationOther}` : c)).join(', '),
+    }));
+  const planned = all.filter(p => p.status === 'planned' || p.status === 'timeout')
+    .map(p => ({ ...named(p), label: procedureStatus(db, p, now).label }));
+  return done.length || planned.length ? { done, planned } : null;
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -84,6 +103,7 @@ function card(db, patient, shift, now) {
     return { note: note ? firstLine(note.text) : null, addendum: addendum ? firstLine(addendum.text) : null };
   };
   const drug = orderId => db.state.orders.find(o => o.id === orderId)?.details.drug ?? 'Unknown drug';
+  const procedures = procedureBlock(db, pid, shift);
 
   return {
     patient: structuredClone(patient),
@@ -91,6 +111,7 @@ function card(db, patient, shift, now) {
     ...(currentStay(patient).unit === 'icu' ? { icu: icuBlock(db, pid, shift) } : {}),
     ...(currentStay(patient).unit === 'er' ? { er: erBlock(db, patient) } : {}),
     ...(currentStay(patient).unit === 'ward' ? { ward: wardBlock(db, patient, shift) } : {}),
+    ...(procedures ? { procedures } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

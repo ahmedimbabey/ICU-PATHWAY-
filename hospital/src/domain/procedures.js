@@ -280,6 +280,16 @@ export function procedureStatus(db, proc, now) {
   return { status: proc.status, needsConsent: needs, consentState: consent ? consentState(db, consent, now) : null, gateOpen, label };
 }
 
+// The board's procedure alerts: a planned procedure waiting for consent, and an emergency procedure done in
+// the last 24 h.
+export function procedureAlerts(db, patient, now) {
+  const mine = patient.dischargedAt ? [] : db.state.procedures.filter(p => p.patientId === patient.id);
+  return {
+    consentPending: mine.some(p => !isClosed(p) && procedureStatus(db, p, now).label === 'Consent pending'),
+    emergencyProcedure: mine.some(p => p.status === 'done' && p.urgency === 'Emergency' && now.getTime() - Date.parse(p.done.endAt) < DAY),
+  };
+}
+
 // Oldest first.
 export function proceduresFor(db, patientId) {
   return structuredClone(db.state.procedures.filter(p => p.patientId === patientId));

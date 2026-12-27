@@ -19,6 +19,8 @@ import { riskStatus } from '../src/domain/risk.js';
 import { dischargePlanStatus } from '../src/domain/discharge-plan.js';
 import { handoverFor } from '../src/domain/handover.js';
 import { shiftWindow } from '../src/time.js';
+import { procedureStatus, procedureAlerts, proceduresFor } from '../src/domain/procedures.js';
+import { consentState, cleanSignature } from '../src/domain/consent.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -248,5 +250,70 @@ test('seed has ward data', () => {
     assert.equal(answer('Agnes Thornbury', 'padua', 'traumaSurgery'), 1);
     assert.equal(answer('Agnes Thornbury', 'morse', 'mental'), 1);
     assert.equal(answer('Bertram Oakes', 'morse', 'aid'), 1);
+  }
+});
+
+test('seed has procedure data', () => {
+  // Just after midnight and both shift changes included.
+  for (const now of [...NOWS, new Date(2026, 11, 21, 0, 10), new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0)]) {
+    const db = dbAt(now);
+    const patient = id => db.state.patients.find(p => p.id === id);
+    const named = name => db.state.patients.find(p => p.name === name);
+    const all = db.state.procedures.map(p => ({ ...p, who: patient(p.patientId), view: procedureStatus(db, p, now) }));
+    const one = (test, label) => {
+      const found = all.filter(test);
+      assert.equal(found.length, 1, `${label}: ${found.length} at ${now}`);
+      return found[0];
+    };
+    const consentOf = proc => db.state.consents.find(c => c.id === proc.consentId);
+
+    const cvc = one(p => p.procedureId === 'cvc' && p.status === 'done', 'completed CVC');
+    assert.equal(consentState(db, consentOf(cvc), now), 'used');
+    const lines = db.state.events.filter(e => e.patientId === cvc.patientId && e.type === 'central_line');
+    assert.deepEqual(lines.map(e => [e.id, e.site, e.endedAt]), [[cvc.done.eventId, 'R IJ', null]]);
+    assert.ok(bundleStatus(db, cvc.patientId, now).some(s => s.bundle.id === 'clabsi'));
+
+    const drain = one(p => p.procedureId === 'chest_drain', 'chest drain');
+    assert.deepEqual([drain.status, drain.done.complications], ['done', ['Pneumothorax']]);
+
+    const lp = one(p => p.procedureId === 'lumbar_puncture', 'lumbar puncture');
+    assert.deepEqual([lp.status, lp.view.label], ['planned', 'Consent pending']);
+
+    const ready = one(p => p.status === 'planned' && p.view.label === 'Ready for time-out', 'consented, no time-out');
+    assert.equal(ready.timeout, null);
+    assert.equal(consentState(db, consentOf(ready), now), 'valid');
+
+    one(p => p.status === 'abandoned', 'abandoned');
+
+    const tube = one(p => p.procedureId === 'intubation', 'intubation');
+    assert.deepEqual([tube.status, tube.urgency], ['done', 'Emergency']);
+    assert.deepEqual([consentOf(tube).type, consentOf(tube).secondDoctor.id], ['Emergency — consent not possible', 'doc-2']);
+    assert.equal(db.state.events.filter(e => e.patientId === tube.patientId && e.type === 'intubated').length, 1);
+    assert.equal(procedureAlerts(db, tube.who, now).emergencyProcedure, true);
+    assert.equal(procedureAlerts(db, lp.who, now).consentPending, true);
+
+    const states = db.state.consents.map(c => consentState(db, c, now));
+    assert.equal(states.filter(s => s === 'withdrawn').length, 1);
+    const expired = db.state.consents.filter(c => consentState(db, c, now) === 'expired');
+    assert.equal(expired.length, 1);
+    assert.ok(now - Date.parse(expired[0].signedAt) > 30 * 86_400_000);
+    assert.ok(Date.parse(patient(expired[0].patientId).admittedAt) <= Date.parse(expired[0].signedAt));
+
+    // Each signature is one the domain accepts.
+    const signatures = db.state.consents.flatMap(c => [c.consenter, c.witness, c.doctor, c.secondDoctor]).filter(Boolean);
+    assert.ok(signatures.length >= 10);
+    for (const s of signatures) cleanSignature(s.signature);
+
+    // The long stay does not leave old bundle items overdue, and no patient has two lines of one kind.
+    const stay = patient(expired[0].patientId);
+    assert.ok(bundleStatus(db, stay.id, now).every(s => s.bundle.frequency !== 'once' || s.items.every(i => i.state === 'done')));
+    const active = db.state.events.filter(e => e.endedAt === null).map(e => `${e.patientId} ${e.type}`);
+    assert.equal(new Set(active).size, active.length);
+
+    // The smoke test builds on these.
+    assert.equal(proceduresFor(db, named('Juniper Cask').id).length, 0);
+    assert.ok(listUnit(db, 'icu').some(p => !proceduresFor(db, p.id).length && !db.state.consents.some(c => c.patientId === p.id)
+      && !db.state.events.some(e => e.patientId === p.id && e.type === 'central_line' && !e.endedAt)));
+    assert.ok(handoverFor(db, 'ward', now).patients.some(c => c.procedures?.planned.length));
   }
 });

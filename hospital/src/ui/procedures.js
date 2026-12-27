@@ -192,19 +192,21 @@ function consentRow(ctx, patient, consent) {
 
 let formCount = 0;
 // A form of labelled rows that saves through runAction. `save` reads the controls and calls the domain.
-function actionForm(ctx, { title, submit, close, save }) {
+// `proceed` returning false leaves the form as it is: no save, no redraw.
+function actionForm(ctx, { title, submit, close, save, proceed = () => true }) {
   const uid = `procedure-${++formCount}`;
   let count = 0;
   const row = (label, control) => {
     control.id = `${uid}-${++count}`;
     return el('div', { cls: 'form-row' }, el('label', { text: label, attrs: { for: control.id } }), control);
   };
-  const form = el('form', { cls: 'card form', attrs: { 'aria-label': title, novalidate: '' } }, el('h3', { text: title }));
+  const form = el('form', { cls: 'card form procedure-form', attrs: { 'aria-label': title, novalidate: '' } }, el('h3', { text: title }));
   const actions = el('div', { cls: 'toolbar' },
     el('button', { cls: 'btn', text: submit, attrs: { type: 'submit' } }),
     el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
+    if (!proceed()) return;
     runAction(ctx, form, save);
     form.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
   });
@@ -241,10 +243,11 @@ function reasonForm(ctx, { title, reasons, confirm, run, close }) {
   const reason = selectOf(blankThen(reasons));
   const { form, row, actions } = actionForm(ctx, {
     title, submit: title, close,
+    // With no reason, go on to the save so that its message shows.
+    proceed: () => !reason.value || window.confirm(confirm),
     save: () => {
       if (!reason.value) throw new Error('Choose a reason');
-      // Cancelling leaves the form as it was.
-      if (window.confirm(confirm)) run(reason.value);
+      run(reason.value);
     },
   });
   form.append(row('Reason', reason), actions);

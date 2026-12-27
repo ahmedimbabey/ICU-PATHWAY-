@@ -1478,6 +1478,10 @@ export const STEPS = [
     await consents.locator('button:text-is("Withdraw")').click();
     const withdraw = consents.locator('form[aria-label="Withdraw consent"]');
     await withdraw.getByLabel('Reason').selectOption('Patient withdrew');
+    page.once('dialog', d => d.dismiss());
+    await withdraw.locator('button:text-is("Withdraw consent")').click();
+    check(await withdraw.count() === 1 && await withdraw.getByLabel('Reason').inputValue() === 'Patient withdrew', 'refused Withdraw lost the form');
+    check(await page.evaluate(() => !window.__hospital.db.state.consents.at(-1).withdrawn), 'withdrawn without a yes');
     page.once('dialog', d => d.accept());
     await withdraw.locator('button:text-is("Withdraw consent")').click();
     await consents.locator('text=Withdrawn').first().waitFor();
@@ -1527,6 +1531,13 @@ export const STEPS = [
     await other.locator('button:text-is("Abandon")').click();
     const abandon = other.locator('form[aria-label="Abandon procedure"]');
     await abandon.getByLabel('Reason').selectOption('No longer indicated');
+    // Refusing the confirmation keeps the form and the chosen reason.
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.dismiss(); });
+    await abandon.locator('button:text-is("Abandon procedure")').click();
+    check(asked.startsWith('Abandon Paracentesis'), `confirm text: ${asked}`);
+    check(await abandon.count() === 1 && await abandon.getByLabel('Reason').inputValue() === 'No longer indicated', 'refused Abandon lost the form');
+    check(await page.evaluate(() => window.__hospital.db.state.procedures.at(-1).status) === 'planned', 'abandoned without a yes');
     page.once('dialog', d => d.accept());
     await abandon.locator('button:text-is("Abandon procedure")').click();
     await page.locator('article[data-procedure] >> text=No longer indicated').waitFor();
@@ -1540,6 +1551,42 @@ export const STEPS = [
     await card.locator('.chip:text-is("Not done — discharged")').waitFor();
     check(await page.locator('.tab-body button, .tab-body input, .tab-body select').count() === 0, 'controls on a discharged chart');
     check(await page.locator('[data-testid="chart-header"] .chip.procedure').count() === 0, 'procedure chips after discharge');
+  }],
+  ['boards show consent pending and emergency procedure chips', async ({ page }) => {
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForFunction(() => !window.__hospital.db.state.procedures.some(p => p.indication === 'Smoke'));
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await signInAs(page, 'N2001');
+    const alerts = async (unit, name) => {
+      await page.goto(URL_ + `#/unit/${unit}`);
+      return page.locator(`table.board tbody tr:has-text("${name}") td[data-label="Alerts"]`);
+    };
+    const has = async (cell, text) => cell.locator(`.chip:text-is("${text}")`).count();
+    const er = await alerts('er', 'Rosalind Heskett');
+    check(await has(er, 'Consent pending') === 1 && await has(er, 'Emergency procedure') === 0, `ER pending: ${await er.innerText()}`);
+    const tubed = await alerts('er', 'Unknown patient 1');
+    check(await has(tubed, 'Emergency procedure') === 1 && await has(tubed, 'Consent pending') === 0, `ER emergency: ${await tubed.innerText()}`);
+    check(await has(await alerts('icu', 'Lysandra Pell'), 'Consent pending') === 0, 'ICU chip before anything is planned');
+    check(await has(await alerts('ward', 'Juniper Cask'), 'Consent pending') === 0, 'ward chip before anything is planned');
+    await page.evaluate(async () => {
+      const { db } = window.__hospital;
+      const { planProcedure } = await import('/hospital/src/domain/procedures.js');
+      const actor = db.state.staff.find(s => s.id === 'doc-1');
+      for (const name of ['Lysandra Pell', 'Juniper Cask']) {
+        const { id } = db.state.patients.find(p => p.name === name);
+        planProcedure(db, actor, id, { procedureId: 'lumbar_puncture', urgency: 'Elective', indication: 'Smoke' });
+      }
+    });
+    await page.goto(URL_ + '#/compliance');
+    for (const [unit, name] of [['icu', 'Lysandra Pell'], ['ward', 'Juniper Cask']]) {
+      check(await has(await alerts(unit, name), 'Consent pending') === 1, `${unit} board lacks Consent pending`);
+    }
+    await page.goto(URL_ + '#/handover/ward');
+    const block = page.locator('article.handover-card:has-text("Juniper Cask") .handover-procedures');
+    check((await block.innerText()).includes('Lumbar puncture') && (await block.innerText()).includes('Consent pending'), `handover: ${await block.innerText()}`);
+    check(await page.locator('article.handover-card:has-text("Perdita Wexcombe") .handover-procedures:has-text("Pneumothorax")').count() === 1, 'done procedure not in handover');
+    await signOut(page);
   }],
 ];
 
