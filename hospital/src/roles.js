@@ -9,7 +9,14 @@ export const ROLES = [
   { id: 'radiology', label: 'Radiology' },
   { id: 'consultant', label: 'Consultant' },
   { id: 'admin', label: 'Admin' },
+  { id: 'surgeon', label: 'Surgeon' },
+  { id: 'anaesthetist', label: 'Anaesthetist' },
+  { id: 'theatre_nurse', label: 'Theatre nurse' },
 ];
+
+// The roles held by doctors. `isDoctor` takes a staff record or a role id.
+export const DOCTOR_ROLES = ['doctor', 'surgeon', 'anaesthetist'];
+export const isDoctor = staffOrRole => DOCTOR_ROLES.includes(staffOrRole?.role ?? staffOrRole);
 
 // Fictional staff for the prototype.
 export const STAFF = [
@@ -23,17 +30,21 @@ export const STAFF = [
   { id: 'con-card', loginId: 'C6001', name: 'Dr. Gideon Marsh', role: 'consultant', specialty: 'Cardiology' },
   { id: 'con-neph', loginId: 'C6002', name: 'Dr. Hester Wynn', role: 'consultant', specialty: 'Nephrology' },
   { id: 'con-id', loginId: 'C6003', name: 'Dr. Ignatius Thorn', role: 'consultant', specialty: 'Infectious Diseases' },
+  { id: 'sur-1', loginId: 'S7001', name: 'Dr. Orrin Vance', role: 'surgeon' },
+  { id: 'sur-2', loginId: 'S7002', name: 'Dr. Petra Sollis', role: 'surgeon' },
+  { id: 'ana-1', loginId: 'A8001', name: 'Dr. Linus Carrow', role: 'anaesthetist' },
+  { id: 'thn-1', loginId: 'T8101', name: 'Nurse Wren Hollow', role: 'theatre_nurse' },
 ];
 
 const PERMISSIONS = {
   admit: ['admin', 'doctor'],
   transfer: ['admin', 'doctor'],
   discharge: ['doctor'],
-  doctorNote: ['doctor'],
-  order: ['doctor'],
+  doctorNote: DOCTOR_ROLES,
+  order: DOCTOR_ROLES,
   nursingNote: ['nurse'],
   giveDose: ['nurse'],
-  vitals: ['nurse', 'doctor'],
+  vitals: ['nurse', ...DOCTOR_ROLES],
   tickBundle: ['nurse', 'doctor'],
   bundleEvent: ['nurse', 'doctor'],
   fluids: ['nurse', 'doctor'],
@@ -51,8 +62,8 @@ const PERMISSIONS = {
   riskAssessment: ['nurse', 'doctor'],
   edd: ['doctor'],
   dischargeChecklist: ['nurse', 'doctor'],
-  consent: ['doctor'],
-  procedure: ['doctor'],
+  consent: DOCTOR_ROLES,
+  procedure: DOCTOR_ROLES,
   timeout: ['nurse', 'doctor'],
   verifyMed: ['pharmacist'],
   resultLab: ['lab'],
@@ -61,6 +72,14 @@ const PERMISSIONS = {
   handover: ['nurse', 'doctor'],
   viewAudit: ['admin'],
   manageStaff: ['admin'],
+  bookCase: ['surgeon'],
+  surgicalConsent: ['surgeon'],
+  anaesthesiaConsent: ['anaesthetist'],
+  preop: ['nurse', 'theatre_nurse'],
+  whoChecklist: ['theatre_nurse', 'surgeon', 'anaesthetist'],
+  operationNote: ['surgeon'],
+  recovery: ['theatre_nurse'],
+  recoveryOverride: ['anaesthetist'],
 };
 
 export function can(role, action) {

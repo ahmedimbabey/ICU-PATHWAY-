@@ -11,7 +11,7 @@ import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { STAFF } from '../src/roles.js';
 import { DEVICES } from '../src/data/bundles.js';
-import { makeDb, DOC, NURSE } from './helpers.js';
+import { makeDb, DOC, NURSE, SURGEON, ANAES, THEATRE_NURSE } from './helpers.js';
 
 const START = new Date(2026, 11, 20, 8, 0);
 const DAY = 86_400_000;
@@ -124,7 +124,7 @@ test('signConsent written stores the record and audits fixed words only', () => 
   const { db, pid } = setup();
   const c = signConsent(db, DOC, pid, written({ witness: { name: ' Nurse Brindle Fenn ', staffId: 'nur-1', signature: SIG }, risks: [' Bleeding ', ''] }));
   assert.deepEqual(c, {
-    id: c.id, patientId: pid, procedureId: 'cvc', side: 'Right', type: 'Patient', capacity: true,
+    id: c.id, patientId: pid, kind: 'procedure', procedureId: 'cvc', side: 'Right', type: 'Patient', capacity: true,
     risks: ['Bleeding'], benefits: ['Access'], alternatives: ['Peripheral line'], decisionMaker: null, interpreter: null,
     unableToSign: false, consenter: { name: 'Test Person', signature: SIG },
     witness: { name: 'Nurse Brindle Fenn', staffId: 'nur-1', signature: SIG },
@@ -326,4 +326,99 @@ test('a line or arterial line cannot be consented as Bilateral', () => {
   for (const procedureId of ['cvc', 'arterial_line']) refused(written({ procedureId, side: 'Bilateral' }), 'Choose Left or Right for this procedure');
   const { db, pid } = setup();
   assert.equal(signConsent(db, DOC, pid, written({ procedureId: 'chest_drain', side: 'Bilateral' })).side, 'Bilateral');
+});
+
+// Surgical and anaesthesia consent.
+const surgical = (extra = {}) => written({
+  kind: 'surgical', procedureId: 'hernia', side: 'Right', additional: [' Mesh repair ', '', 'Bowel resection if strangulated'], ...extra,
+});
+const anaesthesia = (extra = {}) => written({
+  kind: 'anaesthesia', procedureId: undefined, side: undefined, anaesthesiaType: 'General', ...extra,
+});
+
+function refusedBy(actor, input, message) {
+  const { db, pid } = setup();
+  const before = JSON.stringify(db.state);
+  assert.throws(() => signConsent(db, actor, pid, input), { message });
+  assert.equal(JSON.stringify(db.state), before);
+}
+
+test('a surgeon signs surgical consent, with the possible additional procedures', () => {
+  const { db, pid } = setup();
+  const c = signConsent(db, SURGEON, pid, surgical());
+  assert.equal(c.kind, 'surgical');
+  assert.equal(c.procedureId, 'hernia');
+  assert.equal(c.side, 'Right');
+  assert.deepEqual(c.additional, ['Mesh repair', 'Bowel resection if strangulated']);
+  assert.deepEqual(c.doctor, { id: SURGEON.id, name: SURGEON.name, signature: SIG });
+  assert.equal(db.state.audit.at(-1).summary, 'Consent signed: Inguinal hernia repair (Patient)');
+  assert.equal(consentValid(db, c, START), true);
+});
+
+test('surgical consent: Left, Right or Bilateral when the operation has sides, otherwise none', () => {
+  const { db, pid } = setup();
+  assert.equal(signConsent(db, SURGEON, pid, surgical({ side: 'Bilateral' })).side, 'Bilateral');
+  assert.equal(signConsent(db, SURGEON, pid, surgical({ procedureId: 'lap_chole', side: null, additional: [] })).side, null);
+  refusedBy(SURGEON, surgical({ side: null }), 'Choose a side');
+  refusedBy(SURGEON, surgical({ procedureId: 'lap_chole' }), 'This procedure has no side');
+});
+
+test('surgical consent is refused for others, for unknown operations and for bad input', () => {
+  for (const actor of [DOC, ANAES, NURSE, THEATRE_NURSE]) {
+    refusedBy(actor, surgical(), `Not permitted: ${actor.role} cannot surgicalConsent`);
+  }
+  refusedBy(SURGEON, surgical({ procedureId: 'cvc' }), 'Unknown operation');
+  refusedBy(SURGEON, surgical({ additional: undefined }), 'additional must be a list of text');
+  refusedBy(SURGEON, surgical({ consenter: null }), 'Consenter name and signature are required');
+  refusedBy(SURGEON, surgical({ witness: null }), 'Witness name and signature are required');
+  refusedBy(SURGEON, surgical({ type: CONSENT_TYPES[3] }), 'Emergency consent is recorded from the emergency procedure');
+});
+
+test('an anaesthetist signs anaesthesia consent', () => {
+  const { db, pid } = setup();
+  const c = signConsent(db, ANAES, pid, anaesthesia({ side: 'Left', procedureId: 'hernia' }));
+  assert.equal(c.kind, 'anaesthesia');
+  assert.equal(c.anaesthesiaType, 'General');
+  assert.equal(c.procedureId, null);
+  assert.equal(c.side, null);
+  assert.equal(db.state.audit.at(-1).summary, 'Consent signed: Anaesthesia — General (Patient)');
+  assert.equal(consentValid(db, c, START), true);
+});
+
+test('anaesthesia consent: not for Local, an unknown type, or anyone but an anaesthetist', () => {
+  refusedBy(ANAES, anaesthesia({ anaesthesiaType: 'Local' }), 'Local anaesthesia does not need consent');
+  refusedBy(ANAES, anaesthesia({ anaesthesiaType: 'toString' }), 'Unknown anaesthesia type');
+  refusedBy(ANAES, anaesthesia({ anaesthesiaType: undefined }), 'Unknown anaesthesia type');
+  for (const actor of [DOC, SURGEON, THEATRE_NURSE]) {
+    refusedBy(actor, anaesthesia(), `Not permitted: ${actor.role} cannot anaesthesiaConsent`);
+  }
+});
+
+test('procedure consent: stored with its kind, open to any doctor role; an unknown kind is refused', () => {
+  const { db, pid } = setup();
+  assert.equal(signConsent(db, DOC, pid, written()).kind, 'procedure');
+  assert.equal(signConsent(db, SURGEON, pid, written({ kind: 'procedure' })).kind, 'procedure');
+  assert.equal(signConsent(db, ANAES, pid, written({ procedureId: 'transfusion', side: null })).kind, 'procedure');
+  for (const kind of ['blood', 'toString', '']) refusedBy(DOC, written({ kind }), 'Unknown consent kind');
+});
+
+test('consent states work for every kind, and for records saved without one', () => {
+  const { db, setNow, pid } = setup();
+  const all = [signConsent(db, DOC, pid, written()), signConsent(db, SURGEON, pid, surgical()), signConsent(db, ANAES, pid, anaesthesia())];
+  delete db.state.consents[0].kind;
+  for (const c of consentsFor(db, pid)) {
+    assert.equal(consentState(db, c, later(CONSENT_VALID_DAYS * DAY - 1)), 'valid');
+    assert.equal(consentState(db, c, later(CONSENT_VALID_DAYS * DAY)), 'expired');
+  }
+  setNow(later(DAY));
+  for (const c of all) withdrawConsent(db, DOC, c.id, 'Patient withdrew');
+  for (const c of consentsFor(db, pid)) assert.equal(consentState(db, c, later(DAY)), 'withdrawn');
+});
+
+// An emergency surgical consent belongs to a theatre case, not to a bedside procedure record.
+test('an emergency surgical consent is not judged by the procedure records', () => {
+  const { db, pid } = setup();
+  const c = signConsent(db, SURGEON, pid, surgical());
+  Object.assign(db.state.consents[0], { type: CONSENT_TYPES[3] });
+  assert.equal(consentState(db, db.state.consents.find(x => x.id === c.id), later(CONSENT_VALID_DAYS * DAY)), 'valid');
 });

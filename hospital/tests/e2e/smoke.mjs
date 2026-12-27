@@ -70,7 +70,7 @@ export const STEPS = [
   ['sign-in page shows demo accounts and rejects a wrong password', async ({ page }) => {
     await page.goto(URL_ + '#/');
     await page.waitForSelector('#login-id');
-    check(await page.locator('table.accounts tbody tr').count() === 10, 'expected 10 demo accounts');
+    check(await page.locator('table.accounts tbody tr').count() === 14, 'expected 14 demo accounts');
     await page.fill('#login-id', 'D1001');
     await page.fill('#login-password', 'wrong');
     await page.click('button:has-text("Sign in")');
@@ -1348,7 +1348,7 @@ export const STEPS = [
     const form = page.locator('form[aria-label="Emergency consent"]');
     await form.getByLabel('Reason', { exact: true }).selectOption('Life-threatening emergency');
     const second = await form.getByLabel('Second doctor', { exact: true }).locator('option').allInnerTexts();
-    check(second.join('|') === '—|Dr. Juno Harrow', `second doctors: ${second}`);
+    check(second.join('|') === '—|Dr. Juno Harrow|Dr. Orrin Vance|Dr. Petra Sollis|Dr. Linus Carrow', `second doctors: ${second}`);
     await form.getByLabel('Second doctor', { exact: true }).selectOption('doc-2');
     const pad = name => form.locator(`[data-pad="${name}"]`);
     const ink = () => pad('doctor').locator('canvas').evaluate(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v));

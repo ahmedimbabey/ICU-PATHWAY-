@@ -2,7 +2,7 @@
 // Also the chips for planned procedures and valid consents. The domain enforces every rule.
 import { el, showError, runAction, inputValue, fmtDateTime, fmtDate, hhmm } from './dom.js';
 import { consentForm, emergencyConsentForm, STATE_LABEL } from './consent.js';
-import { can } from '../roles.js';
+import { can, isDoctor } from '../roles.js';
 import { PROCEDURES, procedureInfo, URGENCY, ABANDON_REASONS, WITHDRAW_REASONS, COMPLICATIONS, SIDES, TIMEOUT_CHECKLIST } from '../data/procedures.js';
 import { DEVICES } from '../data/bundles.js';
 import {
@@ -317,7 +317,7 @@ const localMinute = date => `${fmtDate(date)}T${hhmm(date)}`;
 function doneForm(ctx, proc, close) {
   const { db, actor } = ctx;
   const { createsEvent } = procedureInfo(proc.procedureId);
-  const doctors = listStaff(db).filter(s => s.role === 'doctor');
+  const doctors = listStaff(db).filter(isDoctor);
   const operator = selectOf(doctors.map(s => [s.id, s.name]));
   operator.value = actor.id;
   const assistant = textInput();

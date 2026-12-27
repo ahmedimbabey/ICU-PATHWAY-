@@ -10,7 +10,7 @@ import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { TIMEOUT_CHECKLIST } from '../src/data/procedures.js';
 import { STAFF } from '../src/roles.js';
-import { makeDb, DOC, NURSE, ADMIN } from './helpers.js';
+import { makeDb, DOC, NURSE, ADMIN, SURGEON, ANAES, THEATRE_NURSE } from './helpers.js';
 
 const START = new Date(2026, 11, 20, 8, 0);
 const MIN = 60_000;
@@ -552,4 +552,37 @@ test('emergency consent is refused when a valid consent is already linked, and a
   withdrawConsent(db, DOC, stored(db, p.id).consentId, 'Entered in error');
   emergency(db, p.id);
   assert.equal(db.state.consents.length, 2);
+});
+
+test('surgeons and anaesthetists count as doctors: second signature and operator', () => {
+  const { db, pid, clock } = setup();
+  const proc = plan(db, pid, { urgency: 'Emergency' });
+  unchanged(db, () => emergency(db, proc.id, { secondDoctorId: 'thn-1' }), 'A second doctor must co-sign');
+  emergency(db, proc.id, { secondDoctorId: 'sur-1' });
+  assert.equal(consentsFor(db, pid)[0].secondDoctor.id, 'sur-1');
+  tickAll(db, proc.id);
+  clock(HOUR);
+  unchanged(db, () => recordDone(db, SURGEON, proc.id, outcome({ operatorId: 'thn-1' })), 'Operator must be a doctor');
+  assert.equal(recordDone(db, SURGEON, proc.id, outcome({ operatorId: 'sur-1' })).done.operatorId, 'sur-1');
+});
+
+test('an anaesthetist can plan, co-sign and operate; a theatre nurse cannot plan', () => {
+  const { db, pid } = setup();
+  const p = planProcedure(db, ANAES, pid, { procedureId: 'cvc', side: 'Right', indication: 'Access', urgency: 'Emergency' });
+  recordEmergencyConsent(db, ANAES, p.id, {
+    reason: 'Life-threatening emergency', doctorSignature: SIG, secondDoctorId: 'sur-2', secondDoctorSignature: SIG,
+  });
+  assert.equal(stored(db, p.id).status, 'planned');
+  unchanged(db, () => planProcedure(db, THEATRE_NURSE, pid, { procedureId: 'cvc', side: 'Right', indication: 'x', urgency: 'Elective' }),
+    'Not permitted: theatre_nurse cannot procedure');
+});
+
+test('a surgical or anaesthesia consent never covers a bedside procedure', () => {
+  const { db, pid } = setup();
+  const proc = plan(db, pid);
+  const consent = sign(db, pid);
+  for (const kind of ['surgical', 'anaesthesia']) {
+    db.state.consents[0].kind = kind;
+    assert.throws(() => linkConsent(db, DOC, proc.id, consent.id), { message: 'Consent does not match this procedure' });
+  }
 });

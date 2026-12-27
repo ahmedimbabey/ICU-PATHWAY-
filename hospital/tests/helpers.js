@@ -10,6 +10,9 @@ export function makeDb(startDate = new Date(2026, 11, 20, 8, 0)) {
 
 export const DOC = { id: 'doc-1', name: 'Dr. Aldous Quill', role: 'doctor' };
 export const NURSE = { id: 'nur-1', name: 'Nurse Brindle Fenn', role: 'nurse' };
+export const SURGEON = { id: 'sur-1', name: 'Dr. Orrin Vance', role: 'surgeon' };
+export const ANAES = { id: 'ana-1', name: 'Dr. Linus Carrow', role: 'anaesthetist' };
+export const THEATRE_NURSE = { id: 'thn-1', name: 'Nurse Wren Hollow', role: 'theatre_nurse' };
 export const ADMIN = { id: 'adm-1', name: 'Admin Fenwick Rook', role: 'admin' };
 export const PHARM = { id: 'pha-1', name: 'Pharm. Corva Lund', role: 'pharmacist' };
 export const LAB = { id: 'lab-1', name: 'Lab Tech Dorin Vale', role: 'lab' };

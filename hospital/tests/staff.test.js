@@ -45,6 +45,16 @@ test('signIn with correct ID and password returns the public staff record', () =
   assert.equal(db.state.audit.at(-1).patientId, null);
 });
 
+test('the theatre accounts sign in', () => {
+  const db = seedAccounts();
+  for (const [loginId, id, name, role] of [
+    ['S7001', 'sur-1', 'Dr. Orrin Vance', 'surgeon'],
+    ['S7002', 'sur-2', 'Dr. Petra Sollis', 'surgeon'],
+    ['A8001', 'ana-1', 'Dr. Linus Carrow', 'anaesthetist'],
+    ['T8101', 'thn-1', 'Nurse Wren Hollow', 'theatre_nurse'],
+  ]) assert.deepEqual(signIn(db, loginId, 'demo1234'), { id, loginId, name, role });
+});
+
 test('the second demo doctor signs in', () => {
   assert.deepEqual(signIn(seedAccounts(), 'D1002', 'demo1234'), { id: 'doc-2', loginId: 'D1002', name: 'Dr. Juno Harrow', role: 'doctor' });
 });

@@ -5,6 +5,7 @@ import { PROCEDURES, procedureInfo, CONSENT_TYPES, EMERGENCY_REASONS, SIDES } fr
 import { signConsent, consentState } from '../domain/consent.js';
 import { recordEmergencyConsent } from '../domain/procedures.js';
 import { listStaff } from '../domain/staff.js';
+import { isDoctor } from '../roles.js';
 
 const [PATIENT, , SUBSTITUTE, EMERGENCY] = CONSENT_TYPES;
 const LISTS = [['risks', 'Risks'], ['benefits', 'Benefits'], ['alternatives', 'Alternatives']];
@@ -208,7 +209,7 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
   const reason = selectOf([['', '—'], ...EMERGENCY_REASONS.map(r => [r, r])]);
   const other = textInput();
   const otherRow = row('Describe the reason', 'other', other);
-  const doctors = listStaff(db).filter(s => s.role === 'doctor' && s.id !== actor.id);
+  const doctors = listStaff(db).filter(s => isDoctor(s) && s.id !== actor.id);
   const second = selectOf([['', '—'], ...doctors.map(s => [s.id, s.name])]);
   const doctorPad = pad('doctor', `Doctor’s signature — ${actor.name}`);
   const secondPad = pad('second', 'Second doctor’s signature');

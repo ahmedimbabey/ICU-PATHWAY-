@@ -1,6 +1,6 @@
 // Bedside procedure records: planned → time-out → done, or abandoned. The consent gate is enforced here:
 // a procedure that needs consent cannot be timed out or recorded as done without a valid one.
-import { assertCan } from '../roles.js';
+import { assertCan, isDoctor } from '../roles.js';
 import { DEVICES } from '../data/bundles.js';
 import {
   procedureInfo, EMERGENCY_REASONS, CONSENT_TYPES, URGENCY, ABANDON_REASONS, COMPLICATIONS, TIMEOUT_CHECKLIST, TIMEOUT_VALID_HOURS,
@@ -8,7 +8,7 @@ import {
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 import { eventActive, eventStartSummary, startEventIn } from './bundles.js';
-import { addConsent, cleanSignature, consentState, consentSummary, sideFor, useConsent } from './consent.js';
+import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -41,7 +41,8 @@ function openProcedure(db, procId) {
 // Why `consent` does not cover `proc` at `now`, or null when it does.
 function consentProblem(db, proc, consent, now) {
   if (!consent) return 'Unknown consent';
-  const matches = consent.patientId === proc.patientId && consent.procedureId === proc.procedureId
+  const matches = consentKind(consent) === 'procedure'
+    && consent.patientId === proc.patientId && consent.procedureId === proc.procedureId
     && consent.side === proc.side
     // Emergency consent belongs to the one emergency procedure it was recorded from.
     && (consent.type !== EMERGENCY_CONSENT || (proc.urgency === 'Emergency' && consent.forProcedureRecord === proc.id));
@@ -135,9 +136,10 @@ export function recordEmergencyConsent(db, actor, procId, input) {
   const other = reason === 'Other' ? text(input.other) : null;
   if (other === '') throw new Error('Describe the emergency reason');
   const second = findStaff(db, secondDoctorId);
-  if (second?.role !== 'doctor' || second.id === actor.id) throw new Error('A second doctor must co-sign');
+  if (!isDoctor(second) || second.id === actor.id) throw new Error('A second doctor must co-sign');
   const fields = {
     patientId: proc.patientId,
+    kind: 'procedure',
     procedureId: procedure.id,
     side: proc.side,
     type: EMERGENCY_CONSENT,
@@ -231,7 +233,7 @@ export function recordDone(db, actor, procId, input) {
   assertGate(db, proc);
   const procedure = procedureInfo(proc.procedureId);
   const { operatorId, attempts, specimens } = input;
-  if (findStaff(db, operatorId)?.role !== 'doctor') throw new Error('Operator must be a doctor');
+  if (!isDoctor(findStaff(db, operatorId))) throw new Error('Operator must be a doctor');
   const times = timesFrom(db, proc, input);
   if (!Number.isInteger(attempts) || attempts < 1) throw new Error('Attempts must be a whole number, 1 or more');
   const outcome = complicationsFrom(input);

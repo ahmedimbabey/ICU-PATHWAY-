@@ -1,7 +1,7 @@
 // Ward: the status wording shared with the board and handover, and the chart's Ward panel and forms.
 import { el, showError, runAction, inputValue, fmtDate, fmtDateTime, fmtShortTime, hhmm } from './dom.js';
 import { field, input, option, select, button, formActions, localDateTime, opener, flagged, duration } from './er.js';
-import { can } from '../roles.js';
+import { can, isDoctor } from '../roles.js';
 import {
   ESCALATION, RISK_TOOLS, DISCHARGE_CHECKLIST, EDD_MAX_DAYS, OVERRIDE_INTERVALS, OVERRIDE_DURATIONS, OVERRIDE_REASONS,
   intervalLabel,
@@ -182,7 +182,7 @@ function timeInput(ctx, id) {
 }
 
 function informedForm(ctx, p, close) {
-  const doctors = listStaff(ctx.db).filter(s => s.role === 'doctor');
+  const doctors = listStaff(ctx.db).filter(isDoctor);
   const doctor = select('wd-doctor', option('', 'Choose a doctor'), ...doctors.map(d => option(d.id, d.name)), option('other', 'Other…'));
   const other = input('wd-doctor-other', 'text');
   const otherRow = el('div', { cls: 'form-row', attrs: { hidden: '' } }, ...field('Name of the doctor', other.id, other));

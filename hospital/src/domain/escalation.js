@@ -1,6 +1,6 @@
 // Ward escalation of a deteriorating patient. What is open is worked out on read from the vitals sets since
 // the patient arrived on the ward and the `escalations` records; a record is created by the first write.
-import { assertCan } from '../roles.js';
+import { assertCan, isDoctor } from '../roles.js';
 import { ESCALATION } from '../data/ward.js';
 import { startOfMinute } from '../time.js';
 import { onWard, wardStayStart } from './obs.js';
@@ -114,7 +114,7 @@ export function recordInformed(db, actor, patientId, { doctorId = null, doctorOt
   assertCan(actor, 'escalate');
   const open = openFor(db, patientId);
   if (informedFor(open)) throw new Error('Doctor already informed');
-  if (doctorId && findStaff(db, doctorId)?.role !== 'doctor') throw new Error('Choose a doctor');
+  if (doctorId && !isDoctor(findStaff(db, doctorId))) throw new Error('Choose a doctor');
   const other = doctorId ? null : String(doctorOther ?? '').trim() || null;
   if (!doctorId && !other) throw new Error('Name the doctor informed');
   const time = stepTime(db, at, open);

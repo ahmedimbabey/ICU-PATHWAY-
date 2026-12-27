@@ -32,6 +32,10 @@ Sign in with a staff ID and password; what you can do depends on the account's r
 | C6001 | Dr. Gideon Marsh | Consultant — Cardiology |
 | C6002 | Dr. Hester Wynn | Consultant — Nephrology |
 | C6003 | Dr. Ignatius Thorn | Consultant — Infectious Diseases |
+| S7001 | Dr. Orrin Vance | Surgeon |
+| S7002 | Dr. Petra Sollis | Surgeon |
+| A8001 | Dr. Linus Carrow | Anaesthetist |
+| T8101 | Nurse Wren Hollow | Theatre nurse |
 
 The admin has a **Staff** page to add staff and reset passwords.
 
@@ -44,6 +48,9 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts |
+| Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures |
+| Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures |
+| Theatre nurse | Reads charts; operating theatre work is not built yet |
 
 Everyone can read charts and the compliance page. The audit page is admin-only.
 
@@ -193,7 +200,7 @@ node hospital/tests/e2e/smoke.mjs  # browser smoke test (needs Playwright + Chro
 ## Known limits
 
 - Data is stored per device and browser (`localStorage`); clearing site data erases it. If storage is blocked or full, a warning is shown and changes are lost when the page closes.
-- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 10 demo accounts and removes added ones.
+- Sign-in is a demo: there is no server, so the accounts and the password check are in the browser and anyone who reads the site's files can get in. Accounts are per browser; Reset demo data restores the 14 demo accounts and removes added ones.
 - The app is meant for one tab at a time. When another tab saves, this one reloads and redraws, losing anything typed but not saved; a change made on out-of-date data is refused (**Changed in another tab — reloaded**).
 - Bundle contents are drafts and placeholders. Not for clinical use.
 - The pathways app's service worker (site root) may serve the pathways page instead of the hospital app on a very slow or offline connection for returning pathways users; reload when online.

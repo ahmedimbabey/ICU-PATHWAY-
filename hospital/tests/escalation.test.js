@@ -416,3 +416,13 @@ test('a failed vitals save rolls back the override end and its audit entry', () 
   assert.throws(() => t.vitals(30, SEVEN), { message: 'boom' });
   assert.deepEqual(t.db.state, before);
 });
+
+test('a surgeon or anaesthetist can be the doctor informed; a theatre nurse cannot', () => {
+  for (const doctorId of ['sur-1', 'ana-1']) {
+    const t = setup();
+    t.vitals(10, FIVE);
+    assert.throws(() => t.inform(12, { doctorId: 'thn-1' }), { message: 'Choose a doctor' });
+    t.inform(12, { doctorId });
+    assert.equal(t.status(12).informed.doctorId, doctorId);
+  }
+});

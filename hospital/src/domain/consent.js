@@ -1,7 +1,8 @@
-// Signed consent for bedside procedures. A signed record is never edited: it can only be withdrawn, or used
-// by one completed procedure. Whether it is still valid is worked out on read.
+// Signed consent for bedside procedures, operations and anaesthesia. A signed record is never edited: it can
+// only be withdrawn, or used once. Whether it is still valid is worked out on read.
 import { assertCan } from '../roles.js';
 import { procedureInfo, CONSENT_TYPES, WITHDRAW_REASONS, SIDES, CONSENT_VALID_DAYS } from '../data/procedures.js';
+import { operationInfo, ANAESTHESIA_TYPES } from '../data/theatre.js';
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 
@@ -88,6 +89,9 @@ export function sideFor(procedure, side) {
 
 const recordById = (db, id) => structuredClone(db.state.consents.find(c => c.id === id));
 
+// A record saved without a kind is a procedure consent.
+export const consentKind = consent => consent.kind ?? 'procedure';
+
 export const consentSummary = (procedure, type) => `Consent signed: ${procedure.name} (${type})`;
 
 // Stores a newly signed consent. Must run inside a commit; the caller validates `fields`.
@@ -97,11 +101,46 @@ export function addConsent(db, st, fields) {
   return record;
 }
 
+// What each kind asks for: the permission, and what is being consented to. `subject` checks the input and
+// returns the fields that differ by kind, the name for the audit and whether a written consent is needed.
+const KINDS = {
+  procedure: {
+    permission: 'consent',
+    subject(input) {
+      const procedure = procedureInfo(input.procedureId);
+      if (procedure.consent === 'none') throw new Error('This procedure does not need consent');
+      const side = sideFor(procedure, input.side);
+      // A line goes in on one side.
+      if (procedure.sides && procedure.createsEvent && side === 'Bilateral') throw new Error('Choose Left or Right for this procedure');
+      return { name: procedure.name, written: procedure.consent === 'written', fields: { procedureId: procedure.id, side } };
+    },
+  },
+  // `procedureId` is an operation id.
+  surgical: {
+    permission: 'surgicalConsent',
+    subject(input) {
+      const operation = operationInfo(input.procedureId);
+      const side = sideFor(operation, input.side);
+      const additional = textList(input.additional, 'additional');
+      return { name: operation.name, written: true, fields: { procedureId: operation.id, side, additional } };
+    },
+  },
+  anaesthesia: {
+    permission: 'anaesthesiaConsent',
+    subject({ anaesthesiaType }) {
+      if (!ANAESTHESIA_TYPES.includes(anaesthesiaType)) throw new Error('Unknown anaesthesia type');
+      if (anaesthesiaType === 'Local') throw new Error('Local anaesthesia does not need consent');
+      return { name: `Anaesthesia — ${anaesthesiaType}`, written: true, fields: { procedureId: null, side: null, anaesthesiaType } };
+    },
+  },
+};
+
 export function signConsent(db, actor, patientId, input) {
-  assertCan(actor, 'consent');
+  const kind = input.kind ?? 'procedure';
+  if (!Object.hasOwn(KINDS, kind)) throw new Error('Unknown consent kind');
+  assertCan(actor, KINDS[kind].permission);
   guardActive(getPatient(db, patientId));
-  const procedure = procedureInfo(input.procedureId);
-  if (procedure.consent === 'none') throw new Error('This procedure does not need consent');
+  const subject = KINDS[kind].subject(input);
   const { type, capacity } = input;
   if (type === EMERGENCY) throw new Error('Emergency consent is recorded from the emergency procedure');
   if (!CONSENT_TYPES.includes(type)) throw new Error('Unknown consent type');
@@ -109,15 +148,12 @@ export function signConsent(db, actor, patientId, input) {
   if (type === PATIENT && !capacity) throw new Error('A patient without capacity cannot consent');
   const unableToSign = !!input.unableToSign;
   if (unableToSign && type !== PATIENT) throw new Error('Only a patient with capacity can be recorded as unable to sign');
-  const written = procedure.consent === 'written';
-  const side = sideFor(procedure, input.side);
-  // A line goes in on one side.
-  if (procedure.sides && procedure.createsEvent && side === 'Bilateral') throw new Error('Choose Left or Right for this procedure');
+  const { written } = subject;
 
   const fields = {
     patientId,
-    procedureId: procedure.id,
-    side,
+    kind,
+    ...subject.fields,
     type,
     capacity,
     risks: textList(input.risks, 'risks'),
@@ -134,7 +170,7 @@ export function signConsent(db, actor, patientId, input) {
     emergencyOther: null,
   };
 
-  const id = db.commit(actor, 'consent-signed', patientId, consentSummary(procedure, type), st => addConsent(db, st, fields).id);
+  const id = db.commit(actor, 'consent-signed', patientId, consentSummary(subject, type), st => addConsent(db, st, fields).id);
   return recordById(db, id);
 }
 
@@ -154,12 +190,12 @@ export function withdrawConsent(db, actor, consentId, reason) {
 }
 
 // 'valid' | 'withdrawn' | 'used' | 'discharged' | 'expired', the first that applies in that order. An
-// emergency consent serves only the procedure it was recorded from: once that is closed, or linked to another
-// consent, it is 'used' (the record is done) or 'expired'.
+// emergency procedure consent serves only the procedure it was recorded from: once that is closed, or linked to
+// another consent, it is 'used' (the record is done) or 'expired'.
 export function consentState(db, consent, now) {
   if (consent.withdrawn) return 'withdrawn';
   if (consent.usedBy) return 'used';
-  if (consent.type === EMERGENCY) {
+  if (consent.type === EMERGENCY && consentKind(consent) === 'procedure') {
     const record = db.state.procedures.find(p => p.id === consent.forProcedureRecord);
     if (record?.status === 'done') return 'used';
     if (record?.status === 'abandoned' || record?.consentId !== consent.id) return 'expired';

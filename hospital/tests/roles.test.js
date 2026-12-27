@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROLES, STAFF, can, assertCan } from '../src/roles.js';
+import { ROLES, STAFF, DOCTOR_ROLES, isDoctor, can, assertCan } from '../src/roles.js';
+
+const DOCTORS = ['doctor', 'surgeon', 'anaesthetist'];
 
 test('can() follows the matrix', () => {
   assert.equal(can('nurse', 'order'), false);
@@ -21,7 +23,8 @@ test('assertCan throws for a forbidden action', () => {
 });
 
 test('ROLES and STAFF cover every role', () => {
-  assert.deepEqual(ROLES.map(r => r.id), ['doctor', 'nurse', 'pharmacist', 'lab', 'radiology', 'consultant', 'admin']);
+  assert.deepEqual(ROLES.map(r => r.id), ['doctor', 'nurse', 'pharmacist', 'lab', 'radiology', 'consultant', 'admin',
+    'surgeon', 'anaesthetist', 'theatre_nurse']);
   for (const r of ROLES) assert.ok(STAFF.some(s => s.role === r.id));
   const cons = STAFF.filter(s => s.role === 'consultant').map(s => s.specialty);
   assert.deepEqual(cons, ['Cardiology', 'Nephrology', 'Infectious Diseases']);
@@ -73,8 +76,38 @@ test('ward permissions', () => {
 });
 
 test('procedure and consent permissions', () => {
-  const table = { consent: ['doctor'], procedure: ['doctor'], timeout: ['nurse', 'doctor'] };
+  const table = { consent: DOCTORS, procedure: DOCTORS, timeout: ['nurse', 'doctor'] };
   for (const [action, allowed] of Object.entries(table)) {
     for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
   }
+});
+
+test('theatre permissions', () => {
+  const table = {
+    bookCase: ['surgeon'], surgicalConsent: ['surgeon'], anaesthesiaConsent: ['anaesthetist'],
+    preop: ['nurse', 'theatre_nurse'], whoChecklist: ['theatre_nurse', 'surgeon', 'anaesthetist'],
+    operationNote: ['surgeon'], recovery: ['theatre_nurse'], recoveryOverride: ['anaesthetist'],
+  };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});
+
+test('surgeons and anaesthetists get the five widened doctor permissions, and no other', () => {
+  const widened = { doctorNote: DOCTORS, order: DOCTORS, consent: DOCTORS, procedure: DOCTORS, vitals: ['nurse', ...DOCTORS] };
+  for (const [action, allowed] of Object.entries(widened)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+  for (const action of ['admit', 'transfer', 'discharge', 'escalate', 'handover', 'timeout', 'edd']) {
+    for (const role of ['surgeon', 'anaesthetist', 'theatre_nurse']) assert.equal(can(role, action), false, `${role} ${action}`);
+  }
+  assert.equal(can('theatre_nurse', 'doctorNote'), false);
+});
+
+test('isDoctor takes a staff record or a role', () => {
+  assert.deepEqual(DOCTOR_ROLES, ['doctor', 'surgeon', 'anaesthetist']);
+  for (const role of DOCTOR_ROLES) assert.equal(isDoctor(role), true, role);
+  assert.equal(isDoctor({ role: 'anaesthetist' }), true);
+  assert.equal(isDoctor({ role: 'theatre_nurse' }), false);
+  for (const other of ['nurse', 'consultant', 'radiology', null, undefined, {}]) assert.equal(isDoctor(other), false);
 });
