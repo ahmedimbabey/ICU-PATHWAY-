@@ -334,7 +334,8 @@ function openPreop(db, caseId) {
   return c;
 }
 
-const mustBeYes = (c, item) => item.mustYes
+// Whether a pre-op item cannot be answered N/A for this case.
+export const preopMustBeYes = (c, item) => item.mustYes
   || (item.mustYesIf === 'sides' && operationInfo(c.operationId).sides)
   || (item.mustYesIf === 'bloodLikely' && c.bloodLikely);
 
@@ -344,7 +345,7 @@ export function answerPreop(db, actor, caseId, itemId, value) {
   const item = PREOP_CHECKLIST.find(i => i.id === itemId);
   if (!item) throw new Error('Unknown pre-op item');
   if (value !== 'Yes' && value !== 'N/A') throw new Error('Answer Yes or N/A');
-  if (value === 'N/A' && mustBeYes(c, item)) throw new Error('This item must be Yes');
+  if (value === 'N/A' && preopMustBeYes(c, item)) throw new Error('This item must be Yes');
   if (item.fastingTimes && !(c.preop.lastFood && c.preop.lastFluid)) throw new Error('Record the fasting times first');
   if (itemId === 'consent' && !consentsReady(db, c, db.now())) throw new Error('Every required consent must be linked and valid');
   const complete = PREOP_CHECKLIST.every(i => i.id === itemId || Object.hasOwn(c.preop.answers, i.id));

@@ -2,7 +2,9 @@
 import { el, showError, fmtDateTime } from './dom.js';
 import { signaturePad, signatureSvg } from './signature.js';
 import { PROCEDURES, procedureInfo, CONSENT_TYPES, EMERGENCY_REASONS, SIDES } from '../data/procedures.js';
-import { signConsent, consentState } from '../domain/consent.js';
+import { OPERATIONS, operationInfo, ANAESTHESIA_TYPES, ANAESTHESIA_RISKS } from '../data/theatre.js';
+import { signConsent, consentState, consentKind } from '../domain/consent.js';
+import { recordCaseEmergencyConsent } from '../domain/theatre.js';
 import { recordEmergencyConsent } from '../domain/procedures.js';
 import { listStaff } from '../domain/staff.js';
 import { isDoctor } from '../roles.js';
@@ -10,6 +12,15 @@ import { isDoctor } from '../roles.js';
 const [PATIENT, , SUBSTITUTE, EMERGENCY] = CONSENT_TYPES;
 const LISTS = [['risks', 'Risks'], ['benefits', 'Benefits'], ['alternatives', 'Alternatives']];
 export const STATE_LABEL = { valid: 'Valid', withdrawn: 'Withdrawn', used: 'Used', discharged: 'No longer valid (discharged)', expired: 'Expired' };
+
+// What is consented to: a bedside procedure, an operation or an anaesthetic. A procedure record has no kind,
+// so this names it too.
+export function consentName(c) {
+  if (consentKind(c) === 'surgical') return operationInfo(c.procedureId).name;
+  if (consentKind(c) === 'anaesthesia') return `Anaesthesia — ${c.anaesthesiaType}`;
+  return procedureInfo(c.procedureId).name;
+}
+export const consentTitle = c => `${consentName(c)}${c.side ? ` — ${c.side}` : ''}`;
 
 // A labelled control. The ids are unique per form, so two forms can be open at once.
 let formCount = 0;
@@ -71,19 +82,50 @@ function formShell(title, submitText, onCancel) {
   return { form, actions };
 }
 
-// `fixed` holds the procedure and side to those given: the form opened from a procedure record.
-export function consentForm(ctx, patient, { procedureId, side, fixed = false, onSaved, onCancel } = {}) {
+// What the form asks for, by kind of consent: the thing consented to, its default texts and its sides.
+const KINDS = {
+  procedure: {
+    label: 'Procedure', name: 'procedure',
+    list: () => Object.values(PROCEDURES).filter(p => p.consent !== 'none').map(p => [p.id, p.name]),
+    info: procedureInfo,
+  },
+  // The value is an operation id.
+  surgical: {
+    label: 'Operation', name: 'operation',
+    list: () => Object.values(OPERATIONS).map(o => [o.id, o.name]),
+    info: id => ({ ...operationInfo(id), consent: 'written' }),
+  },
+  // The value is an anaesthesia type. Local anaesthesia needs no consent.
+  anaesthesia: {
+    label: 'Anaesthesia type', name: 'anaesthesia',
+    list: () => ANAESTHESIA_TYPES.filter(t => t !== 'Local').map(t => [t, t]),
+    info: type => ({ consent: 'written', sides: false, risks: ANAESTHESIA_RISKS[type], benefits: [], alternatives: [] }),
+  },
+};
+
+const additionalBox = () => el('textarea', { attrs: { rows: '3' } });
+const additionalRow = (row, box) => row('Additional procedures that may be needed (one per line)', 'additional', box);
+
+// `kind` is 'procedure', 'surgical' or 'anaesthesia'. `procedureId` is an operation id for surgical consent.
+// `fixed` holds the procedure and side (or anaesthesia type) to those given: the form opened from a procedure
+// record or a theatre case.
+export function consentForm(ctx, patient, {
+  kind = 'procedure', procedureId, side, anaesthesiaType, fixed = false, onSaved, onCancel,
+} = {}) {
   const { db, actor } = ctx;
+  const spec = KINDS[kind];
   const row = fields('consent');
   const { form, actions } = formShell('Take consent', 'Save consent', onCancel);
 
-  const consentable = Object.values(PROCEDURES).filter(p => p.consent !== 'none');
-  const procedure = selectOf(consentable.map(p => [p.id, p.name]));
-  if (consentable.some(p => p.id === procedureId)) procedure.value = procedureId;
+  const consentable = spec.list();
+  const subject = selectOf(consentable);
+  const given = kind === 'anaesthesia' ? anaesthesiaType : procedureId;
+  if (consentable.some(([id]) => id === given)) subject.value = given;
   const sideSelect = el('select');
   const sideRow = row('Side', 'side', sideSelect);
   const lists = Object.fromEntries(LISTS.map(([key]) => [key, el('textarea', { attrs: { rows: '3' } })]));
-  // Emergency consent has its own form, reached from the emergency procedure.
+  const additional = kind === 'surgical' ? additionalBox() : null;
+  // Emergency consent has its own form, reached from the emergency procedure or theatre case.
   const type = selectOf(CONSENT_TYPES.filter(t => t !== EMERGENCY).map(t => [t, t]));
   const dmName = textInput();
   const dmRelationship = textInput();
@@ -107,7 +149,7 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
   const interpreterRows = el('div', { cls: 'form-row' },
     row('Interpreter name', 'interpreter-name', interpreterName), row('Language', 'language', language));
   const doctorPad = pad('doctor', `Doctor’s signature — ${actor.name}`);
-  const info = () => procedureInfo(procedure.value);
+  const info = () => spec.info(subject.value);
   const written = () => info().consent === 'written';
   // The tick counts only where it is offered; one left over from another procedure is ignored.
   const unableToSign = () => written() && type.value === PATIENT && unable.checked;
@@ -126,13 +168,14 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
   // A signature is given for what was on the screen: a change to that needs signing again.
   const allPads = [consenterPad, witnessPad, interpreterPad, doctorPad];
 
-  function fillProcedure() {
+  function fillSubject() {
     const p = info();
     // A line goes in on one side.
     const sides = p.sides ? SIDES.filter(s => !(p.createsEvent && s === 'Bilateral')) : [];
     options(sideSelect, [['', '—'], ...sides.map(s => [s, s])]);
     sideRow.hidden = !p.sides;
     for (const [key] of LISTS) lists[key].value = p[key].join('\n');
+    if (additional) additional.value = p.additional.join('\n');
   }
 
   function typeChanged() {
@@ -141,9 +184,9 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
     clearSigned([consenterPad]);
   }
 
-  procedure.addEventListener('change', () => { fillProcedure(); clearSigned(allPads); sync(); });
+  subject.addEventListener('change', () => { fillSubject(); clearSigned(allPads); sync(); });
   sideSelect.addEventListener('change', () => clearSigned(allPads));
-  for (const box of Object.values(lists)) box.addEventListener('input', () => clearSigned(allPads));
+  for (const box of [...Object.values(lists), additional].filter(Boolean)) box.addEventListener('input', () => clearSigned(allPads));
   type.addEventListener('change', () => { typeChanged(); sync(); });
   capacity.addEventListener('change', () => clearSigned(allPads));
   language.addEventListener('input', () => clearSigned(allPads));
@@ -156,8 +199,9 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
   for (const control of [interpreted, unable, witnessStaff]) control.addEventListener('change', sync);
 
   form.append(
-    row('Procedure', 'procedure', procedure), sideRow,
+    row(spec.label, spec.name, subject), sideRow,
     ...LISTS.map(([key, label]) => row(`${label} (one per line)`, key, lists[key])),
+    ...(additional ? [additionalRow(row, additional)] : []),
     row('Consent type', 'type', type), dmRows,
     row('Patient has capacity to consent', 'capacity', capacity),
     check('Interpreter used', interpreted), interpreterRows,
@@ -165,9 +209,9 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
     witnessTitle, row('Witness is a staff member', 'witness-staff', witnessStaff), witnessNameRow, witnessPad.el,
     interpreterPad.el, doctorPad.el, actions);
 
-  fillProcedure();
+  fillSubject();
   if (side && info().sides) sideSelect.value = side;
-  if (fixed) procedure.disabled = sideSelect.disabled = true;
+  if (fixed) subject.disabled = sideSelect.disabled = true;
   consenterName.value = patient.name;
   sync();
 
@@ -178,8 +222,9 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
     const touched = witnessPad.value() || witnessPad.tooLong();
     if (name || staffId || touched) witness = { name, staffId, signature: signed(witnessPad) };
     return {
-      procedureId: procedure.value,
-      side: sideSelect.value || null,
+      kind,
+      ...(kind === 'anaesthesia' ? { anaesthesiaType: subject.value } : { procedureId: subject.value, side: sideSelect.value || null }),
+      ...(additional ? { additional: additional.value.split('\n') } : {}),
       ...Object.fromEntries(LISTS.map(([key]) => [key, lists[key].value.split('\n')])),
       type: type.value,
       capacity: capacity.value ? capacity.value === 'yes' : null,
@@ -202,7 +247,8 @@ export function consentForm(ctx, patient, { procedureId, side, fixed = false, on
   return form;
 }
 
-export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
+// Two doctors sign. `extra` holds any more rows they sign for: [{ node, box, key, value() }]. `save` records it.
+function emergencyForm(ctx, { heading, extra = [], save, onSaved, onCancel }) {
   const { db, actor } = ctx;
   const row = fields('emergency');
   const { form, actions } = formShell('Emergency consent', 'Save emergency consent', onCancel);
@@ -213,11 +259,14 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
   const second = selectOf([['', '—'], ...doctors.map(s => [s.id, s.name])]);
   const doctorPad = pad('doctor', `Doctor’s signature — ${actor.name}`);
   const secondPad = pad('second', 'Second doctor’s signature');
+  const more = extra.map(build => build(row));
 
   const sync = () => { otherRow.hidden = reason.value !== 'Other'; };
-  // Both doctors sign for the reason on the screen.
-  reason.addEventListener('change', () => { clearSigned([doctorPad, secondPad]); sync(); });
-  other.addEventListener('input', () => clearSigned([doctorPad, secondPad]));
+  const clearBoth = () => clearSigned([doctorPad, secondPad]);
+  // Both doctors sign for what is on the screen.
+  reason.addEventListener('change', () => { clearBoth(); sync(); });
+  other.addEventListener('input', clearBoth);
+  for (const { box } of more) box.addEventListener('input', clearBoth);
   second.addEventListener('change', () => {
     // The drawing belongs to whoever was named when it was made.
     clearSigned([secondPad]);
@@ -227,16 +276,17 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
   sync();
 
   form.append(
-    el('p', { text: `${procedureInfo(proc.procedureId).name}${proc.side ? ` — ${proc.side}` : ''}` }),
-    row('Reason', 'reason', reason), otherRow, doctorPad.el,
+    el('p', { text: heading }),
+    row('Reason', 'reason', reason), otherRow, ...more.map(m => m.node), doctorPad.el,
     row('Second doctor', 'second', second), secondPad.el, actions);
 
   form.addEventListener('submit', e => {
     e.preventDefault();
     let updated;
     try {
-      updated = recordEmergencyConsent(db, actor, proc.id, {
+      updated = save({
         reason: reason.value, other: other.value,
+        ...Object.fromEntries(more.map(m => [m.key, m.value()])),
         doctorSignature: signed(doctorPad),
         secondDoctorId: second.value,
         secondDoctorSignature: signed(secondPad),
@@ -245,6 +295,27 @@ export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
     onSaved?.(updated);
   });
   return form;
+}
+
+export function emergencyConsentForm(ctx, proc, { onSaved, onCancel } = {}) {
+  return emergencyForm(ctx, {
+    heading: consentTitle(proc), onSaved, onCancel,
+    save: input => recordEmergencyConsent(ctx.db, ctx.actor, proc.id, input),
+  });
+}
+
+// For an Emergency theatre case: the doctors also sign for the additional procedures that may be needed.
+export function caseEmergencyConsentForm(ctx, record, { onSaved, onCancel } = {}) {
+  const operation = operationInfo(record.operationId);
+  const additional = row => {
+    const box = additionalBox();
+    box.value = operation.additional.join('\n');
+    return { node: additionalRow(row, box), box, key: 'additional', value: () => box.value.split('\n') };
+  };
+  return emergencyForm(ctx, {
+    heading: `${operation.name}${record.side ? ` — ${record.side}` : ''}`, extra: [additional], onSaved, onCancel,
+    save: input => recordCaseEmergencyConsent(ctx.db, ctx.actor, record.id, input),
+  });
 }
 
 // Who signed, in the order shown.
@@ -263,8 +334,10 @@ const fact = (label, text) => el('p', {}, el('strong', { text: `${label}: ` }), 
 // The signed record: everything except who the patient is.
 function consentRecord(ctx, c) {
   const { db } = ctx;
+  const kind = consentKind(c);
   const facts = [
-    fact('Procedure', procedureInfo(c.procedureId).name),
+    kind === 'anaesthesia' ? fact('Anaesthesia type', c.anaesthesiaType)
+      : fact(kind === 'surgical' ? 'Operation' : 'Procedure', consentName(c)),
     c.side && fact('Side', c.side),
     fact('Consent type', c.type),
     c.capacity !== null && fact('Patient has capacity', c.capacity ? 'Yes' : 'No'),
@@ -277,7 +350,8 @@ function consentRecord(ctx, c) {
     c.withdrawn && fact('Withdrawn', `${fmtDateTime(c.withdrawn.at)} by ${c.withdrawn.by.name} (${c.withdrawn.reason})`),
     c.usedAt && fact('Used', fmtDateTime(c.usedAt)),
   ];
-  const lists = LISTS.flatMap(([key, label]) => [el('h3', { text: label }),
+  const shown = [...LISTS, ...(kind === 'surgical' ? [['additional', 'Additional procedures that may be needed']] : [])];
+  const lists = shown.flatMap(([key, label]) => [el('h3', { text: label }),
     c[key].length ? el('ul', {}, ...c[key].map(text => el('li', { text }))) : el('p', { cls: 'muted', text: 'None recorded' })]);
   const signatures = signatories(c).map(([role, person]) => el('div', { cls: 'consent-signature' },
     el('p', {}, el('strong', { text: `${role}: ` }), person.name), signatureSvg(person.signature)));
@@ -291,6 +365,8 @@ export function consentView(ctx, consent) {
 }
 
 const findConsent = (db, id) => db.state.consents.find(c => c.id === id);
+// The chart tab a consent is taken from.
+const tabOf = c => (consentKind(c) === 'procedure' ? 'procedures' : 'surgery');
 
 function notFound(root) {
   root.append(el('h1', { text: 'Consent not found' }), el('a', { text: 'Back to start', attrs: { href: '#/' } }));
@@ -302,7 +378,7 @@ export function consentPageView(ctx, root, { id }) {
   if (!consent) { notFound(root); return; }
   const patient = ctx.db.state.patients.find(p => p.id === consent.patientId);
   root.append(el('h1', { text: `Consent — ${patient.name}` }),
-    el('p', {}, el('a', { text: 'Back to chart', attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/procedures` } })),
+    el('p', {}, el('a', { text: 'Back to chart', attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/${tabOf(consent)}` } })),
     consentView(ctx, consent));
 }
 
@@ -315,7 +391,7 @@ export function consentPrintView(ctx, root, consentId) {
     el('div', { cls: 'toolbar screen-only' },
       el('button', { cls: 'btn small', text: 'Print', attrs: { type: 'button' }, on: { click: () => window.print() } }),
       el('a', { text: 'Back to consent', attrs: { href: `#/consent/${encodeURIComponent(consent.id)}` } })),
-    el('h1', { text: `Consent form — ${procedureInfo(consent.procedureId).name}` }),
+    el('h1', { text: `Consent form — ${consentName(consent)}` }),
     el('div', { cls: 'card' },
       fact('Patient', patient.name), fact('MRN', patient.mrn),
       fact('Date of birth', patient.dob || 'Not recorded'), fact('Sex', patient.sex)),

@@ -1674,6 +1674,214 @@ export const STEPS = [
     await other.close();
     await signOut(page);
   }],
+  ['theatre case end to end', async ({ page }) => {
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    const as = async loginId => {
+      if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+      await signInAs(page, loginId);
+    };
+    await as('S7001');
+    check((await page.locator('#topbar .who').innerText()).includes('Dr. Orrin Vance, Surgeon'), 'role label missing on the top bar');
+    const id = await idByName(page, 'Juniper Cask');
+    const chart = URL_ + `#/patient/${id}/surgery`;
+    const open = async loginId => {
+      await as(loginId);
+      await page.goto(chart);
+      await page.locator('[data-case]').first().waitFor();
+    };
+    const card = page.locator('[data-case]').first();
+    const header = page.locator('[data-testid="chart-header"]');
+    const button = name => card.locator(`button:text-is("${name}")`);
+    const status = label => card.locator(`h3 .chip:text-is("${label}")`).waitFor();
+    const last = () => page.evaluate(() => window.__hospital.db.state.cases.at(-1));
+    const sign = async (form, pads) => {
+      for (const name of pads) await draw(page, form.locator(`[data-pad="${name}"]`));
+    };
+
+    await page.goto(chart);
+    await page.click('button:text-is("Book operation")');
+    const booking = page.locator('form[aria-label="Book operation"]');
+    await booking.getByLabel('Operation', { exact: true }).selectOption({ label: 'Inguinal hernia repair' });
+    await booking.getByLabel('Side').selectOption('Right');
+    await booking.getByLabel('Anaesthesia', { exact: true }).selectOption('General');
+    await booking.getByLabel('Indication').fill('Smoke hernia');
+    await booking.getByLabel('Anaesthetist (optional for Local)').selectOption('ana-1');
+    check(await booking.getByLabel('Estimated minutes').inputValue() === '60', 'minutes not from the catalogue');
+    check(!(await booking.getByLabel('Blood likely').isChecked()), 'blood likely not from the catalogue');
+    await booking.locator('button:text-is("Save booking")').click();
+    await status('Consent pending');
+    await header.getByText('Theatre today: Inguinal hernia repair · consent pending').waitFor();
+
+    await button('Take surgical consent').click();
+    let form = page.locator('form[aria-label="Take consent"]');
+    check(await form.getByLabel('Operation').isDisabled() && await form.getByLabel('Side').inputValue() === 'Right', 'operation not fixed');
+    const additional = form.getByLabel('Additional procedures that may be needed (one per line)');
+    check(await additional.inputValue() === 'Mesh repair\nBowel resection if strangulated', 'additional list not from the catalogue');
+    await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+    await form.getByLabel('Witness name').fill('Robin Cask');
+    await sign(form, ['consenter', 'witness', 'doctor']);
+    await additional.fill('Mesh repair\nBowel resection if strangulated\nDrain');
+    check(await form.locator('[data-pad="consenter"] .notice').isVisible(), 'changing the additional list did not clear the signatures');
+    await sign(form, ['consenter', 'witness', 'doctor']);
+    await form.locator('button:text-is("Save consent")').click();
+    await card.locator('[data-testid="readiness"] >> text=Surgical ✓').waitFor();
+
+    await open('T8101');
+    check(await card.locator('[data-phase="signIn"] input').count() === 7, 'sign in items');
+    check(await card.locator('[data-phase="signIn"] input:not(:disabled)').count() === 0, 'sign in open before consent');
+    await card.getByText('Consent or pre-op incomplete — sign in locked').waitFor();
+
+    await open('A8001');
+    await button('Take anaesthesia consent').click();
+    form = page.locator('form[aria-label="Take consent"]');
+    check(await form.getByLabel('Anaesthesia type').inputValue() === 'General', 'anaesthesia type not fixed');
+    check((await form.getByLabel('Risks (one per line)').inputValue()).includes('Sore throat'), 'anaesthesia risks not prefilled');
+    await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+    await form.getByLabel('Witness name').fill('Robin Cask');
+    await sign(form, ['consenter', 'witness', 'doctor']);
+    await form.locator('button:text-is("Save consent")').click();
+    await status('Pre-op pending');
+
+    await open('N2001');
+    const preop = card.locator('[data-block="preop"]');
+    const past = await page.evaluate(() => {
+      const d = new Date(Date.now() - 8 * 3_600_000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    });
+    await preop.getByLabel('Last food').fill(past);
+    await preop.getByLabel('Last clear fluid').fill(past);
+    await preop.locator('button:text-is("Save fasting times")').click();
+    await preop.getByText(/Last food \d/).waitFor();
+    const item = label => preop.getByRole('group', { name: label });
+    check(await item('Identity band correct').getByLabel('N/A').isDisabled(), 'N/A offered for identity');
+    check(await item('Operation site marked').getByLabel('N/A').isDisabled(), 'N/A offered for a sided operation');
+    for (const label of ['Identity band correct', 'Allergies checked and recorded', 'Fasting confirmed', 'Consent forms present',
+      'Operation site marked', 'Jewellery, make-up and prostheses removed', 'Pregnancy test done',
+      'Group and save / blood available', 'Pre-op medicines given or withheld as instructed']) {
+      await item(label).getByLabel(label === 'Pregnancy test done' ? 'N/A' : 'Yes').click(); // the last answer locks the form
+    }
+    await status('Ready for theatre');
+
+    await open('T8101');
+    for (const phase of ['signIn', 'timeOut', 'signOut']) {
+      const boxes = card.locator(`[data-phase="${phase}"] input`);
+      for (let i = 0; i < await boxes.count(); i++) await boxes.nth(i).check();
+      await card.locator(`[data-phase="${phase}"] p:has-text("Complete ")`).waitFor();
+      if (phase === 'signIn') await header.getByText('In theatre', { exact: true }).waitFor();
+    }
+    await status('Sign out done');
+
+    await open('S7001');
+    await button('Operation note').click();
+    form = page.locator('form[aria-label="Operation note"]');
+    const times = await page.evaluate(() => {
+      const d = new Date(Date.now() - 60_000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    });
+    for (const label of ['Into theatre', 'Anaesthesia start', 'Knife to skin', 'Closure', 'Out of theatre']) {
+      await form.getByLabel(label, { exact: true }).fill(times);
+    }
+    await form.getByLabel('Specimens taken').selectOption('no');
+    await form.getByLabel('None', { exact: true }).check();
+    await form.locator('button:text-is("Sign operation note")').click();
+    await form.locator('p[role="alert"]').waitFor(); // blood loss is not assumed to be nothing
+    await form.getByLabel('Estimated blood loss (ml)').fill('20');
+    await form.getByLabel('Additional procedure during the operation').selectOption('Covered by consent');
+    await form.getByLabel('Mesh repair').check();
+    await form.locator('button:text-is("Sign operation note")').click();
+    await card.locator('[data-block="note"] >> text=Mesh repair').waitFor();
+    check((await last()).note.additional.items.join() === 'Mesh repair', 'covered item not saved');
+    await button('Add addendum').click();
+    await card.locator('form[aria-label="Add addendum"] textarea').fill('Smoke addendum');
+    await card.locator('form[aria-label="Add addendum"] button:text-is("Save addendum")').click();
+    await card.locator('[data-block="note"] .addendum:has-text("Smoke addendum")').waitFor();
+
+    await open('T8101');
+    await button('Arrived in recovery').click();
+    await card.locator('form[aria-label="Arrived in recovery"] button:text-is("Save arrival")').click();
+    await status('In recovery');
+    await button('Aldrete score').click();
+    form = card.locator('form[aria-label="Aldrete score"]');
+    for (const group of await form.locator('fieldset').all()) await group.locator('input[value="2"]').check();
+    await form.locator('button:text-is("Save score")').click();
+    await card.locator('[data-block="recovery"] >> text=10 ·').waitFor();
+    await button('Discharge from recovery').click();
+    form = card.locator('form[aria-label="Discharge from recovery"]');
+    await form.getByLabel('Destination').selectOption({ label: 'Back to Medical Ward' });
+    await form.locator('button:text-is("Discharge")').click();
+    await status('Done');
+    check(await page.locator('[data-testid="surgery-chips"]').count() === 0, 'theatre chip left after discharge from recovery');
+  }],
+  ['surgical and anaesthesia consents show in the chart; theatre emergency, move, cancel, read-only', async ({ page }) => {
+    const id = await idByName(page, 'Juniper Cask');
+    await signOut(page);
+    await signInAs(page, 'S7001');
+    await page.goto(URL_ + `#/patient/${id}/procedures`);
+    for (const title of ['Inguinal hernia repair — Right', 'Anaesthesia — General']) {
+      await page.locator(`article[aria-label="Consent: ${title}"]`).waitFor();
+    }
+    const consents = await page.evaluate(i => window.__hospital.db.state.consents.filter(c => c.patientId === i && c.kind !== 'procedure'), id);
+    for (const c of consents) {
+      await page.goto(URL_ + `#/consent/${c.id}`);
+      await page.locator('[data-testid="consent"]').waitFor();
+      await page.goto(URL_ + `#/consent/${c.id}/print`);
+      const title = c.kind === 'surgical' ? 'Inguinal hernia repair' : 'Anaesthesia — General';
+      await page.locator(`.consent-print h1:text-is("Consent form — ${title}")`).waitFor();
+    }
+
+    // An emergency case: two doctors sign, pre-op is skipped, and the case is then moved and cancelled.
+    await page.goto(URL_ + `#/patient/${id}/surgery`);
+    await page.click('button:text-is("Book operation")');
+    const booking = page.locator('form[aria-label="Book operation"]');
+    await booking.getByLabel('Operation', { exact: true }).selectOption({ label: 'Laparotomy' });
+    await booking.getByLabel('Urgency').selectOption('Emergency');
+    await booking.getByLabel('Indication').fill('Smoke perforation');
+    await booking.getByLabel('Anaesthetist (optional for Local)').selectOption('ana-1');
+    await booking.locator('button:text-is("Save booking")').click();
+    const card = page.locator('[data-case]').first();
+    await card.locator('h3:has-text("Laparotomy")').waitFor();
+    await card.locator('button:text-is("Take blood consent")').waitFor();
+    await card.locator('button:text-is("Emergency consent")').click();
+    const form = page.locator('form[aria-label="Emergency consent"]');
+    await form.getByLabel('Reason', { exact: true }).selectOption('Life-threatening emergency');
+    check((await form.getByLabel('Additional procedures that may be needed (one per line)').inputValue()).includes('Stoma formation'), 'additional');
+    await draw(page, form.locator('[data-pad="doctor"]'));
+    await form.getByLabel('Second doctor', { exact: true }).selectOption('ana-1');
+    await draw(page, form.locator('[data-pad="second"]'));
+    await form.locator('button:text-is("Save emergency consent")').click();
+    await card.locator('h3 .chip:text-is("Pre-op pending")').waitFor();
+    page.once('dialog', d => d.accept());
+    await card.locator('button:text-is("Skip pre-op — emergency")').click();
+    await card.locator('h3 .chip:text-is("Ready for theatre")').waitFor();
+    await card.locator('button:text-is("Move")').click();
+    await card.locator('form[aria-label="Move case"]').getByLabel('Theatre').selectOption('or2');
+    await card.locator('form[aria-label="Move case"] button:text-is("Move")').click();
+    await page.waitForFunction(() => window.__hospital.db.state.cases.at(-1).theatreId === 'or2');
+    await card.locator('button:text-is("Cancel operation")').click();
+    await card.locator('form[aria-label="Cancel operation"]').getByLabel('Reason').selectOption('Theatre time ran out');
+    page.once('dialog', d => d.accept());
+    await card.locator('form[aria-label="Cancel operation"] button:text-is("Cancel operation")').click();
+    await card.locator('h3 .chip:text-is("Cancelled")').waitFor();
+    check(await card.locator('button, input').count() === 0, 'a cancelled case still has controls');
+
+    // Phone width: the tab does not scroll sideways.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 800 });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'surgery tab scrolls sideways');
+    await page.setViewportSize(size);
+
+    await page.evaluate(async i => {
+      const { db } = window.__hospital;
+      const { dischargePatient } = await import('/hospital/src/domain/patients.js');
+      dischargePatient(db, db.state.staff.find(s => s.id === 'doc-1'), i, 'Smoke');
+    }, id);
+    await page.goto(URL_ + `#/patient/${id}/procedures`);
+    await page.locator('article[aria-label="Consent: Anaesthesia — General"]').waitFor();
+    await page.goto(URL_ + `#/patient/${id}/surgery`);
+    await page.locator('[data-case]').first().waitFor();
+    check(await page.locator('.tab-body button, .tab-body input:not(:disabled)').count() === 0, 'discharged surgery tab has controls');
+    await signOut(page);
+  }],
 ];
 
 async function main() {

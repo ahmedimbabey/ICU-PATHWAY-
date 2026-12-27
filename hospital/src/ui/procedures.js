@@ -1,7 +1,7 @@
 // Procedures tab: plan, consent, time-out, record done or abandon, and the patient's consents.
 // Also the chips for planned procedures and valid consents. The domain enforces every rule.
 import { el, showError, runAction, inputValue, fmtDateTime, fmtDate, hhmm } from './dom.js';
-import { consentForm, emergencyConsentForm, STATE_LABEL } from './consent.js';
+import { consentForm, emergencyConsentForm, consentName, consentTitle, STATE_LABEL } from './consent.js';
 import { can, isDoctor } from '../roles.js';
 import { PROCEDURES, procedureInfo, URGENCY, ABANDON_REASONS, WITHDRAW_REASONS, COMPLICATIONS, SIDES, TIMEOUT_CHECKLIST } from '../data/procedures.js';
 import { DEVICES } from '../data/bundles.js';
@@ -16,9 +16,10 @@ const LOCKED = 'Consent pending — time-out locked';
 const EXPIRED = 'Time-out expired — repeat it';
 const needsAttention = label => label === PENDING || label === EXPIRED;
 const isOpen = proc => proc.status === 'planned' || proc.status === 'timeout';
-const nameOf = x => procedureInfo(x.procedureId).name;
-const titleOf = x => `${nameOf(x)}${x.side ? ` — ${x.side}` : ''}`;
-const consentHref = (c, end = '') => `#/consent/${encodeURIComponent(c.id)}${end}`;
+// For a procedure record or a consent of any kind.
+const nameOf = consentName;
+const titleOf = consentTitle;
+export const consentHref = (c, end = '') => `#/consent/${encodeURIComponent(c.id)}${end}`;
 
 // { text, cls } for each chip of an admitted patient.
 export function procedureChipList(db, patient, now) {
@@ -64,7 +65,7 @@ export function renderProcedures(ctx, root, patient) {
 
 // ---- cards ----
 
-const button = (text, onClick, label) => el('button', { cls: 'btn small', text,
+export const button = (text, onClick, label) => el('button', { cls: 'btn small', text,
   attrs: { type: 'button', ...(label ? { 'aria-label': label } : {}) }, on: { click: onClick } });
 
 function cardShell(ctx, proc, status) {
@@ -211,7 +212,7 @@ function consentRow(ctx, patient, consent) {
 let formCount = 0;
 // A form of labelled rows that saves through runAction. `save` reads the controls and calls the domain.
 // `proceed` returning false leaves the form as it is: no save, no redraw.
-function actionForm(ctx, { title, submit, close, save, proceed = () => true }) {
+export function actionForm(ctx, { title, submit, close, save, proceed = () => true }) {
   const uid = `procedure-${++formCount}`;
   let count = 0;
   const row = (label, control) => {
@@ -257,7 +258,7 @@ function linkForm(ctx, proc, consents, close) {
 }
 
 // A reason from a list, then a confirmation.
-function reasonForm(ctx, { title, reasons, confirm, run, close }) {
+export function reasonForm(ctx, { title, reasons, confirm, run, close }) {
   const reason = selectOf(blankThen(reasons));
   const { form, row, actions } = actionForm(ctx, {
     title, submit: title, close,

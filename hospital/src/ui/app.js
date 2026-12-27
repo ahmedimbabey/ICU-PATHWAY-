@@ -106,7 +106,7 @@ function topbar(path) {
   nav.append(link('/compliance', 'Compliance'));
   if (can(actor.role, 'viewAudit')) nav.append(link('/audit', 'Audit'));
   if (can(actor.role, 'manageStaff')) nav.append(link('/staff', 'Staff'));
-  const who = actor.specialty ? `${actor.name}, ${actor.specialty}` : `${actor.name}, ${actor.role}`;
+  const who = `${actor.name}, ${actor.specialty ?? roleLabel(actor)}`;
   bar.append(nav, el('div', { cls: 'who' },
     el('span', { text: who }),
     el('button', { cls: 'btn small', text: 'Sign out', attrs: { type: 'button' }, on: { click: () => { signOut(ctx.db, ctx.actor); setActorId(null); goHome(); } } }),

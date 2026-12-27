@@ -164,6 +164,13 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 .checklist legend{font-weight:600;font-size:14px}
 .checklist label.check{display:flex;align-items:center;gap:8px;min-height:48px}
 .checklist input{width:22px;height:22px;flex:none}
+/* Surgery tab. */
+.case-block h4{margin:10px 0 4px;font-size:15px}
+.surgery-card .toolbar{margin:6px 0;gap:8px}
+.preop-item{display:flex;flex-wrap:wrap;gap:0 24px;border:0;border-bottom:1px solid var(--line);margin:0;padding:4px 0;min-width:0}
+.preop-item legend{font-size:14px}
+.surgery-card .form.fasting{padding:4px 0;max-width:480px}
+.surgery-card label.check:has(input:disabled:not(:checked)){color:var(--muted)}
 /* ICU chart: a wide sheet that scrolls sideways, with the row labels fixed. */
 .icu-days h2{margin:0;flex:1 1 100%;text-transform:none;letter-spacing:0}
 .icu-scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
