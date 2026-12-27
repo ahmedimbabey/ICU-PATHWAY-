@@ -1,5 +1,5 @@
 // Consent: the signing forms, the signed record and its printable page.
-import { el, showError, fmtDateTime } from './dom.js';
+import { el, showError, mayRedraw, fmtDateTime } from './dom.js';
 import { signaturePad, signatureSvg } from './signature.js';
 import { PROCEDURES, procedureInfo, CONSENT_TYPES, EMERGENCY_REASONS, SIDES } from '../data/procedures.js';
 import { OPERATIONS, operationInfo, ANAESTHESIA_TYPES, ANAESTHESIA_RISKS } from '../data/theatre.js';
@@ -240,6 +240,7 @@ export function consentForm(ctx, patient, {
 
   form.addEventListener('submit', e => {
     e.preventDefault();
+    if (!mayRedraw(form)) return;
     let consent;
     try { consent = signConsent(db, actor, patient.id, input()); } catch (err) { failed(form, err); return; }
     onSaved?.(consent);
@@ -282,6 +283,7 @@ function emergencyForm(ctx, { heading, extra = [], save, onSaved, onCancel }) {
 
   form.addEventListener('submit', e => {
     e.preventDefault();
+    if (!mayRedraw(form)) return;
     let updated;
     try {
       updated = save({

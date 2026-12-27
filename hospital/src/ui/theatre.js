@@ -71,7 +71,8 @@ function caseRow(ctx, root, open, c, start) {
     field('Status', statusChip(label)),
     frozenPending(db, c, db.now()) ? field('Histology', el('span', { cls: 'chip overdue', text: 'Frozen section pending' })) : null,
     c.cancelled ? null : field('Readiness', readinessChips(readiness)));
-  if (can(actor.role, 'bookCase') && !c.cancelled && !signedIn(c) && !patient.dischargedAt) {
+  // A past list keeps its order.
+  if (can(actor.role, 'bookCase') && !c.cancelled && !signedIn(c) && !patient.dischargedAt && c.date >= dayKey(db.now())) {
     row.append(moveButtons(ctx, root, open, c, patient.name));
   }
   return row;

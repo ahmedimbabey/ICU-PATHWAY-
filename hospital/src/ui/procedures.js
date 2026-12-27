@@ -1,6 +1,6 @@
 // Procedures tab: plan, consent, time-out, record done or abandon, and the patient's consents.
 // Also the chips for planned procedures and valid consents. The domain enforces every rule.
-import { el, showError, runAction, inputValue, fmtDateTime, fmtDate, hhmm } from './dom.js';
+import { el, showError, runAction, mayRedraw, inputValue, fmtDateTime, fmtDate, hhmm } from './dom.js';
 import { consentForm, emergencyConsentForm, consentName, consentTitle, STATE_LABEL } from './consent.js';
 import { specimensBlock } from './histology.js';
 import { specimenFields } from '../domain/histology.js';
@@ -153,6 +153,7 @@ function checklist(ctx, proc, status) {
     box.checked = !!tick;
     box.disabled = complete || !status.gateOpen;
     box.addEventListener('change', () => {
+      if (!mayRedraw()) { box.checked = !box.checked; return; }
       runAction(ctx, set, () => {
         try { tickTimeout(db, actor, proc.id, item.id, box.checked); } catch (err) { box.checked = !box.checked; throw err; }
       });
@@ -161,7 +162,8 @@ function checklist(ctx, proc, status) {
     set.append(el('label', { cls: 'check', attrs: tick ? { title: `${tick.by.name}, ${hhmm(tick.at)}` } : {} }, box, item.label));
   }
   if (status.label === EXPIRED) {
-    set.append(button('Repeat time-out', () => runAction(ctx, set, () => resetTimeout(db, actor, proc.id)), `Repeat time-out: ${titleOf(proc)}`));
+    set.append(button('Repeat time-out',
+      () => { if (mayRedraw()) runAction(ctx, set, () => resetTimeout(db, actor, proc.id)); }, `Repeat time-out: ${titleOf(proc)}`));
   }
   return set;
 }
@@ -222,7 +224,7 @@ function consentRow(ctx, patient, consent) {
 let formCount = 0;
 // A form of labelled rows that saves through runAction. `save` reads the controls and calls the domain.
 // `proceed` returning false leaves the form as it is: no save, no redraw.
-export function actionForm(ctx, { title, submit, close, save, proceed = () => true }) {
+export function actionForm(ctx, { title, submit, close, save, proceed = mayRedraw }) {
   const uid = `procedure-${++formCount}`;
   let count = 0;
   const row = (label, control) => {
@@ -236,7 +238,7 @@ export function actionForm(ctx, { title, submit, close, save, proceed = () => tr
     close && el('button', { cls: 'btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: close } }));
   form.addEventListener('submit', e => {
     e.preventDefault();
-    if (!proceed()) return;
+    if (!proceed(form)) return;
     runAction(ctx, form, save);
     form.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
   });
@@ -274,7 +276,7 @@ export function reasonForm(ctx, { title, reasons, confirm, run, close }) {
   const { form, row, actions } = actionForm(ctx, {
     title, submit: title, close,
     // With no reason, go on to the save so that its message shows.
-    proceed: () => !reason.value || window.confirm(confirm),
+    proceed: own => mayRedraw(own) && (!reason.value || window.confirm(confirm)),
     save: () => {
       if (!reason.value) throw new Error('Choose a reason');
       run(reason.value);

@@ -192,10 +192,18 @@ export function withdrawConsent(db, actor, consentId, reason) {
   return recordById(db, consentId);
 }
 
+// Whether an open theatre case (not cancelled, not signed out), other than `own`, links the consent.
+export const openCaseRelies = (st, consentId, own) => st.cases.some(c => c.id !== own && !c.cancelled
+  && !c.who.signOut.completeAt && [...Object.values(c.consents), c.emergencyConsentId].includes(consentId));
+
+// Whether an open bedside procedure (not done or abandoned), other than `own`, links the consent.
+export const openProcedureRelies = (st, consentId, own) => st.procedures.some(p => p.id !== own
+  && p.status !== 'done' && p.status !== 'abandoned' && p.consentId === consentId);
+
 // 'valid' | 'withdrawn' | 'used' | 'discharged' | 'expired', the first that applies in that order. An
 // emergency procedure consent serves only the procedure it was recorded from: once that is closed, or linked to
 // another consent, it is 'used' (the record is done) or 'expired'. An emergency case consent likewise serves only
-// its theatre case: once that is cancelled, or holds another emergency consent, it is 'expired'.
+// its theatre case: once that is cancelled or signed out, or holds another emergency consent, it is 'expired'.
 export function consentState(db, consent, now) {
   if (consent.withdrawn) return 'withdrawn';
   if (consent.usedBy) return 'used';
@@ -206,7 +214,7 @@ export function consentState(db, consent, now) {
   }
   if (consent.forCase) {
     const record = db.state.cases.find(c => c.id === consent.forCase);
-    if (!record || record.cancelled || record.emergencyConsentId !== consent.id) return 'expired';
+    if (!record || record.cancelled || record.who.signOut.completeAt || record.emergencyConsentId !== consent.id) return 'expired';
   }
   const patient = getPatient(db, consent.patientId);
   if (patient.dischargedAt) return 'discharged';

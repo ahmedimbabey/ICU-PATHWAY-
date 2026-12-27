@@ -1666,12 +1666,27 @@ export const STEPS = [
     const other = await page.context().newPage();
     await other.goto(URL_);
     await other.waitForFunction(() => window.__hospital);
-    await other.evaluate(async id => {
+    const planElsewhere = indication => other.evaluate(async ({ id, indication }) => {
       const { db } = window.__hospital;
       const { planProcedure } = await import('/hospital/src/domain/procedures.js');
-      planProcedure(db, db.state.staff.find(s => s.id === 'doc-1'), id, { procedureId: 'lumbar_puncture', urgency: 'Elective', indication: 'Other tab' });
-    }, id);
-    await page.locator('article[data-procedure]:has-text("Other tab")').waitFor();
+      planProcedure(db, db.state.staff.find(s => s.id === 'doc-1'), id, { procedureId: 'lumbar_puncture', urgency: 'Elective', indication });
+    }, { id, indication });
+    const planned = text => page.locator(`article[data-procedure]:has-text("${text}")`);
+    await planElsewhere('Other tab');
+    await planned('Other tab').waitFor();
+
+    // With a form open the screen is left alone, and says so, until the form is closed.
+    await planned('Other tab').locator('button:text-is("Take consent")').click();
+    const open = planned('Other tab').locator('form[aria-label="Take consent"]');
+    await open.getByLabel('Witness name').fill('Half typed');
+    await planElsewhere('Third tab');
+    const stale = page.getByRole('status').filter({ hasText: 'Changed in another tab — save or cancel to see it' });
+    await stale.waitFor();
+    check(await open.getByLabel('Witness name').inputValue() === 'Half typed', 'open form lost to another tab');
+    check(await planned('Third tab').count() === 0, 'redrawn over an open form');
+    await open.locator('button:text-is("Cancel")').click();
+    await planned('Third tab').waitFor();
+    check(await stale.count() === 0, 'notice left after the redraw');
     await other.close();
     await signOut(page);
   }],
@@ -2151,6 +2166,14 @@ export const STEPS = [
     const request = page.locator(`section[aria-label="To report"] article[data-request="${specimen.requestId}"]`);
     await request.locator('button:text-is("Report")').click();
     const form = request.locator('form[aria-label="Histology report"]');
+    // With parts missing there is nothing to confirm: the message shows.
+    let asked = 0;
+    const count = d => { asked++; d.dismiss(); };
+    page.on('dialog', count);
+    await form.locator('button:text-is("Save report")').click();
+    await form.locator('p.alert:has-text("are required")').waitFor();
+    page.off('dialog', count);
+    check(asked === 0, 'asked to confirm an incomplete report');
     await form.getByLabel('Macroscopic description').fill('Smoke macro');
     await form.getByLabel('Microscopic description').fill('Smoke micro');
     await form.getByLabel('Diagnosis').fill('Smoke carcinoid');

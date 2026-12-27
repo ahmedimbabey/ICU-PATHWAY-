@@ -9,7 +9,10 @@ import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 import { eventActive, eventStartSummary, startEventIn } from './bundles.js';
 import { sendSpecimens, specimenFields } from './histology.js';
-import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
+import {
+  addConsent, cleanSignature, consentKind, consentState, consentSummary, openCaseRelies, openProcedureRelies, sideFor,
+  useConsent,
+} from './consent.js';
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -49,7 +52,8 @@ function consentProblem(db, proc, consent, now) {
     && (consent.type !== EMERGENCY_CONSENT || (proc.urgency === 'Emergency' && consent.forProcedureRecord === proc.id));
   if (!matches) return 'Consent does not match this procedure';
   const state = consentState(db, consent, now);
-  return state === 'valid' ? null : `Consent is ${state}`;
+  if (state !== 'valid') return `Consent is ${state}`;
+  return openCaseRelies(db.state, consent.id) ? 'Consent is in use by a theatre case' : null;
 }
 
 function gateProblem(db, proc, now) {
@@ -293,6 +297,8 @@ export function abandonProcedure(db, actor, procId, reason) {
     sendSpecimens(db, st, actor, { kind: 'procedure', id: procId }, at, afterLog);
     const consent = st.consents.find(c => c.id === proc.consentId);
     if (!withdrawal || !consent || consent.usedBy || consent.withdrawn) return;
+    // A theatre case, or another procedure, is still relying on it.
+    if (openCaseRelies(st, consent.id) || openProcedureRelies(st, consent.id, procId)) return;
     consent.withdrawn = { at, by: who(actor), reason: withdrawal };
     afterLog(() => db.log(actor, 'consent-withdrawn', proc.patientId, `Consent withdrawn: ${withdrawal}`));
   });

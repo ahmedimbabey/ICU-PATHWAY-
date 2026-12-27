@@ -37,7 +37,8 @@ export function consentedAdditional(db, c) {
   const emergencyId = c.urgency === 'Emergency' ? c.emergencyConsentId : null;
   const stood = x => !(x.usedBy && x.usedBy !== c.id)
     && !(x.withdrawn && x.withdrawn.at < signInAt)
-    && consentState(db, { ...x, withdrawn: null, usedBy: null }, new Date(signInAt)) === 'valid';
+    // Without `forCase`: it has expired by sign out, but it stood at sign in.
+    && consentState(db, { ...x, withdrawn: null, usedBy: null, forCase: null }, new Date(signInAt)) === 'valid';
   const items = db.state.consents
     .filter(x => (x.id === c.consents.surgical || x.id === emergencyId) && stood(x))
     .flatMap(x => x.additional);

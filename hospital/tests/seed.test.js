@@ -382,3 +382,23 @@ test('seed has theatre data', () => {
     assert.ok(handoverFor(db, 'icu', now).patients.some(c => c.theatre?.listed.length));
   }
 });
+
+test('seed theatre data is clinically consistent', () => {
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const db = dbAt(now);
+    for (const c of db.state.cases) {
+      if (!c.note || !c.who.signOut.completeAt) continue;
+      assert.ok(c.who.signOut.completeAt <= c.note.times.outOfTheatre, `${c.operationId}: left theatre before sign out`);
+    }
+    const vitals = name => {
+      const { id } = db.state.patients.find(p => p.name === name);
+      return { id, sets: db.state.vitals.filter(v => v.patientId === id) };
+    };
+    // Too confused to consent.
+    assert.ok(vitals('Rosalind Heskett').sets.every(v => v.gcs === 14));
+    const nadia = vitals('Nadia Fenton');
+    const [c] = casesFor(db, nadia.id);
+    const before = nadia.sets.filter(v => (v.at ?? v.recordedAt) < c.note.times.intoTheatre);
+    assert.ok(before.length && before.every(v => v.pain >= 5), 'pain before appendicectomy');
+  }
+});

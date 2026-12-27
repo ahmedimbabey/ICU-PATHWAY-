@@ -10,7 +10,10 @@ import { dayKey, parseLocalDate } from '../time.js';
 import { getPatient, guardActive } from './patients.js';
 import { findStaff } from './staff.js';
 import { allLabelled, sendSpecimens } from './histology.js';
-import { addConsent, cleanSignature, consentKind, consentState, consentSummary, sideFor, useConsent } from './consent.js';
+import {
+  addConsent, cleanSignature, consentKind, consentState, consentSummary, openCaseRelies, openProcedureRelies, sideFor,
+  useConsent,
+} from './consent.js';
 
 const EMERGENCY_CONSENT = CONSENT_TYPES[3];
 const [LIFE_THREATENING] = EMERGENCY_REASONS;
@@ -143,6 +146,7 @@ export function reorderCase(db, actor, caseId, direction) {
   assertCan(actor, 'bookCase');
   const c = openCase(db, caseId);
   assertNotSignedIn(c);
+  if (c.date < dayKey(db.now())) throw new Error('List is in the past');
   if (direction !== 'up' && direction !== 'down') throw new Error('Unknown direction');
   const list = listOf(db.state, c.theatreId, c.date).filter(x => !x.cancelled);
   const other = list[list.findIndex(x => x.id === caseId) + (direction === 'up' ? -1 : 1)];
@@ -169,8 +173,8 @@ export function cancelCase(db, actor, caseId, reason) {
     for (const id of new Set([...Object.values(record.consents), record.emergencyConsentId])) {
       const consent = st.consents.find(x => x.id === id);
       if (!consent || consent.usedBy || consent.withdrawn) continue;
-      // Another case is still relying on it.
-      if (st.cases.some(x => x.id !== caseId && !x.cancelled && !finished(x) && links(x, id))) continue;
+      // Another case, or a bedside procedure, is still relying on it.
+      if (openCaseRelies(st, id, caseId) || openProcedureRelies(st, id)) continue;
       consent.withdrawn = { at, by: who(actor), reason: withdrawal };
       afterLog(() => db.log(actor, 'consent-withdrawn', record.patientId, `Consent withdrawn: ${withdrawal}`));
     }
@@ -230,7 +234,8 @@ function consentProblem(db, c, slot, consent, now) {
   }
   const state = consentState(db, consent, now);
   if (state !== 'valid' && !(state === 'used' && consent.usedBy === c.id)) return `Consent is ${state}`;
-  return inUseElsewhere(db, c, consent.id) ? 'Consent is in use by another case' : null;
+  if (inUseElsewhere(db, c, consent.id)) return 'Consent is in use by another case';
+  return openProcedureRelies(db.state, consent.id) ? 'Consent is in use by a bedside procedure' : null;
 }
 
 // Whether the case's emergency consent stands in for `slot` at `now`.
@@ -420,14 +425,19 @@ export function tickWho(db, actor, caseId, phase, itemId) {
   const items = WHO_CHECKLIST[phase];
   if (!items.some(i => i.id === itemId)) throw new Error('Unknown checklist item');
   if (c.who[phase].completeAt) throw new Error(`${PHASES[phase]} is already complete`);
+  const abandoned = c.note?.operationPerformed === ABANDONED_BEFORE_START;
   const phases = Object.keys(PHASES);
   const before = phases[phases.indexOf(phase) - 1];
   // An operation abandoned before it started is signed out without a time out.
-  const noTimeOut = phase === 'signOut' && signedIn(c) && c.note?.operationPerformed === ABANDONED_BEFORE_START;
+  const noTimeOut = phase === 'signOut' && signedIn(c) && abandoned;
   if (before && !c.who[before].completeAt && !noTimeOut) throw new Error(`Complete ${PHASES[before].toLowerCase()} first`);
   if (phase === 'timeOut' && finished(c)) throw new Error('Sign out is already complete');
+  if (phase === 'timeOut' && abandoned) throw new Error('Operation abandoned before start');
   if (Object.hasOwn(c.who[phase].ticks, itemId)) throw new Error('Already ticked');
-  if (phase === 'signIn') assertGate(db, c);
+  if (phase === 'signIn') {
+    if (c.date > dayKey(db.now())) throw new Error('Case is booked for a later date');
+    assertGate(db, c);
+  }
   if (phase === 'signOut' && itemId === 'specimens' && !allLabelled(db.state, { kind: 'case', id: c.id })) {
     throw new Error('Confirm every specimen is labelled first');
   }
@@ -450,9 +460,10 @@ export function tickWho(db, actor, caseId, phase, itemId) {
 
 function caseLabel(db, c, readiness) {
   if (c.cancelled) return 'Cancelled';
-  const done = !!c.recovery?.dischargedAt;
-  if (!done && getPatient(db, c.patientId).dischargedAt) return 'Not done — discharged';
-  if (done) return c.note?.operationPerformed === ABANDONED_BEFORE_START ? 'Done — abandoned' : 'Done';
+  const left = !!getPatient(db, c.patientId).dischargedAt;
+  if (left && !finished(c)) return 'Not done — discharged';
+  // Signed out and gone home: the operation was done, whatever recovery still says.
+  if (left || c.recovery?.dischargedAt) return c.note?.operationPerformed === ABANDONED_BEFORE_START ? 'Done — abandoned' : 'Done';
   if (c.recovery?.arrivedAt) return 'In recovery';
   if (c.who.signOut.completeAt) return 'Sign out done';
   if (c.who.timeOut.completeAt) return 'Operation in progress';

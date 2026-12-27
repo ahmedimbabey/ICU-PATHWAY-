@@ -78,3 +78,12 @@ test('handover lists histology pending, reports awaiting review and urgent findi
   const after = handoverFor(db, 'ward', now).patients.find(c => c.patient.name === 'Perdita Wexcombe').histology;
   assert.deepEqual(after, { pending: [], review: [`${perdita.number} Gallbladder · Chronic cholecystitis`], urgent: [] });
 });
+
+test('a discharged patient has no histology chips', () => {
+  const now = NOWS[1];
+  const db = seeded(now);
+  const patient = named(db, 'Maribel Tashe');
+  assert.ok(histologyChipList(db, patient, now).length);
+  patient.dischargedAt = now.toISOString();
+  assert.deepEqual(histologyChipList(db, patient, now), []);
+});

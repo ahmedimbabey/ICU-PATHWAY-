@@ -173,6 +173,7 @@ export function logSpecimen(db, actor, source, input) {
   if (!CONTAINERS.includes(container)) throw new Error('Unknown container');
   if (!Number.isInteger(pots) || pots < 1) throw new Error('Pots must be a whole number, 1 or more');
   if (typeof frozen !== 'boolean') throw new Error('Say whether this is a frozen section');
+  if (frozen && kind !== 'case') throw new Error('Frozen sections are for operations');
   const taken = Date.parse(input.takenAt);
   if (Number.isNaN(taken)) throw new Error('Enter the time taken');
   if (taken > db.now().getTime()) throw new Error('The time taken cannot be in the future');

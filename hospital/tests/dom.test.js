@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtShortTime, inputValue, ageYears } from '../src/ui/dom.js';
+import { fmtShortTime, inputValue, ageYears, mayRedraw } from '../src/ui/dom.js';
 import { ageAt } from '../src/time.js';
 import { TABS } from '../src/ui/chart.js';
 import { ventUncharted } from '../src/ui/board.js';
@@ -56,4 +56,24 @@ test('age is unknown without a valid date of birth', () => {
   }
   assert.equal(ageYears('1960-04-02', now), 66);
   assert.equal(ageAt('2026-12-20', now), 0);
+});
+
+test('mayRedraw asks over every form that holds typed work', () => {
+  const asked = [];
+  let selector = '';
+  const open = {};
+  globalThis.document = { querySelectorAll: s => { selector = s; return [open]; } };
+  globalThis.window = { confirm: text => { asked.push(text); return false; } };
+  try {
+    assert.equal(mayRedraw(), false);
+    assert.equal(mayRedraw(open), true);
+    assert.deepEqual(asked, ['Discard the open form?']);
+    for (const label of ['Operation note', 'Add addendum', 'Discussed with patient after surgery', 'Take consent', 'Emergency consent',
+      'Record done', 'Log specimen', 'Clinical details', 'Histology report', 'Histology addendum']) {
+      assert.ok(selector.includes(`form[aria-label="${label}"]`), label);
+    }
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+  }
 });

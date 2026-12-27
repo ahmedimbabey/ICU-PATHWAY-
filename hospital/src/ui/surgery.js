@@ -397,10 +397,11 @@ function whoBlock(ctx, c, readiness, open) {
   const may = open && can(actor.role, 'whoChecklist');
   const gateClosed = readiness.preop === 'pending' || requiredConsents(c).some(key => readiness[key] !== 'ok');
   const abandoned = c.note?.operationPerformed === ABANDONED_BEFORE_START;
+  const later = c.date > fmtDate(db.now());
   // Whether the domain would take a tick in this phase now.
   const unlocked = {
-    signIn: !gateClosed,
-    timeOut: signedIn(c) && !c.who.signOut.completeAt,
+    signIn: !gateClosed && !later,
+    timeOut: signedIn(c) && !c.who.signOut.completeAt && !abandoned,
     signOut: !!c.who.timeOut.completeAt || (abandoned && signedIn(c)),
   };
   const block = el('div', { cls: 'case-block', attrs: { 'data-block': 'who' } }, el('h4', { text: 'WHO surgical safety checklist' }));
@@ -408,7 +409,9 @@ function whoBlock(ctx, c, readiness, open) {
     const { ticks, completeAt } = c.who[phase];
     const set = el('fieldset', { cls: 'checklist', attrs: { 'data-phase': phase } }, el('legend', { text: PHASE_LABEL[phase] }));
     if (completeAt) set.append(el('p', { cls: 'muted', text: `Complete ${fmtDateTime(completeAt)}` }));
-    else if (phase === 'signIn' && open && gateClosed) set.append(el('p', { cls: 'notice', text: LOCKED }));
+    else if (phase === 'signIn' && open && (gateClosed || later)) {
+      set.append(el('p', { cls: 'notice', text: gateClosed ? LOCKED : 'Booked for a later date — sign in locked' }));
+    }
     for (const item of items) {
       const tick = ticks[item.id];
       const box = input('checkbox', { id: `who-${c.id}-${item.id}` });

@@ -6,6 +6,9 @@ import {
 } from '../src/domain/theatre.js';
 import { signConsent, withdrawConsent, consentState, consentsFor } from '../src/domain/consent.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
+import { recordOperationNote, arriveRecovery, consentedAdditional } from '../src/domain/surgery-note.js';
+import { planProcedure, linkConsent, linkableConsents, abandonProcedure } from '../src/domain/procedures.js';
+import { logSpecimen } from '../src/domain/histology.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { STAFF } from '../src/roles.js';
 import { PREOP_CHECKLIST, WHO_CHECKLIST, CANCEL_REASONS } from '../src/data/theatre.js';
@@ -779,4 +782,148 @@ test('isInTheatre: from sign in to discharge from recovery, never once cancelled
   get(s, c).cancelled = null;
   dischargePatient(s.db, DOC, s.pid, 'Home');
   assert.equal(inTheatre(), false, 'patient discharged');
+});
+
+// ---- final review fixes ----
+
+for (const [performed, label] of [['hernia', 'Done'], ['Abandoned before start', 'Done — abandoned']]) {
+  test(`a signed-out case on a discharged patient is "${label}", with recovery open or not started`, () => {
+    for (const arrived of [true, false]) {
+      const s = setup();
+      const c = ready(s);
+      phase(s, c, 'signIn');
+      phase(s, c, 'timeOut');
+      const t = START.toISOString();
+      recordOperationNote(s.db, SURGEON, c.id, {
+        operationPerformed: performed, anaesthetistId: 'ana-1', specimens: false, bloodLoss: 0, complications: ['None'],
+        times: { intoTheatre: t, anaesthesiaStart: t, knifeToSkin: t, closure: t, outOfTheatre: t },
+        additional: { choice: 'None' },
+      });
+      phase(s, c, 'signOut');
+      if (arrived) arriveRecovery(s.db, THEATRE_NURSE, c.id, t);
+      dischargePatient(s.db, DOC, s.pid, 'Home');
+      assert.equal(status(s, c).label, label);
+    }
+  });
+}
+
+test('no time out once the operation is noted as abandoned before start', () => {
+  const s = setup();
+  const c = ready(s);
+  phase(s, c, 'signIn');
+  tickWho(s.db, THEATRE_NURSE, c.id, 'timeOut', WHO_CHECKLIST.timeOut[0].id);
+  const t = START.toISOString();
+  recordOperationNote(s.db, SURGEON, c.id, {
+    operationPerformed: 'Abandoned before start', anaesthetistId: 'ana-1', specimens: false, bloodLoss: 0, complications: ['None'],
+    times: { intoTheatre: t, anaesthesiaStart: t, outOfTheatre: t }, additional: { choice: 'None' },
+  });
+  refused(s, () => tickWho(s.db, THEATRE_NURSE, c.id, 'timeOut', WHO_CHECKLIST.timeOut[1].id),
+    'Operation abandoned before start');
+  refused(s, () => logSpecimen(s.db, THEATRE_NURSE, { kind: 'case', id: c.id }, {
+    site: 'Appendix', description: 'x', container: 'Formalin', pots: 1, frozen: false, takenAt: t,
+  }), 'Complete time out first');
+});
+
+const transfusion = (s, extra) => planProcedure(s.db, DOC, s.pid,
+  { procedureId: 'transfusion', urgency: 'Elective', indication: 'Anaemia', ...extra });
+
+test('one transfusion consent is not relied on by an open case and an open procedure at once', () => {
+  const s = setup();
+  const c = book(s, { bloodLikely: true });
+  const p = transfusion(s);
+  const id = blood(s);
+  link(s, c, 'blood', id);
+  assert.deepEqual(linkableConsents(s.db, p, s.db.now()), []);
+  refused(s, () => linkConsent(s.db, DOC, p.id, id), 'Consent is in use by a theatre case');
+  cancelCase(s.db, SURGEON, c.id, 'Theatre time ran out');
+  linkConsent(s.db, DOC, p.id, id);
+
+  const next = book(s, { bloodLikely: true });
+  assert.deepEqual(linkableCaseConsents(s.db, get(s, next), 'blood', s.db.now()), []);
+  refused(s, () => link(s, next, 'blood', id), 'Consent is in use by a bedside procedure');
+  abandonProcedure(s.db, DOC, p.id, 'Unable to complete');
+  link(s, next, 'blood', id);
+});
+
+// Both linked, as data saved before the rule could be.
+function sharedBlood(s) {
+  const c = book(s, { bloodLikely: true });
+  const p = transfusion(s);
+  const id = blood(s);
+  link(s, c, 'blood', id);
+  s.db.state.procedures.find(x => x.id === p.id).consentId = id;
+  return { c, p, id };
+}
+const withdrawnState = (s, id) => s.db.state.consents.find(x => x.id === id).withdrawn;
+
+test('cancelling a case keeps a consent an open procedure relies on', () => {
+  const s = setup();
+  const { c, id } = sharedBlood(s);
+  cancelCase(s.db, SURGEON, c.id, 'Patient declined');
+  assert.equal(withdrawnState(s, id), null);
+});
+
+test('abandoning a procedure keeps a consent an open case or procedure relies on', () => {
+  const s = setup();
+  const { c, p, id } = sharedBlood(s);
+  abandonProcedure(s.db, DOC, p.id, 'Patient declined');
+  assert.equal(withdrawnState(s, id), null);
+  cancelCase(s.db, SURGEON, c.id, 'Patient declined');
+  assert.equal(withdrawnState(s, id).reason, 'Patient withdrew');
+
+  const [one, two] = [transfusion(s), transfusion(s)];
+  const next = blood(s);
+  linkConsent(s.db, DOC, one.id, next);
+  linkConsent(s.db, DOC, two.id, next);
+  abandonProcedure(s.db, DOC, one.id, 'Entered in error');
+  assert.equal(withdrawnState(s, next), null);
+});
+
+test('an emergency case consent expires once its case is signed out', () => {
+  const s = setup();
+  const c = book(s, { urgency: 'Emergency', operationId: 'laparotomy', side: null, bloodLikely: false });
+  recordCaseEmergencyConsent(s.db, SURGEON, c.id, emergencyInput());
+  skipPreop(s.db, SURGEON, c.id);
+  phase(s, c, 'signIn');
+  phase(s, c, 'timeOut');
+  const t = START.toISOString();
+  recordOperationNote(s.db, SURGEON, c.id, {
+    operationPerformed: 'Abandoned before start', anaesthetistId: 'ana-1', specimens: false, bloodLoss: 0, complications: ['None'],
+    times: { intoTheatre: t, anaesthesiaStart: t, outOfTheatre: t }, additional: { choice: 'None' },
+  });
+  phase(s, c, 'signOut');
+  const consent = () => s.db.state.consents.find(x => x.id === get(s, c).emergencyConsentId);
+  // Abandoned before start, so sign out did not use it.
+  assert.equal(consent().usedBy, null);
+  assert.equal(consentState(s.db, consent(), s.db.now()), 'expired');
+});
+
+test('a signed-out case still shows what its emergency consent listed', () => {
+  const s = setup();
+  const c = book(s, { urgency: 'Emergency', operationId: 'laparotomy', side: null, bloodLikely: false });
+  recordCaseEmergencyConsent(s.db, SURGEON, c.id, emergencyInput());
+  skipPreop(s.db, SURGEON, c.id);
+  phase(s, c, 'signIn');
+  phase(s, c, 'timeOut');
+  phase(s, c, 'signOut');
+  assert.deepEqual(consentedAdditional(s.db, get(s, c)), ['Bowel resection']);
+});
+
+test('sign in only on or after the date of the case', () => {
+  const s = setup();
+  const c = ready(s, { date: TOMORROW });
+  refused(s, () => signInFirst(s, c), 'Case is booked for a later date');
+  s.setNow(new Date(2026, 11, 21, 0, 1));
+  signInFirst(s, c);
+  const late = ready(s, { date: TOMORROW });
+  s.setNow(new Date(2026, 11, 22, 8, 0));
+  signInFirst(s, late);
+});
+
+test('a list on a past date is not reordered', () => {
+  const s = setup();
+  book(s);
+  const b = book(s);
+  s.setNow(new Date(2026, 11, 21, 8, 0));
+  refused(s, () => reorderCase(s.db, SURGEON, b.id, 'up'), 'List is in the past');
 });

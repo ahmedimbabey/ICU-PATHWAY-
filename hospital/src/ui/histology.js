@@ -28,6 +28,7 @@ const CHIP_CLASS = {
 // { text, cls } for each histology chip of a patient, over all their requests. "Overdue" is left to the queue
 // and the case card.
 export function histologyChipList(db, patient, now) {
+  if (patient.dischargedAt) return [];
   const found = new Set(histologyFor(db, patient.id).flatMap(r => histologyStatus(db, r, now).chips));
   return Object.keys(CHIP_CLASS).filter(text => text !== OVERDUE && found.has(text)).map(text => ({ text, cls: CHIP_CLASS[text] }));
 }
@@ -126,7 +127,6 @@ function specimenForm(ctx, source, close) {
   takenAt.value = localMinute(db.now());
   const { form, row, actions } = actionForm(ctx, {
     title: 'Log specimen', submit: 'Save specimen', close,
-    proceed: () => mayRedraw(form),
     save: () => logSpecimen(db, actor, source, {
       site: site.value, description: description.value, container: container.value,
       pots: Number(inputValue(pots)), frozen: frozen.checked, takenAt: inputValue(takenAt),
@@ -147,7 +147,6 @@ function clinicalDetails(ctx, request, editable, slot) {
     text.value = request.clinicalDetails;
     const { form, row, actions } = actionForm(ctx, {
       title: 'Clinical details', submit: 'Save details', close: () => slot.replaceChildren(),
-      proceed: () => mayRedraw(form),
       save: () => setClinicalDetails(ctx.db, ctx.actor, request.id, text.value),
     });
     form.append(row('Clinical details', text), actions);
@@ -251,7 +250,7 @@ function frozenCard(ctx, { specimen: s, request }, acts) {
   const note = input('text');
   const told = selectOf(blankThen(frozenSurgeons(db, request.id).map(x => [x.id, x.name])));
   const { form, row, actions } = actionForm(ctx, {
-    title: 'Frozen section result', submit: 'Record result', proceed: () => mayRedraw(form),
+    title: 'Frozen section result', submit: 'Record result',
     save: () => recordFrozenResult(db, actor, s.id, { category: category.value, text: note.value, surgeonTold: told.value }),
   });
   form.append(row('Result', category), row('Comment (optional)', note), row('Surgeon told', told), actions);
@@ -269,7 +268,7 @@ function receiveCard(ctx, { specimen: s, request }, acts) {
   at.value = localMinute(db.now());
   const problem = selectOf(RECEIPT_PROBLEMS);
   const { form, row, actions } = actionForm(ctx, {
-    title: 'Receive specimen', submit: 'Receive', proceed: () => mayRedraw(form),
+    title: 'Receive specimen', submit: 'Receive',
     save: () => receiveSpecimen(db, actor, s.id, { at: inputValue(at), problem: problem.value }),
   });
   form.append(row('Time received', at), row('Problem', problem), actions);
@@ -284,9 +283,12 @@ function reportForm(ctx, request, close) {
   const diagnosis = textarea();
   const comment = textarea();
   const urgent = input('checkbox');
+  // With a part missing, go on to the save so that its message shows.
+  const complete = () => [macro, micro, diagnosis].every(box => box.value.trim());
   const { form, row, actions } = actionForm(ctx, {
     title: 'Histology report', submit: 'Save report', close,
-    proceed: () => mayRedraw(form) && window.confirm('Save this report? It cannot be changed afterwards, only added to.'),
+    proceed: () => mayRedraw(form)
+      && (!complete() || window.confirm('Save this report? It cannot be changed afterwards, only added to.')),
     save: () => reportHistology(ctx.db, ctx.actor, request.id, {
       macro: macro.value, micro: micro.value, diagnosis: diagnosis.value, comment: comment.value, urgent: urgent.checked,
     }),

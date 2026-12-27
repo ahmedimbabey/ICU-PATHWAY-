@@ -306,8 +306,8 @@ One `caseStatus(db, c, now)` returns the label every view uses, in this order of
 - `Operation in progress` (after time out)
 - `Signed in`
 - `Ready for theatre` (pre-op complete and consents valid)
-- `Pre-op pending`
 - `Consent pending`
+- `Pre-op pending`
 
 It also returns readiness flags for each required consent: `ok`, `missing`, or `invalid`.
 

@@ -165,7 +165,7 @@ test('labels are H-yy-NNNN-letter: one number per case, a per-year counter', () 
     clinicalDetails: 'Gallstones — Laparoscopic cholecystectomy', createdAt: at(0), report: null, addenda: [], reviewed: null, specimens: 2,
   });
   // A case in another year counts from one again.
-  s.setNow(new Date(2026, 11, 31, 8, 0));
+  s.setNow(new Date(2027, 0, 1, 8, 0));
   const next = theatreCase(s, { pid: s.admit(), date: '2027-01-01' });
   assert.equal(log(s, next).label, 'H-27-0001-A');
 });
@@ -418,9 +418,7 @@ test('procedure log window, frozen surgeon and abandonment', () => {
   const planned = planProcedure(s.db, DOC, s.pid, { procedureId: 'bone_marrow', side: 'Left', indication: 'x', urgency: 'Elective' });
   refused(s, () => logP(s, planned), 'Complete the time-out first');
   const p = biopsy(s);
-  const f = logP(s, p, { frozen: true });
-  refused(s, () => frozen(s, f, { surgeonTold: 'sur-1' }), 'Name the surgeon who was told');
-  frozen(s, f, { surgeonTold: 'doc-1' });
+  logP(s, p);
   logP(s, p);
   abandonProcedure(s.db, DOC, p.id, 'Unable to complete');
   assert.ok(request(s).specimens.every(x => x.sentAt));
@@ -442,14 +440,14 @@ test('a discharged patient is read-only for the team; lab and pathologist carry 
   const s = setup();
   const p = biopsy(s);
   const a = logP(s, p);
-  const f = logP(s, p, { frozen: true });
+  const f = log(s, theatreCase(s), { frozen: true });
   done(s, p);
   dischargePatient(s.db, DOC, s.pid, 'Home');
   const gone = 'Patient is discharged';
   refused(s, () => logP(s, p), gone);
   refused(s, () => label(s, a), gone);
   refused(s, () => setClinicalDetails(s.db, DOC, a.requestId, 'x'), gone);
-  frozen(s, f, { surgeonTold: 'doc-1' });
+  frozen(s, f);
   receive(s, a, { problem: 'Unlabelled' });
   refused(s, () => resolveSpecimenProblem(s.db, DOC, a.id), gone);
   report(s, request(s));
@@ -553,6 +551,14 @@ test('the surgeons to tell of a frozen result follow the source', () => {
   const a = log(s, c, { frozen: true });
   assert.deepEqual(frozenSurgeons(s.db, a.requestId).map(x => x.id), ['sur-1']);
   const p = biopsy(s);
-  const b = logP(s, p, { frozen: true });
+  const b = logP(s, p);
   assert.deepEqual(frozenSurgeons(s.db, b.requestId).map(x => x.id), ['doc-1']);
+});
+
+test('frozen sections are for operations, not bedside procedures', () => {
+  const s = setup();
+  const p = planProcedure(s.db, DOC, s.pid, { procedureId: 'iv_cannula', urgency: 'Elective', indication: 'x' });
+  for (const item of TIMEOUT_CHECKLIST) tickTimeout(s.db, DOC, p.id, item.id, true);
+  refused(s, () => logSpecimen(s.db, DOC, { kind: 'procedure', id: p.id }, specimen(s, { site: 'Other', frozen: true })),
+    'Frozen sections are for operations');
 });

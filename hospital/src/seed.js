@@ -65,7 +65,7 @@ const inf = (m, drug, dose, ind, start, rates) => med(m, drug, dose, 'IV', 'cont
 const ROWS = [
   { name: 'Rosalind Heskett', sex: 'F', age: 71, ago: 300, stays: ['er ER1'], dx: 'Sepsis, ischaemic small bowel, after emergency laparotomy', pr: ['Type 2 diabetes', 'Recurrent UTI'], al: [],
     er: { mode: 'Ambulance', complaint: 'Fever', level: 2, infection: true, seen: 12, decision: ['icu', 210] },
-    v: [118, 86, 50, 24, 93, 38.9, 15, 3, null], o2: true,
+    v: [118, 86, 50, 24, 93, 38.9, 14, 3, null], o2: true,
     adm: 'Fever, rigors and confusion for 2 days. Hypotensive on arrival. Sepsis suspected, urinary source likely. Cultures, fluids and antibiotics started.',
     prog: 'Abdomen now rigid and lactate rising. CT shows ischaemic small bowel. For emergency laparotomy; too confused to consent.',
     later: [[80, 'Back from theatre after small bowel resection. Remains confused, awaiting ICU bed.']], nn: 'Cannulated x2, cultures sent. Catheter specimen of urine obtained. Family informed.',
@@ -131,7 +131,7 @@ const ROWS = [
     prog: 'Wheeze settling after an episode of tachycardia. Continue treatment.', nn: 'Using inhalers with a spacer. Sputum sample sent.',
     ord: [lab(20, 'CBC', { hb: 14.2, wbc: 11.9, plt: 250 }), med(40, 'Prednisolone', '30 mg', 'PO', 'daily', 'COPD', { n: 2, ev: 24 })] },
   { name: 'Nadia Fenton', sex: 'F', age: 37, h: 84, stays: ['ward W7'], dx: 'Acute appendicitis', pr: [], al: [],
-    v: [82, 118, 74, 16, 98, 36.7, 15, 1, null],
+    v: [82, 118, 74, 16, 98, 36.7, 15, 6, null],
     adm: 'Right iliac fossa pain for 1 day. Acute appendicitis, listed for laparoscopic appendicectomy.',
     prog: 'Nil by mouth, fluids running. Awaiting theatre.', nn: 'Kept nil by mouth. Theatre preparation explained.',
     later: [[200, 'After appendicectomy: eating and drinking, wounds clean. Home today.']],
@@ -221,6 +221,9 @@ const WARD = {
     risk: { morse: [0, 1, 0, 0, 0, 0], braden: [3, 3, 2, 3, 2, 2], padua: [0, 0, 0, 0, 0, 0, 0, 0, 1], must: [0, 0, 0] },
     plan: { edd: [200, 1] } },
   'Nadia Fenton': {
+    // In pain until the appendix is out.
+    obs: [[540, [88, 116, 72, 16, 98, 37.4, 15, 6, null]], [380, [86, 116, 72, 16, 98, 36.9, 15, 3, null]],
+      [200, [80, 118, 74, 16, 98, 36.7, 15, 1, null]]],
     risk: { morse: [0, 0, 0, 0, 0, 0], braden: [3, 3, 3, 3, 2, 2], padua: [0, 0, 0, 0, 1, 0, 0, 0, 1], must: [0, 0, 0] },
     plan: { edd: [200, 0], fit: true, ticked: 'all' } },
   'Bertram Oakes': { obs: [[300, [92, 124, 72, 18, 96, 36.8, 15, 0, null]]],
@@ -268,7 +271,7 @@ const SEED_CASES = [
     decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
     consents: [['surgical', 530], ['anaesthesia', 525]], preop: 100 },
   { name: 'Bertram Oakes', op: 'hernia', side: 'Right', book: 500, list: 1, urgency: 'Elective', indication: 'Symptomatic right inguinal hernia',
-    anaesthesia: 'Spinal', consents: [['surgical', 490], ['anaesthesia', 485]], preop: 300, signIn: 200, timeOut: 190, signOut: 60,
+    anaesthesia: 'Spinal', consents: [['surgical', 490], ['anaesthesia', 485]], preop: 300, signIn: 200, timeOut: 190, signOut: 65,
     specimens: [{ at: 80, site: 'Hernia sac', description: 'Hernia sac', received: [40, 'Leaking'] }],
     note: { at: 50, times: [205, 198, 185, 70, 62], findings: 'Indirect hernia, mesh repair', implants: 'Polypropylene mesh', bloodLoss: 30 },
     recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] } },
@@ -289,7 +292,7 @@ const SEED_CASES = [
       covered: 'Bowel resection' },
     recovery: { arrive: 140, aldrete: [100, [2, 2, 1, 2, 2]], discharge: [90, 'icu'] } },
   { name: 'Perdita Wexcombe', op: 'lap_chole', yesterday: true, book: 0, list: 0, day: -1, urgency: 'Urgent', indication: 'Acute cholecystitis',
-    surgeon: SURGEON_2.id, consents: [['surgical', 10], ['anaesthesia', 20]], preop: 60, signIn: 90, timeOut: 105, signOut: 200,
+    surgeon: SURGEON_2.id, consents: [['surgical', 10], ['anaesthesia', 20]], preop: 60, signIn: 90, timeOut: 105, signOut: 192,
     specimens: [{ at: 180, site: 'Gallbladder', description: 'Gallbladder with stones', received: [260] }],
     note: { at: 210, times: [80, 85, 110, 185, 195], findings: 'Inflamed gallbladder. Incidental right ovarian cyst.',
       bloodLoss: 50, notDone: 'Right ovarian cyst, about 6 cm' },
@@ -300,7 +303,7 @@ const SEED_CASES = [
     indication: 'Pressure injury of the right heel', surgeon: SURGEON_2.id },
   { name: 'Tobias Ancrum', op: 'debridement', side: 'Right', book: 150, list: 0, minutes: 30, urgency: 'Urgent',
     indication: 'Broken-down skin lesion of the right buttock', decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
-    consents: [['surgical', 145], ['anaesthesia', 140]], preop: 90, signIn: 65, timeOut: 55, signOut: 15,
+    consents: [['surgical', 145], ['anaesthesia', 140]], preop: 90, signIn: 65, timeOut: 55, signOut: 20,
     specimens: [{ at: 35, site: 'Skin lesion', description: 'Ulcer edge from the right buttock' }],
     note: { at: 12, times: [62, 58, 48, 24, 18], findings: 'Sloughy ulcer, debrided to bleeding tissue', bloodLoss: 10 },
     recovery: { arrive: 10, aldrete: [7, [2, 2, 2, 1, 2]], discharge: [4, 'unit'] } },
@@ -511,7 +514,17 @@ export function buildSeed(now) {
       setFastingTimes(db, NURSE, booked.id, { lastFood: iso(spec.preop + (spec.yesterday ? -480 : 480)), lastFluid: iso(spec.preop + (spec.yesterday ? -180 : 180)) });
       for (const item of PREOP_CHECKLIST) answerPreop(db, NURSE, booked.id, item.id, item.id === 'pregnancy' ? 'N/A' : 'Yes');
     });
-    for (const phase of ['signIn', 'timeOut', 'signOut']) {
+    // Just after midnight, today's list was signed in yesterday evening, which the domain refuses: the case is
+    // dated that day while the ticks are made.
+    const signIn = () => {
+      const c = record();
+      const { date } = c;
+      if (date > dayKey(clock)) c.date = dayKey(clock);
+      WHO_CHECKLIST.signIn.forEach(item => tickWho(db, THEATRE_NURSE, booked.id, 'signIn', item.id));
+      record().date = date;
+    };
+    step(spec.signIn, signIn);
+    for (const phase of ['timeOut', 'signOut']) {
       step(spec[phase], () => WHO_CHECKLIST[phase].forEach(item => tickWho(db, THEATRE_NURSE, booked.id, phase, item.id)));
     }
     const source = () => ({ kind: 'case', id: booked.id });

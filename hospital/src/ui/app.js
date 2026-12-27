@@ -6,7 +6,7 @@ import { createDb, STORAGE_KEY } from '../db.js';
 import { buildSeed } from '../seed.js';
 import { STAFF, can } from '../roles.js';
 import { signIn, signOut, findStaff } from '../domain/staff.js';
-import { el, clear, showError } from './dom.js';
+import { el, clear, showError, hasUnsaved } from './dom.js';
 import { registerRoute, resolve, hasRoute } from './routes.js';
 import { boardView, UNIT_LABELS } from './board.js';
 import { chartView } from './chart.js';
@@ -139,7 +139,26 @@ function banner() {
   document.body.style.setProperty('--banner-h', `${document.getElementById('banner').offsetHeight}px`);
 }
 
+// What another tab saved is shown at once, unless that would lose an open form: then a notice stands until the
+// form is closed, or the next action or navigation redraws the screen.
+const formClosed = new MutationObserver(() => { if (!hasUnsaved()) render(); });
+
+function staleNotice(text) {
+  const notice = document.getElementById('stale-notice');
+  notice.textContent = text;
+  notice.hidden = !text;
+}
+
+function otherTabSaved() {
+  if (!hasUnsaved()) { render(); return; }
+  staleNotice('Changed in another tab — save or cancel to see it');
+  formClosed.observe(document.getElementById('app'), { childList: true, subtree: true });
+  banner();
+}
+
 function render() {
+  formClosed.disconnect();
+  staleNotice('');
   const root = clear(document.getElementById('app'));
   ctx.actor = findStaff(ctx.db, getActorId());
   if (!ctx.actor) setActorId(null); // the stored account may be gone after a reset
@@ -169,7 +188,7 @@ async function boot() {
   window.__hospital = { db: ctx.db };
   window.addEventListener('hashchange', render);
   // Another tab saved: show what it saved.
-  window.addEventListener('storage', e => { if (e.key === STORAGE_KEY && ctx.db.reload()) render(); });
+  window.addEventListener('storage', e => { if (e.key === STORAGE_KEY && ctx.db.reload()) otherTabSaved(); });
   window.addEventListener('resize', banner);
   render();
 }
