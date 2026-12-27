@@ -1,6 +1,6 @@
 // The chart's Charges tab: insurance, pre-approvals, the bill not yet invoiced, group by group, and the invoices.
 // Admin reads; finance also corrects, invoices and takes payment (see finance.js).
-import { el, fmtDate } from './dom.js';
+import { el, fmtDate, fmtDateTime } from './dom.js';
 import { cell, table } from './supplies.js';
 import { insuranceCard, preapprovalCard, lineActions, billActions, invoicesCard } from './finance.js';
 import { can } from '../roles.js';
@@ -12,18 +12,28 @@ import { invoicesFor, draftInvoice } from '../domain/invoices.js';
 const HEADS = ['Date', 'Item', 'Qty', 'Unit price', 'Amount'];
 const sum = lines => lines.reduce((total, l) => total + (l.voided ? 0 : l.amount), 0);
 
-// What of the running bill is not yet invoiced, voided lines included. Amounts are of what is left.
-const waiting = (db, patientId) => billable(db, patientId).lines
-  .filter(l => l.voided || l.pendingQty > 0)
-  .map(l => {
-    const qty = Math.max(0, l.pendingQty);
-    return { ...l, qty, amount: (l.unitPrice ?? 0) * qty };
+// What of the running bill is not yet invoiced, voided lines included: a voided line that still has quantity to
+// invoice (its void was made over an invoice since cancelled) shows as two rows. Amounts are of each row's quantity.
+// `label` names a line apart from the others, for its buttons.
+function waiting(db, patientId) {
+  const seen = new Map();
+  return billable(db, patientId).lines.flatMap(l => {
+    const base = `${l.name} ${fmtDateTime(l.date)}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const label = n > 1 ? `${base} (${n})` : base;
+    const row = (qty, extra) => ({ ...l, qty, amount: (l.unitPrice ?? 0) * qty, label, ...extra });
+    return [
+      ...(l.pendingQty > 0 ? [row(l.pendingQty, l.voided ? { voided: null, underVoid: true } : {})] : []),
+      ...(l.voided ? [row(l.voidedQty, {})] : []),
+    ];
   });
+}
 
-function emptyText(db, patientId) {
+function emptyText(db, actor, patientId) {
   if (!invoicesFor(db, patientId).some(i => i.status !== 'cancelled')) return 'No charges yet';
-  return draftInvoice(db, patientId).lines.some(l => l.qty < 0)
-    ? 'Corrections pending — see Preview split' : 'Nothing waiting to be invoiced';
+  if (!draftInvoice(db, patientId).lines.some(l => l.qty < 0)) return 'Nothing waiting to be invoiced';
+  return can(actor.role, 'invoice') ? 'Corrections pending — see Preview split' : 'Corrections pending';
 }
 
 function billCard(ctx, patient) {
@@ -32,7 +42,7 @@ function billCard(ctx, patient) {
   const box = el('section', { cls: 'card', attrs: { 'data-block': 'bill' } }, el('h2', { text: 'Not yet invoiced' }),
     el('p', { cls: 'muted', text: 'Running estimate — not an invoice' }));
   const lines = waiting(db, patient.id);
-  if (!lines.length) box.append(el('p', { cls: 'muted', text: emptyText(db, patient.id) }));
+  if (!lines.length) box.append(el('p', { cls: 'muted', text: emptyText(db, actor, patient.id) }));
   const lineRow = l => el('tr', { cls: l.voided ? 'voided' : '' },
     cell('Date', fmtDate(l.date)),
     cell('Item', l.name, l.voided ? el('span', { cls: 'chip review', text: `Voided: ${l.voided}` }) : null),

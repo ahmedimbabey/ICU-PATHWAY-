@@ -16,5 +16,10 @@ test('the fixed finance lists', () => {
     CANCEL_REASONS: ['Issued in error', 'Insurance changed', 'Charges corrected'],
     PAYMENT_METHODS: ['Cash', 'Card', 'Bank transfer'],
     PAYMENT_REVERSE_REASON: 'Recorded in error',
+    FINANCE_ACTIONS: [
+      'insurance-recorded', 'preapproval-requested', 'preapproval-answered', 'charge-voided', 'void-undone',
+      'manual-charge-added', 'manual-charge-removed', 'invoice-issued', 'invoice-cancelled', 'payment-recorded',
+      'payment-reversed',
+    ],
   });
 });

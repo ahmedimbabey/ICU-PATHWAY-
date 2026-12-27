@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { installDom, root, byTag, buttons, press, formNamed } from './fake-dom.js';
 import { renderCharges } from '../src/ui/charges.js';
 import { receiptView } from '../src/ui/receipt.js';
-import { setInsurance, requestPreapproval, insuranceOf, preapprovalsFor } from '../src/domain/insurance.js';
-import { billable, addManualLine } from '../src/domain/adjustments.js';
-import { issueInvoice, invoicesFor } from '../src/domain/invoices.js';
+import { setInsurance, requestPreapproval, answerPreapproval, insuranceOf, preapprovalsFor } from '../src/domain/insurance.js';
+import { billable, addManualLine, voidLine } from '../src/domain/adjustments.js';
+import { issueInvoice, invoicesFor, cancelInvoice } from '../src/domain/invoices.js';
 import { recordPayment, paymentsFor, owed } from '../src/domain/payments.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { bookCase, cancelCase } from '../src/domain/theatre.js';
@@ -75,17 +75,25 @@ const pick = (page, label, value) => {
 const button = (page, name) => byTag(page, 'button').find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
 const rows = node => byTag(byTag(node, 'tbody')[0], 'tr');
 const BED_LABEL = 'ICU bed 2026-12-20 08:00';
+const ICU_SCOPE = `icu|${iso(20, 8, 0, 30)}`;
+const ANSWER = 'Record answer: ICU stay from 2026-12-20 — Nile Health Assurance';
 
 test('finance has the actions, admin reads only, and a nurse is refused', () => {
   const s = insured();
-  requestPreapproval(s.db, FIN, s.pid, { scope: `icu|${iso(20, 8, 0, 30)}`, requested: 9000 });
+  const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 9000 });
+  answerPreapproval(s.db, FIN, pa.id, { status: 'approved', ref: 'REF-1234' });
   const inv = issueInvoice(s.db, FIN, s.pid);
   recordPayment(s.db, FIN, inv, { payer: 'patient', method: 'Cash', amount: 100 });
   s.setNow(local(23, 9));
 
   const finance = s.tab(FIN);
-  for (const name of ['Record answer: ICU stay from 2026-12-20', `Void ${BED_LABEL}`, 'Add manual line', 'Preview split',
-    'Issue invoice', 'Record payment INV-2026-0001', 'Cancel invoice INV-2026-0001']) assert.ok(button(finance, name), name);
+  for (const name of [`Void ${BED_LABEL}`, 'Add manual line', 'Preview split', 'Issue invoice',
+    'Record payment INV-2026-0001']) assert.ok(button(finance, name), name);
+  // The answer is settled on the invoice, and an invoice with payments cannot be cancelled.
+  assert.equal(button(finance, ANSWER), undefined);
+  assert.match(block(finance, 'preapprovals').textContent, /Settled on INV-2026-0001/);
+  assert.equal(button(finance, 'Cancel invoice INV-2026-0001'), undefined);
+  assert.match(block(finance, 'invoices').textContent, /Has payments — cannot be cancelled/);
   assert.deepEqual(['insurance', 'preapprovals', 'bill', 'invoices'].map(id => !!block(finance, id)), [true, true, true, true]);
   clean(finance);
 
@@ -149,7 +157,7 @@ test('pre-approvals: request, answer, other insurer, and the reminder for planne
   assert.match(cells[0], /cholecystectomy — 2026-12-23/i);
   assert.deepEqual(cells.slice(1, 5), ['EGP 20,000', 'Requested', '—', '—']);
 
-  press(page, `Record answer: ${cells[0]}`);
+  press(page, `Record answer: ${cells[0]} — Nile Health Assurance`);
   submit(page, 'Record answer', { Answer: 'partial', 'Approved amount (EGP)': '15000', 'Insurer reference': 'REF-1234' });
   cells = byTag(rows(card())[0], 'td').map(c => c.textContent);
   assert.deepEqual(cells.slice(1, 5), ['EGP 20,000', 'Partial', 'EGP 15,000', 'REF-1234']);
@@ -159,10 +167,15 @@ test('pre-approvals: request, answer, other insurer, and the reminder for planne
   setInsurance(s.db, FIN, s.pid, { ...INSURED, insurerId: 'ins-delta' });
   page = s.tab();
   assert.match(card().textContent, /Other insurer/);
+  requestPreapproval(s.db, FIN, s.pid, { scope: `case|${caseId}`, requested: 18000 });
+  page = s.tab();
+  for (const insurer of ['Nile Health Assurance', 'Delta Mutual Medical']) {
+    assert.ok(button(page, `Record answer: ${cells[0]} — ${insurer}`), insurer);
+  }
   cancelCase(s.db, SURGEON, caseId, 'Patient unfit');
   page = s.tab();
   assert.match(rows(card())[0].textContent, /Cancelled operation/);
-  assert.equal(preapprovalsFor(s.db, s.pid).length, 1);
+  assert.equal(preapprovalsFor(s.db, s.pid).length, 2);
   clean(page);
 });
 
@@ -244,16 +257,16 @@ test('unpriced lines block issuing', () => {
   assert.match(block(page, 'bill').textContent, /1 line is not priced — price it or void it/);
 });
 
-test('issuing from the tab asks first when there are warnings', () => {
+test('an undecided pre-approval blocks issuing until its answer is recorded', () => {
   const s = insured();
-  requestPreapproval(s.db, FIN, s.pid, { scope: `icu|${iso(20, 8, 0, 30)}`, requested: 9000 });
-  const page = s.tab();
-  const asked = [];
-  globalThis.window.confirm = text => { asked.push(text); return false; };
-  press(page, 'Issue invoice');
-  assert.match(asked[0], /1 pre-approval still awaiting the insurer/);
-  assert.equal(invoicesFor(s.db, s.pid).length, 0);
-  globalThis.window.confirm = () => true;
+  const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 9000 });
+  let page = s.tab();
+  assert.equal(button(page, 'Issue invoice').getAttribute('disabled'), '');
+  assert.match(block(page, 'bill').textContent, /Pre-approval awaiting the insurer — record the answer first/);
+  assert.ok(button(page, ANSWER));
+  answerPreapproval(s.db, FIN, pa.id, { status: 'declined' });
+  page = s.tab();
+  assert.equal(button(page, 'Issue invoice').getAttribute('disabled'), null);
   press(page, 'Issue invoice');
   const [inv] = invoicesFor(s.db, s.pid);
   const card = block(page, 'invoices').textContent;
@@ -261,6 +274,48 @@ test('issuing from the tab asks first when there are warnings', () => {
     'Total: EGP 12,000', 'Patient owes EGP 12,000', 'Nile Health Assurance owes EGP 0']) assert.ok(card.includes(text), text);
   assert.match(block(page, 'bill').textContent, /Nothing waiting to be invoiced/);
   clean(page);
+});
+
+test('an invoice shows the insurance frozen on it: insurer, cover and limit', () => {
+  const s = insured();
+  issueInvoice(s.db, FIN, s.pid);
+  const card = block(s.tab(), 'invoices').textContent;
+  for (const text of ['Nile Health Assurance', 'Policy NH-12345', 'Cover 80%', 'Limit EGP 50,000']) assert.ok(card.includes(text), text);
+  const other = setup();
+  setInsurance(other.db, FIN, other.pid, { ...INSURED, cap: null });
+  issueInvoice(other.db, FIN, other.pid);
+  assert.match(block(other.tab(), 'invoices').textContent, /Cover 80% · No limit/);
+});
+
+test('a void made over an invoiced quantity leaves that quantity to invoice again once the invoice is cancelled', () => {
+  const s = setup();
+  s.setNow(local(23, 9));
+  const inv = issueInvoice(s.db, FIN, s.pid);
+  s.setNow(local(25, 9));
+  voidLine(s.db, FIN, s.pid, `bed:icu|${iso(20, 8, 0, 30)}`, 'Waived by management');
+  cancelInvoice(s.db, FIN, inv, 'Issued in error');
+  const page = s.tab();
+  const [pending, voided] = rows(block(page, 'bill'));
+  assert.deepEqual(byTag(pending, 'td').slice(0, 5).map(c => c.textContent),
+    ['2026-12-20', 'ICU bed', '3', 'EGP 6,000', 'EGP 18,000']);
+  assert.equal(pending.className, '');
+  assert.equal(voided.className, 'voided');
+  assert.deepEqual(byTag(voided, 'td').slice(2, 5).map(c => c.textContent), ['2', 'EGP 6,000', 'EGP 12,000']);
+  assert.match(block(page, 'bill').textContent, /Total: EGP 18,000/);
+  assert.ok(button(page, `Undo void ${BED_LABEL}`));
+  assert.equal(buttons(pending).length, 0);
+  clean(page);
+});
+
+test('identical manual lines get buttons of their own', () => {
+  const s = setup();
+  for (let i = 0; i < 2; i++) addManualLine(s.db, FIN, s.pid, { code: 'lab:CBC', qty: 1, date: iso(21, 12), reason: 'Late charge' });
+  const page = s.tab();
+  for (const name of ['Remove CBC 2026-12-21 12:00', 'Remove CBC 2026-12-21 12:00 (2)', 'Void CBC 2026-12-21 12:00 (2)']) {
+    assert.ok(button(page, name), name);
+  }
+  press(page, 'Remove CBC 2026-12-21 12:00 (2)');
+  assert.equal(s.db.state.manualLines.length, 1);
 });
 
 test('payments: record, receipt link, reverse by the recorder within 2 hours only', () => {
@@ -286,7 +341,6 @@ test('payments: record, receipt link, reverse by the recorder within 2 hours onl
   assert.equal(button(again, 'Reverse RCT-2026-0001'), undefined);
   assert.equal(owed(s.db, s.db.state.invoices[0]).patient, 2400);
 
-  s.db.state.payments = [];
   recordPayment(s.db, FIN, inv, { payer: 'patient', method: 'Cash', amount: 2400 });
   recordPayment(s.db, FIN, inv, { payer: 'insurer', method: 'Bank transfer', amount: 9600 });
   const paid = s.tab();
@@ -357,13 +411,16 @@ test('only corrections pending: the bill points to the preview', () => {
   const bill = block(s.tab(), 'bill').textContent;
   assert.match(bill, /Corrections pending — see Preview split/);
   assert.doesNotMatch(bill, /Nothing waiting/);
+  const admin = block(s.tab(ADMIN), 'bill').textContent;
+  assert.match(admin, /Corrections pending/);
+  assert.doesNotMatch(admin, /Preview split/);
 });
 
 test('Record answer asks before replacing a form being filled in', () => {
   const s = insured();
-  requestPreapproval(s.db, FIN, s.pid, { scope: `icu|${iso(20, 8, 0, 30)}`, requested: 9000 });
+  requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 9000 });
   const page = s.tab();
-  const open = 'Record answer: ICU stay from 2026-12-20';
+  const open = ANSWER;
   document.querySelectorAll = () => [{}];
   window.confirm = () => false;
   press(page, open);

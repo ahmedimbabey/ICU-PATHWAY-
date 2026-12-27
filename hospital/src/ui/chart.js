@@ -20,6 +20,7 @@ import { histologyChips } from './histology.js';
 import { renderSupplies } from './supplies.js';
 import { renderCharges } from './charges.js';
 import { can } from '../roles.js';
+import { FINANCE_ACTIONS } from '../data/finance.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
@@ -67,7 +68,11 @@ export function chartView(ctx, root, { id, tab, day }) {
   const body = el('section', { cls: 'tab-body', attrs: { 'aria-label': TABS[key].label } });
   root.append(nav, body);
   if (patient.dischargedAt && key !== 'timeline') {
-    body.append(el('p', { cls: 'notice', text: `Discharged ${fmtDate(patient.dischargedAt)} — chart is read-only.` }));
+    // Finance works on discharged records too.
+    const text = key === 'charges' && can(ctx.actor.role, 'invoice')
+      ? `Discharged ${fmtDate(patient.dischargedAt)} — finance can still invoice and take payments.`
+      : `Discharged ${fmtDate(patient.dischargedAt)} — chart is read-only.`;
+    body.append(el('p', { cls: 'notice', text }));
   }
   TABS[key].render({ ...ctx, openDischarge: actions.openDischarge }, body, patient, day);
 }
@@ -163,8 +168,11 @@ function renderOverview(ctx, root, p) {
 }
 
 function renderTimeline(ctx, root, p) {
-  // Drafts are not part of the record: their audit entries stay on the admin Audit page only.
-  const entries = ctx.db.state.audit.filter(a => a.patientId === p.id && !a.action.startsWith('draft'))
+  // Drafts are not part of the record: their audit entries stay on the admin Audit page only. Billing entries are
+  // shown only to the roles that see charges.
+  const hidden = can(ctx.actor.role, 'viewCharges') ? [] : FINANCE_ACTIONS;
+  const entries = ctx.db.state.audit
+    .filter(a => a.patientId === p.id && !a.action.startsWith('draft') && !hidden.includes(a.action))
     .map((a, i) => ({ a, i })).sort((x, y) => Date.parse(y.a.at) - Date.parse(x.a.at) || y.i - x.i).map(x => x.a);
   if (!entries.length) { root.append(el('p', { cls: 'muted', text: 'No activity recorded.' })); return; }
   const tbody = el('tbody');

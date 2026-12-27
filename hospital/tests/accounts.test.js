@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accounts } from '../src/domain/accounts.js';
-import { makeDb } from './helpers.js';
+import { setInsurance } from '../src/domain/insurance.js';
+import { issueInvoice, cancelInvoice } from '../src/domain/invoices.js';
+import { recordPayment, reversePayment } from '../src/domain/payments.js';
+import { admitPatient } from '../src/domain/patients.js';
+import { STARTING_PRICES } from '../src/data/prices.js';
+import { makeDb, DOC } from './helpers.js';
 
 const NOW = new Date(2026, 11, 20, 8);
 const DAY = 24 * 3_600_000;
@@ -79,4 +84,33 @@ test('the payer filter narrows rows and totals', () => {
   assert.deepEqual(owedBy('ins-nile'), [['Nile Health Assurance', 800]]);
   assert.deepEqual(accounts(db, { payer: 'ins-other' }).totals, { ...NONE, '31–60 days': 70 });
   assert.deepEqual(accounts(db, { payer: 'patients' }).totals, { ...NONE, '0–30 days': 200, 'Over 60 days': 5 });
+});
+
+test('invoices issued and paid through finance show what is left of each share', () => {
+  const FIN = { id: 'fin-1', name: 'Finance Nadia Crane', role: 'finance' };
+  const { db, setNow } = makeDb(new Date(2026, 9, 1, 9));
+  db.state.prices = structuredClone(STARTING_PRICES);
+  const admit = (name, bed) => admitPatient(db, DOC, {
+    name, sex: 'F', dob: '1960-01-01', diagnosis: 'Test', attending: DOC.name, unit: 'icu', bed,
+  }).id;
+  const insured = admit('Insured Person', '1');
+  const self = admit('Paying Person', '2');
+  setInsurance(db, FIN, insured, { type: 'insured', insurerId: 'ins-nile', policyNo: 'NH-12345', coverPct: 80, cap: null });
+  setNow(new Date(2026, 9, 3, 9)); // two ICU days each: EGP 12,000
+  const a = issueInvoice(db, FIN, insured);
+  const b = issueInvoice(db, FIN, self);
+  recordPayment(db, FIN, a, { payer: 'insurer', method: 'Bank transfer', amount: 9600 });
+  recordPayment(db, FIN, a, { payer: 'patient', method: 'Cash', amount: 400 });
+  const wrong = recordPayment(db, FIN, b, { payer: 'patient', method: 'Card', amount: 12000 });
+  reversePayment(db, FIN, wrong);
+  setNow(new Date(2026, 10, 10, 9)); // 38 days on
+  const owedRows = () => accounts(db).rows.map(r => [r.number, r.patientName, r.payer, r.owed, r.bucket]);
+  assert.deepEqual(owedRows(), [
+    ['INV-2026-0001', 'Insured Person', 'Patient', 2000, '31–60 days'],
+    ['INV-2026-0002', 'Paying Person', 'Patient', 12000, '31–60 days'],
+  ]);
+  assert.deepEqual(accounts(db).totals, { ...NONE, '31–60 days': 14000 });
+  cancelInvoice(db, FIN, b, 'Issued in error');
+  recordPayment(db, FIN, a, { payer: 'patient', method: 'Cash', amount: 2000 });
+  assert.deepEqual(accounts(db), { rows: [], totals: NONE });
 });

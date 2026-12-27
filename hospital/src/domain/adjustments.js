@@ -14,13 +14,17 @@ const invoiceLines = (db, patientId, key) =>
   liveInvoices(db, patientId).flatMap(i => i.lines).filter(l => l.key === key);
 const voidOf = (voids, patientId, key) => voids.find(v => v.patientId === patientId && v.key === key);
 
-// The running bill with what of each line is already invoiced, what is left, and why it is voided. Reads only.
+// The running bill with what of each line is already invoiced, what is left to invoice, and what is voided and why.
+// A void covers only the quantity above what was invoiced when it was made (`fromQty`): if invoices are cancelled
+// later, the quantity below that is to be invoiced again. Reads only.
 export function billable(db, patientId) {
   const lines = chargesFor(db, patientId).lines.map(line => {
     const invoicedQty = invoiceLines(db, patientId, line.key).reduce((total, l) => total + l.qty, 0);
+    const found = voidOf(db.state.voids, patientId, line.key);
+    const billedQty = found ? Math.min(line.qty, found.fromQty ?? 0) : line.qty;
     return {
-      ...line, invoicedQty, pendingQty: line.qty - invoicedQty,
-      voided: voidOf(db.state.voids, patientId, line.key)?.reason ?? null,
+      ...line, invoicedQty, pendingQty: billedQty - invoicedQty, voidedQty: line.qty - billedQty,
+      voided: found?.reason ?? null,
     };
   });
   return { lines };
@@ -47,7 +51,8 @@ export function addManualLine(db, actor, patientId, { code, qty, date, reason })
   assertInRecord(db, patient, date);
   return db.commit(actor, 'manual-charge-added', patientId, `Manual charge added: ${item.name}`, st => {
     const record = {
-      id: db.id('ml'), patientId, code, qty, date, reason, at: db.now().toISOString(), by: loggedBy(actor),
+      id: db.id('ml'), patientId, code, qty, date: new Date(date).toISOString(), reason, at: db.now().toISOString(),
+      by: loggedBy(actor),
     };
     st.manualLines.push(record);
     return structuredClone(record);
@@ -68,7 +73,7 @@ export function removeManualLine(db, actor, id) {
   });
 }
 
-// A void covers what is not yet invoiced, now and as the line grows.
+// A void covers what is not yet invoiced, now and as the line grows (see billable).
 export function voidLine(db, actor, patientId, key, reason) {
   assertCan(actor, 'adjustBill');
   if (!VOID_REASONS.includes(reason)) throw new Error('Unknown reason');
@@ -77,7 +82,9 @@ export function voidLine(db, actor, patientId, key, reason) {
   if (line.voided) throw new Error('Already voided');
   if (line.invoicedQty > 0 && line.pendingQty <= 0) throw new Error('Already invoiced');
   db.commit(actor, 'charge-voided', patientId, `Charge voided: ${reason}`, st => {
-    st.voids.push({ patientId, key, reason, at: db.now().toISOString(), by: loggedBy(actor) });
+    st.voids.push({
+      patientId, key, reason, fromQty: line.invoicedQty, at: db.now().toISOString(), by: loggedBy(actor),
+    });
   });
 }
 

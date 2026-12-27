@@ -13,10 +13,10 @@ function results(db, payer) {
   return [
     el('div', { cls: 'card', attrs: { 'data-testid': 'bucket-totals' } },
       ...BUCKETS.map(b => el('p', {}, el('strong', { text: `${b}: ` }), formatEGP(totals[b])))),
-    rows.length ? table(['Invoice', 'Patient', 'Payer', 'Issued', 'Owed', 'Age'], rows.map(r => el('tr', {},
+    rows.length ? table(['Invoice', 'Patient', 'Payer', 'Issued', 'Owed', 'Invoice age'], rows.map(r => el('tr', {},
       cell('Invoice', r.number),
       cell('Patient', el('a', { text: r.patientName, attrs: { href: `#/patient/${encodeURIComponent(r.patientId)}/charges` } })),
-      cell('Payer', r.payer), cell('Issued', fmtDate(r.issuedAt)), cell('Owed', formatEGP(r.owed)), cell('Age', r.bucket))))
+      cell('Payer', r.payer), cell('Issued', fmtDate(r.issuedAt)), cell('Owed', formatEGP(r.owed)), cell('Invoice age', r.bucket))))
       : el('p', { cls: 'muted', text: 'No unpaid accounts' }),
   ];
 }

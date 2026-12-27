@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { addManualLine, removeManualLine, voidLine, undoVoid, billable } from '../src/domain/adjustments.js';
 import { chargesFor } from '../src/domain/charges.js';
 import { scopesFor } from '../src/domain/insurance.js';
+import { draftInvoice, issueInvoice, cancelInvoice } from '../src/domain/invoices.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { setPrice } from '../src/domain/prices.js';
 import { STARTING_PRICES } from '../src/data/prices.js';
@@ -125,7 +126,9 @@ test('billable writes nothing', () => {
 test('a void marks the line with its reason, and can be undone', () => {
   const s = setup();
   voidLine(s.db, FIN, s.pid, s.bed, 'Waived by management');
-  assert.deepEqual(s.db.state.voids, [{ patientId: s.pid, key: s.bed, reason: 'Waived by management', at: iso(21, 9), by: BY }]);
+  assert.deepEqual(s.db.state.voids, [
+    { patientId: s.pid, key: s.bed, reason: 'Waived by management', fromQty: 0, at: iso(21, 9), by: BY },
+  ]);
   assert.equal(last(s).summary, 'Charge voided: Waived by management');
   assert.equal(last(s).patientId, s.pid);
   assert.equal(line(s, s.bed).voided, 'Waived by management');
@@ -152,8 +155,28 @@ test('a growing line can be voided only while some of it is not invoiced', () =>
   s.setNow(local(23, 9));
   voidLine(s.db, FIN, s.pid, s.bed, 'Duplicate');
   const l = line(s, s.bed);
-  assert.deepEqual([l.invoicedQty, l.pendingQty, l.voided], [1, 2, 'Duplicate']);
+  assert.deepEqual([l.invoicedQty, l.pendingQty, l.voidedQty, l.voided], [1, 0, 2, 'Duplicate']);
+  assert.equal(s.db.state.voids[0].fromQty, 1);
   undoVoid(s.db, FIN, s.pid, s.bed);
+  const back = line(s, s.bed);
+  assert.deepEqual([back.invoicedQty, back.pendingQty, back.voidedQty, back.voided], [1, 2, 0, null]);
+});
+
+test('a void covers only what was above the invoiced quantity it was made over, also after a cancel', () => {
+  const s = setup();
+  s.setNow(local(23, 9)); // three ICU days
+  const first = issueInvoice(s.db, FIN, s.pid);
+  s.setNow(local(25, 9)); // five
+  voidLine(s.db, FIN, s.pid, s.bed, 'Waived by management');
+  assert.deepEqual(draftInvoice(s.db, s.pid).blockers, ['Nothing to invoice']);
+  cancelInvoice(s.db, FIN, first, 'Issued in error');
+  const l = line(s, s.bed);
+  assert.deepEqual([l.qty, l.invoicedQty, l.pendingQty, l.voidedQty, l.voided], [5, 0, 3, 2, 'Waived by management']);
+  assert.deepEqual(draftInvoice(s.db, s.pid).lines.map(x => [x.key, x.qty]), [[s.bed, 3]]);
+  issueInvoice(s.db, FIN, s.pid);
+  const after = line(s, s.bed);
+  assert.deepEqual([after.invoicedQty, after.pendingQty, after.voidedQty], [3, 0, 2]);
+  assert.deepEqual(draftInvoice(s.db, s.pid).blockers, ['Nothing to invoice']);
 });
 
 test('only finance adjusts a bill', () => {
@@ -165,4 +188,11 @@ test('only finance adjusts a bill', () => {
     assert.throws(() => voidLine(s.db, actor, s.pid, s.bed, 'Duplicate'), /Not permitted/);
     assert.throws(() => undoVoid(s.db, actor, s.pid, s.bed), /Not permitted/);
   }
+});
+
+test('a manual line\'s date is stored as an ISO time', () => {
+  const s = setup();
+  const record = add(s, { date: local(20, 12).toString() });
+  assert.equal(record.date, iso(20, 12));
+  assert.equal(s.db.state.manualLines[0].date, iso(20, 12));
 });

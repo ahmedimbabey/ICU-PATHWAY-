@@ -98,12 +98,12 @@ Record: `{ id, patientId, scope, requested, status, approved, ref, at, by, decid
 
 - Finance records a request (amount requested, whole EGP) — status `requested`.
 - Finance records the insurer's answer: `approved` (approved = requested), `partial` (approved amount below requested) or `declined` (approved 0), with the insurer's reference (4–20 letters, digits or dashes) for approved/partial.
-- One pre-approval per scope per insurer. Its answer can be recorded or changed at any time; it never changes an issued invoice; the next invoice with lines in that scope settles the difference, because the limits are counted across all of the record's invoices (or cancel and re-issue). A scope invoiced before any pre-approval was recorded for it had no limit; a later pre-approval limits only lines invoiced after it.
+- One pre-approval per scope per insurer. Its answer can be recorded or changed until an invoice that is not cancelled applies it to lines of its scope; from then on it is locked — "Pre-approval is settled on <invoice no>" — and changing it means cancelling that invoice (only possible before payments). The limits are counted across all of the record's invoices. A scope invoiced before any pre-approval was recorded for it had no limit; a later pre-approval limits only lines invoiced after it (its first answer can still be recorded, since no invoice applied it).
 - Only for insured patients. A pre-approval belongs to the insurer it was made with: it applies only while that is the patient's insurer (otherwise it shows "Other insurer" and is ignored).
 
 Effect on the split (no effect on what is clinically done):
 
-- `requested` (undecided) at invoice time: treated as declined, with a warning before issuing ("1 pre-approval still awaiting the insurer").
+- `requested` (undecided): issuing is refused while an applying pre-approval is undecided and the invoice would hold lines of its scope — "Pre-approval awaiting the insurer — record the answer first". (Without refunds, an answer that arrived after the invoice could not be settled.)
 - A scope with no pre-approval record: normal cover applies.
 - The Charges tab's pre-approvals block lists planned (non-Emergency), not-cancelled operations of this record with no pre-approval, as a reminder.
 
@@ -124,20 +124,20 @@ The invoice shows per-line amount and insurer part, the adjustment rows, and the
 
 ## Voids and manual lines (before invoicing only)
 
-- **Void** a running-bill line by key (for a line that grows, the void covers only the part not yet invoiced), reason from: `Logged in error`, `Duplicate`, `Included in another charge`, `Waived by management`. A voided line shows struck through with its reason and is left out of invoices. Undo void: by finance, any time before invoicing.
+- **Void** a running-bill line by key (for a line that grows, the void covers only the part not yet invoiced: it records the invoiced quantity it was made over, and if invoices are cancelled later, the quantity up to that is to be invoiced again and not voided), reason from: `Logged in error`, `Duplicate`, `Included in another charge`, `Waived by management`. A voided line shows struck through with its reason and is left out of invoices. Undo void: by finance, any time before invoicing.
 - **Manual line**: a price-list item (any code), quantity 1–50, date (today or earlier during the record), reason from: `Additional procedure`, `Late charge`, `Correction`. Priced from the price list like any line; can be removed before invoicing.
 - Neither is possible on a line already invoiced.
 
 ## Invoices
 
 - Finance issues an invoice from the Charges tab. It includes every priced, not-voided line not yet invoiced, and for growing lines the quantity added since the last invoice (same key, quantity difference).
-- **Charges that went down** after an invoice (a reversed supply use, a cancelled order, an equipment assignment reversed): the next invoice carries a correction row per affected key with the negative quantity difference (a key that vanished counts its whole invoiced quantity), priced at the frozen price, and a negative insurer part in proportion. If that would make the next invoice's total negative, issuing is refused: "Charges fell after <invoice no> — cancel it and re-issue". A negative insurer or patient share (with a total of 0 or more) is refused too: "A share would be negative — cancel <invoice no> and re-issue".
+- **Charges that went down** after an invoice (a reversed supply use, a cancelled order, an equipment assignment reversed): the next invoice carries a correction row per affected key with the negative quantity difference (a key that vanished counts its whole invoiced quantity), priced at the frozen price, and a negative insurer part in proportion. If that would make the next invoice's total negative, issuing is refused: "Charges fell after <invoice no> — cancel it and re-issue". A negative insurer or patient share (with a total of 0 or more) is refused too: "A share would be negative — cancel <invoice no> and re-issue". When the latest invoice that stands has unreversed payments, so it cannot be cancelled yet, the messages name that instead: "Charges fell after <invoice no>, which has payments — reverse them first" and "A share would be negative — <invoice no> has payments; reverse them first".
 - Added quantity on a growing line is priced at today's price.
 - Unpriced lines block issuing ("2 lines are not priced — price them or void them").
 - An invoice with no lines cannot be issued.
 - Number `INV-<year>-<4 digits>`, one sequence per year.
 - Frozen: date issued, issued by, the lines (key, date, name, code, qty, unit price, amount, insurer part), adjustment rows, insurance snapshot, totals.
-- Status: `issued` → `paid` (both shares fully paid) or `cancelled`.
+- Status: `issued` → `paid` (both shares fully paid) or `cancelled`. An invoice whose total is 0 (corrections netting out) is `paid` when issued.
 - **Cancel**: finance, only the record's latest invoice that is not cancelled, and only while no unreversed payment is recorded on it, reason from `Issued in error`, `Insurance changed`, `Charges corrected`. Its lines become uninvoiced again.
 - Issuing does not require discharge; the usual moment is at discharge. A patient may have several invoices.
 
@@ -152,7 +152,7 @@ The invoice shows per-line amount and insurer part, the adjustment rows, and the
 
 - **Charges tab** (admin, finance):
   - Insurance block (finance edits).
-  - Pre-approvals block: per scope, status, amounts, reference; "Request" and "Record answer" for finance; reminder list of planned operations with none.
+  - Pre-approvals block: per scope, status, amounts, reference; "Request" and "Record answer" for finance ("Settled on <invoice no>" once an invoice applies it); reminder list of planned operations with none.
   - Running bill — not yet invoiced: as Part 1, with Void / Undo void per line and Add manual line (finance), and a "Preview split".
   - Invoices: each invoice with its frozen lines, split, payments, balances, and Record payment / Print receipt / Cancel (finance).
 - **Accounts page** `#/accounts` (finance, admin): one row per invoice with an outstanding share — invoice number, patient, payer, issued date, amount owed, age bucket (`0–30 days`, `31–60 days`, `Over 60 days`); filter by payer (patients / insurers / one insurer); bucket totals; link to the chart's Charges tab.
@@ -165,7 +165,7 @@ The invoice shows per-line amount and insurer part, the adjustment rows, and the
 
 ## Data
 
-Storage version 8. New: `patient.insurance`, `preapprovals`, `voids` (`{ patientId, key, reason, at, by }`), `manualLines`, `invoices`, `payments`, `invoiceSeq` and `receiptSeq` (per year). Seed via the domain functions:
+Storage version 8. New: `patient.insurance`, `preapprovals`, `voids` (`{ patientId, key, reason, fromQty, at, by }`), `manualLines`, `invoices`, `payments`, `invoiceSeq` and `receiptSeq` (per year). Seed via the domain functions:
 
 - most patients insured with different insurers and cover; at least one self-pay;
 - one approved and one partial pre-approval on seeded cases;

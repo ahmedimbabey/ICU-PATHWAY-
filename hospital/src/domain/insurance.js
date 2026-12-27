@@ -85,11 +85,21 @@ function approvedAmount(status, approved, requested) {
   return approved;
 }
 
-// The insurer's answer. It can be recorded again, and counts for invoices issued afterwards only.
+// The number of the latest standing invoice that applied the pre-approval to lines of its scope, or null. Its answer
+// is then fixed: there are no refunds to settle a change with on later invoices.
+export function settledOn(db, record) {
+  const applied = db.state.invoices.findLast(i => i.patientId === record.patientId && i.status !== 'cancelled'
+    && i.insurance.insurerId === record.insurerId && Object.hasOwn(i.scopeParts ?? {}, record.scope));
+  return applied?.number ?? null;
+}
+
+// The insurer's answer. It can be recorded again until an invoice applies it (cancel that invoice to change it).
 export function answerPreapproval(db, actor, id, { status, approved, ref }) {
   assertCan(actor, 'preapproval');
   const found = db.state.preapprovals.find(p => p.id === id);
   if (!found) throw new Error('Unknown pre-approval');
+  const settled = settledOn(db, found);
+  if (settled) throw new Error(`Pre-approval is settled on ${settled}`);
   if (!ANSWERS.includes(status)) throw new Error('Unknown answer');
   const amount = approvedAmount(status, approved, found.requested);
   const reference = text(ref);

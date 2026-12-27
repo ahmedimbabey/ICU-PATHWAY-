@@ -11,6 +11,7 @@ import { dayKey } from '../time.js';
 import { formatEGP } from '../domain/charges.js';
 import {
   insuranceOf, setInsurance, scopesFor, requestPreapproval, answerPreapproval, preapprovalsFor, missingPreapprovals,
+  settledOn,
 } from '../domain/insurance.js';
 import { addManualLine, removeManualLine, voidLine, undoVoid } from '../domain/adjustments.js';
 import { draftInvoice, issueInvoice, cancelInvoice, invoicesFor } from '../domain/invoices.js';
@@ -33,6 +34,7 @@ const muted = text => el('p', { cls: 'muted', text });
 const fact = (label, text) => el('p', {}, el('strong', { text: `${label}: ` }), text);
 const card = (name, title) => el('section', { cls: 'card', attrs: { 'data-block': name } }, el('h2', { text: title }));
 
+const limitText = cap => (cap === null ? 'No limit' : `Limit ${formatEGP(cap)}`);
 export const insurerName = id => INSURERS.find(i => i.id === id)?.name ?? id;
 export const payerName = (payer, invoice) => (payer === 'insurer' ? invoice.insurance.insurerName : 'Patient');
 
@@ -81,7 +83,7 @@ export function insuranceCard(ctx, patient) {
       el('p', {}, el('strong', { text: insurerName(insurance.insurerId) })),
       fact('Policy', insurance.policyNo),
       el('p', { text: `Cover ${insurance.coverPct}%` }),
-      el('p', { text: insurance.cap === null ? 'No limit' : `Limit ${formatEGP(insurance.cap)}` }));
+      el('p', { text: limitText(insurance.cap) }));
   }
   if (!can(ctx.actor.role, 'insurance')) return box;
   if (invoicesFor(ctx.db, patient.id).some(i => i.status !== 'cancelled')) box.append(muted('Locked — invoice issued'));
@@ -140,11 +142,13 @@ export function preapprovalCard(ctx, patient) {
   if (records.length) {
     box.append(table(['For', 'Requested', 'Status', 'Approved', 'Reference', ...(may ? ['Actions'] : [])], records.map(p => {
       const label = labelOf(p.scope);
+      const settled = settledOn(db, p);
       return el('tr', {},
         cell('For', label, p.applies ? null : el('span', { cls: 'chip review', text: 'Other insurer' })),
         cell('Requested', formatEGP(p.requested)), cell('Status', STATUS[p.status]),
         cell('Approved', p.approved === null ? '—' : formatEGP(p.approved)), cell('Reference', p.ref ?? '—'),
-        may ? cell('Actions', button('Record answer', () => show(p), `Record answer: ${label}`)) : null);
+        may ? cell('Actions', settled ? muted(`Settled on ${settled}`)
+          : button('Record answer', () => show(p), `Record answer: ${label} — ${insurerName(p.insurerId)}`)) : null);
     })), slot);
   } else box.append(muted('No pre-approvals recorded.'));
   const insurance = insuranceOf(patient);
@@ -162,11 +166,13 @@ export function preapprovalCard(ctx, patient) {
 
 // ---- corrections to the bill ----
 
-// The buttons of one line not yet invoiced.
+// The buttons of one line not yet invoiced. `line.label` names it apart from the bill's other lines; the part of a
+// voided line that is still to be invoiced has none (its void row has Undo void).
 export function lineActions(ctx, box, patient, line) {
   const { db, actor } = ctx;
-  const name = `${line.name} ${fmtDateTime(line.date)}`;
+  const name = line.label;
   const out = [];
+  if (line.underVoid) return out;
   if (line.voided) {
     out.push(act(ctx, box, 'Undo void', `Undo void ${name}`, () => undoVoid(db, actor, patient.id, line.key)));
   } else {
@@ -225,7 +231,6 @@ function preview(draft) {
     box.append(el('ul', {}, ...corrections.map(l => el('li', { text: `${l.name} × ${l.qty}: ${formatEGP(l.amount)}` }))));
   }
   for (const node of [adjustmentList(draft.adjustments), ...totals(draft),
-    ...draft.warnings.map(text => el('p', { cls: 'notice', text })),
     ...draft.blockers.map(text => el('p', { cls: 'warn', text }))]) if (node) box.append(node);
   return box;
 }
@@ -239,8 +244,6 @@ export function billActions(ctx, box, patient) {
   const slot = el('div', {});
   const issue = button('Issue invoice', () => {
     if (!mayRedraw()) return;
-    const { warnings } = draftInvoice(db, patient.id);
-    if (warnings.length && !window.confirm(`${warnings.join('\n')}\nIssue the invoice anyway?`)) return;
     runAction(ctx, box, () => issueInvoice(db, actor, patient.id));
     box.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
   });
@@ -281,15 +284,17 @@ function paymentTable(ctx, box, invoice, payments) {
         ? act(ctx, box, 'Reverse', `Reverse ${p.receiptNo}`, () => reversePayment(db, actor, p.id)) : null))));
 }
 
+// The insurance as it was when the invoice was issued.
+const frozenInsurance = ins => (ins.type === 'insured'
+  ? `${ins.insurerName} · Policy ${ins.policyNo} · Cover ${ins.coverPct}% · ${limitText(ins.cap)}` : 'Self-pay');
+
 function invoiceCard(ctx, invoice, latest) {
   const { db, actor } = ctx;
   const [status, cls] = INVOICE_STATUS[invoice.status];
   const box = el('article', { cls: 'card invoice', attrs: { 'data-invoice': invoice.number } },
     el('h3', {}, invoice.number, ' ', el('span', { cls: `chip ${cls}`, text: status })),
     muted(`Issued ${fmtDate(invoice.issuedAt)} by ${invoice.issuedBy.name}`),
-    muted(invoice.insurance.type === 'insured'
-      ? `${invoice.insurance.insurerName} · Policy ${invoice.insurance.policyNo} · Cover ${invoice.insurance.coverPct}%`
-      : 'Self-pay'),
+    muted(frozenInsurance(invoice.insurance)),
     table(['Date', 'Item', 'Qty', 'Unit price', 'Amount', 'Insurer part'], invoice.lines.map(l => el('tr', {},
       cell('Date', fmtDate(l.date)), cell('Item', l.name), cell('Qty', String(l.qty)),
       cell('Unit price', formatEGP(l.unitPrice)), cell('Amount', formatEGP(l.amount)),
@@ -310,10 +315,13 @@ function invoiceCard(ctx, invoice, latest) {
     box.append(...opener('Record payment', close => paymentForm(ctx, invoice, close), `Record payment ${invoice.number}`));
   }
   if (latest && can(actor.role, 'invoice')) {
-    box.append(el('div', { cls: 'toolbar' }, ...reasoned(ctx, box, {
-      reasons: CANCEL_REASONS, selectLabel: `Cancel reason: ${invoice.number}`, text: 'Cancel invoice',
-      label: `Cancel invoice ${invoice.number}`, run: reason => cancelInvoice(db, actor, invoice.id, reason),
-    })));
+    if (payments.some(p => !p.reversed)) box.append(muted('Has payments — cannot be cancelled'));
+    else {
+      box.append(el('div', { cls: 'toolbar' }, ...reasoned(ctx, box, {
+        reasons: CANCEL_REASONS, selectLabel: `Cancel reason: ${invoice.number}`, text: 'Cancel invoice',
+        label: `Cancel invoice ${invoice.number}`, run: reason => cancelInvoice(db, actor, invoice.id, reason),
+      })));
+    }
   }
   return box;
 }

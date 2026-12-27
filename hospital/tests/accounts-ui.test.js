@@ -50,6 +50,8 @@ const totals = page => page.find(n => n.getAttribute('data-testid') === 'bucket-
 test('one row per unpaid share, linking to the Charges tab, with bucket totals', () => {
   const { view, insured } = setup();
   const page = view();
+  assert.deepEqual(byTag(byTag(page, 'thead')[0], 'th').map(h => h.textContent),
+    ['Invoice', 'Patient', 'Payer', 'Issued', 'Owed', 'Invoice age']);
   assert.deepEqual(rows(page).map(cells), [
     ['INV-2026-0001', 'Insured Person', 'Patient', '2026-10-03', 'EGP 2,400', '31–60 days'],
     ['INV-2026-0001', 'Insured Person', 'Nile Health Assurance', '2026-10-03', 'EGP 9,600', '31–60 days'],

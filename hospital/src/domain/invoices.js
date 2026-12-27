@@ -54,7 +54,7 @@ export function draftInvoice(db, patientId) {
   const patient = getPatient(db, patientId);
   const invoices = standing(db, patientId);
   const running = billable(db, patientId).lines;
-  const pending = running.filter(l => !l.voided && l.pendingQty > 0);
+  const pending = running.filter(l => l.pendingQty > 0);
   const unpriced = pending.filter(l => !l.priced).length;
   const runningKeys = new Set(running.map(l => l.key));
   const invoicedQty = new Map();
@@ -69,20 +69,24 @@ export function draftInvoice(db, patientId) {
   const labels = new Map(scopesFor(db, patientId).map(s => [s.scope, s.label]));
   const preapprovals = preapprovalsFor(db, patientId).map(p => ({ ...p, label: labels.get(p.scope) ?? p.scope }));
   const result = split(lines, insurance, preapprovals, invoices);
+  // An undecided answer would settle as nothing, and once invoiced a pre-approval's answer is locked.
   const awaiting = insurance.type === 'insured'
-    ? preapprovals.filter(p => p.applies && p.status === 'requested' && lines.some(l => inScope(l, p.scope))).length
-    : 0;
-  const warnings = awaiting
-    ? [`${awaiting} ${plural(awaiting, 'pre-approval', 'pre-approvals')} still awaiting the insurer`] : [];
+    && preapprovals.some(p => p.applies && p.status === 'requested' && lines.some(l => inScope(l, p.scope)));
+  // Without refunds a share once paid cannot be given back, so a fall is undone by cancelling, after the payments.
+  const latest = invoices.at(-1);
+  const paid = latest && db.state.payments.some(p => p.invoiceId === latest.id && !p.reversed);
   const blockers = [
+    ...(awaiting ? ['Pre-approval awaiting the insurer — record the answer first'] : []),
     ...(unpriced ? [plural(unpriced, '1 line is not priced — price it or void it',
       `${unpriced} lines are not priced — price them or void them`)] : []),
     ...(lines.length ? [] : ['Nothing to invoice']),
-    ...(result.total < 0 ? [`Charges fell after ${invoices.at(-1).number} — cancel it and re-issue`]
+    ...(result.total < 0 ? [paid ? `Charges fell after ${latest.number}, which has payments — reverse them first`
+      : `Charges fell after ${latest.number} — cancel it and re-issue`]
       : Math.min(result.insurerShare, result.patientShare) < 0
-        ? [`A share would be negative — cancel ${invoices.at(-1).number} and re-issue`] : []),
+        ? [paid ? `A share would be negative — ${latest.number} has payments; reverse them first`
+          : `A share would be negative — cancel ${latest.number} and re-issue`] : []),
   ];
-  return { ...result, insurance, warnings, blockers };
+  return { ...result, insurance, blockers };
 }
 
 const yearOf = date => String(date.getFullYear());
@@ -103,7 +107,9 @@ export function issueInvoice(db, actor, patientId) {
     const id = db.id('inv');
     st.invoices.push({
       id, number, patientId, issuedAt: now.toISOString(), issuedBy: loggedBy(actor), lines, adjustments, insurance,
-      total, insurerShare, patientShare, scopeParts, scopeInsurer, insurerBeforeCap, status: 'issued', cancelled: null,
+      total, insurerShare, patientShare, scopeParts, scopeInsurer, insurerBeforeCap,
+      // An invoice of 0 (corrections that net out) has nothing to pay.
+      status: insurerShare === 0 && patientShare === 0 ? 'paid' : 'issued', cancelled: null,
     });
     return id;
   });

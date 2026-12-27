@@ -6,6 +6,8 @@ import { setInsurance, requestPreapproval, answerPreapproval } from '../src/doma
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { logSupply, reverseSupplyUse } from '../src/domain/supplies.js';
 import { setPrice } from '../src/domain/prices.js';
+import { recordPayment, reversePayment } from '../src/domain/payments.js';
+import { accounts } from '../src/domain/accounts.js';
 import { STARTING_PRICES } from '../src/data/prices.js';
 import { SUPPLIES, STORES } from '../src/data/supplies.js';
 import { makeDb, DOC, NURSE, ADMIN } from './helpers.js';
@@ -53,7 +55,7 @@ test('a draft holds every priced line not yet invoiced, with the split', () => {
     insurerPart: 9600, caseId: null, stayFrom: iso(20, 8),
   }]);
   assert.deepEqual([d.total, d.insurerShare, d.patientShare], [12000, 9600, 2400]);
-  assert.deepEqual([d.adjustments, d.warnings, d.blockers], [[], [], []]);
+  assert.deepEqual([d.adjustments, d.blockers], [[], []]);
   assert.deepEqual(d.insurance, { ...INSURED, insurerName: 'Nile Health Assurance' });
   assert.deepEqual(s.db.state.invoices, []);
 });
@@ -191,12 +193,16 @@ test('a voided line is left out; with nothing left there is nothing to invoice',
   assert.throws(() => issue(s), { message: 'Nothing to invoice' });
 });
 
-test('a pre-approval\'s limit holds across invoices, and an undecided one warns', () => {
+const AWAITING = 'Pre-approval awaiting the insurer — record the answer first';
+
+test('a pre-approval\'s limit holds across invoices, and an undecided one blocks issuing', () => {
   const s = insured({ coverPct: 100 });
   const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 20000 });
   const d = draftInvoice(s.db, s.pid);
-  assert.deepEqual(d.warnings, ['1 pre-approval still awaiting the insurer']);
+  assert.deepEqual(d.blockers, [AWAITING]);
   assert.deepEqual(d.adjustments, [{ label: `Above pre-approved amount — ICU stay from 2026-12-20`, amount: 12000 }]);
+  assert.throws(() => issue(s), { message: AWAITING });
+  assert.deepEqual(s.db.state.invoices, []);
   answerPreapproval(s.db, FIN, pa.id, { status: 'partial', approved: 15000, ref: 'REF-001' });
   const first = byId(s, issue(s));
   assert.deepEqual([first.insurerShare, first.adjustments, first.scopeParts, first.scopeInsurer],
@@ -205,7 +211,18 @@ test('a pre-approval\'s limit holds across invoices, and an undecided one warns'
   const second = byId(s, issue(s));
   assert.deepEqual(second.adjustments, [{ label: 'Above pre-approved amount — ICU stay from 2026-12-20', amount: 9000 }]);
   assert.deepEqual([second.insurerShare, second.patientShare, second.scopeInsurer], [3000, 9000, { [ICU_SCOPE]: 3000 }]);
-  assert.deepEqual(second.warnings, undefined);
+});
+
+test('an undecided pre-approval blocks only while its scope has lines on the draft and it applies', () => {
+  const s = insured();
+  requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 20000 });
+  voidLine(s.db, FIN, s.pid, BED, 'Duplicate');
+  manual(s);
+  assert.deepEqual(draftInvoice(s.db, s.pid).blockers, []);
+  const other = insured();
+  requestPreapproval(other.db, FIN, other.pid, { scope: ICU_SCOPE, requested: 20000 });
+  setInsurance(other.db, FIN, other.pid, { ...INSURED, insurerId: 'ins-delta' });
+  assert.deepEqual(draftInvoice(other.db, other.pid).blockers, []);
 });
 
 test('the policy cap holds across invoices; a cancelled invoice no longer counts', () => {
@@ -341,31 +358,77 @@ test('an invoice whose insurer or patient share would be negative is refused', (
   assert.equal(b.db.state.invoices.length, 1);
 });
 
-test('a pre-approval answered after an invoice that would make a share negative is refused', () => {
-  const share = 'A share would be negative — cancel INV-2026-0001 and re-issue';
-  // Undecided at the first invoice (the insurer gave nothing for the stay), approved for 9,000 afterwards: the
-  // next invoice would give the insurer more than its total.
-  const late = insured();
-  const asked = requestPreapproval(late.db, FIN, late.pid, { scope: ICU_SCOPE, requested: 9000 });
-  assert.equal(byId(late, issue(late)).insurerShare, 0);
-  answerPreapproval(late.db, FIN, asked.id, { status: 'approved', ref: 'REF-001' });
-  late.setNow(local(23, 9));
-  const d = draftInvoice(late.db, late.pid);
-  assert.deepEqual([d.total, d.insurerShare, d.patientShare], [6000, 9000, -3000]);
-  assert.deepEqual(d.blockers, [share]);
-  assert.throws(() => issue(late), { message: share });
-  // Approved for 20,000 at the first invoice, cut to 5,000 afterwards: the insurer would give back.
-  const cut = insured();
-  const pa = requestPreapproval(cut.db, FIN, cut.pid, { scope: ICU_SCOPE, requested: 20000 });
-  answerPreapproval(cut.db, FIN, pa.id, { status: 'approved', ref: 'REF-001' });
-  assert.equal(byId(cut, issue(cut)).insurerShare, 9600);
-  answerPreapproval(cut.db, FIN, pa.id, { status: 'partial', approved: 5000, ref: 'REF-002' });
-  cut.setNow(local(23, 9));
-  const c = draftInvoice(cut.db, cut.pid);
-  assert.deepEqual([c.total, c.insurerShare, c.patientShare], [6000, -4600, 10600]);
-  assert.deepEqual(c.blockers, [share]);
-  assert.throws(() => issue(cut), { message: share });
-  assert.equal(cut.db.state.invoices.length, 1);
+test('once an invoice applies a pre-approval its answer is locked until that invoice is cancelled', () => {
+  const s = insured();
+  const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 20000 });
+  answerPreapproval(s.db, FIN, pa.id, { status: 'approved', ref: 'REF-001' });
+  const first = issue(s);
+  s.setNow(local(23, 9));
+  const second = issue(s);
+  const settled = { message: 'Pre-approval is settled on INV-2026-0002' };
+  const before = s.db.state.audit.length;
+  for (const answer of [{ status: 'partial', approved: 5000, ref: 'REF-002' }, { status: 'declined' },
+    { status: 'approved', ref: 'REF-001' }]) {
+    assert.throws(() => answerPreapproval(s.db, FIN, pa.id, answer), settled);
+  }
+  assert.equal(s.db.state.audit.length, before);
+  cancel(s, second);
+  assert.throws(() => answerPreapproval(s.db, FIN, pa.id, { status: 'declined' }),
+    { message: 'Pre-approval is settled on INV-2026-0001' });
+  cancel(s, first);
+  assert.equal(answerPreapproval(s.db, FIN, pa.id, { status: 'partial', approved: 5000, ref: 'REF-002' }).approved, 5000);
+  assert.deepEqual([draftInvoice(s.db, s.pid).insurerShare, draftInvoice(s.db, s.pid).blockers], [5000, []]);
+});
+
+test('an invoice without lines of the scope does not lock its pre-approval', () => {
+  const s = insured();
+  const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 20000 });
+  voidLine(s.db, FIN, s.pid, BED, 'Duplicate');
+  manual(s);
+  issue(s);
+  assert.equal(answerPreapproval(s.db, FIN, pa.id, { status: 'declined' }).status, 'declined');
+  assert.equal(answerPreapproval(s.db, FIN, pa.id, { status: 'approved', ref: 'REF-001' }).status, 'approved');
+});
+
+test('with payments on the latest invoice, a fall names the payments as what to undo', () => {
+  const s = insured();
+  const use = useSupply(s);
+  const first = issue(s);
+  const pay = recordPayment(s.db, FIN, first, { payer: 'patient', method: 'Cash', amount: 100 });
+  reverseSupplyUse(s.db, NURSE, use);
+  const fell = 'Charges fell after INV-2026-0001, which has payments — reverse them first';
+  assert.deepEqual(draftInvoice(s.db, s.pid).blockers, [fell]);
+  assert.throws(() => issue(s), { message: fell });
+  reversePayment(s.db, FIN, pay);
+  assert.deepEqual(draftInvoice(s.db, s.pid).blockers, ['Charges fell after INV-2026-0001 — cancel it and re-issue']);
+
+  // A declined ICU stay gives the insurer nothing for its new day, while a fall outside it takes the insurer below 0.
+  const a = insured();
+  const pa = requestPreapproval(a.db, FIN, a.pid, { scope: ICU_SCOPE, requested: 9000 });
+  answerPreapproval(a.db, FIN, pa.id, { status: 'declined', ref: '' });
+  const used = useSupply(a);
+  const inv = issue(a);
+  recordPayment(a.db, FIN, inv, { payer: 'patient', method: 'Cash', amount: 100 });
+  reverseSupplyUse(a.db, NURSE, used);
+  a.setNow(local(23, 9));
+  const share = 'A share would be negative — INV-2026-0001 has payments; reverse them first';
+  assert.deepEqual(draftInvoice(a.db, a.pid).blockers, [share]);
+  assert.throws(() => issue(a), { message: share });
+});
+
+test('an invoice whose total is 0 is issued as paid and owes nothing', () => {
+  const s = insured();
+  const use = useSupply(s);
+  issue(s);
+  reverseSupplyUse(s.db, NURSE, use);
+  manual(s, 'sup:dressing_pack', 2);
+  const d = draftInvoice(s.db, s.pid);
+  assert.deepEqual([d.total, d.insurerShare, d.patientShare, d.blockers], [0, 0, 0, []]);
+  const zero = byId(s, issue(s));
+  assert.equal(zero.status, 'paid');
+  assert.deepEqual(accounts(s.db).rows.filter(r => r.invoiceId === zero.id), []);
+  cancel(s, zero.id, 'Charges corrected');
+  assert.equal(byId(s, zero.id).status, 'cancelled');
 });
 
 test('a scope invoiced before its pre-approval was recorded is limited only from then on', () => {
@@ -377,4 +440,7 @@ test('a scope invoiced before its pre-approval was recorded is limited only from
   const d = draftInvoice(s.db, s.pid);
   assert.deepEqual(d.adjustments, [{ label: 'Above pre-approved amount — ICU stay from 2026-12-20', amount: 2000 }]);
   assert.deepEqual([d.insurerShare, d.patientShare, d.blockers], [4000, 2000, []]);
+  issue(s);
+  assert.throws(() => answerPreapproval(s.db, FIN, pa.id, { status: 'declined' }),
+    { message: 'Pre-approval is settled on INV-2026-0002' });
 });
