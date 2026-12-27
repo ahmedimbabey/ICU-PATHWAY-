@@ -18,6 +18,8 @@ import { renderProcedures, procedureChips } from './procedures.js';
 import { renderSurgery, surgeryChips } from './surgery.js';
 import { histologyChips } from './histology.js';
 import { renderSupplies } from './supplies.js';
+import { renderCharges } from './charges.js';
+import { can } from '../roles.js';
 import { renderDoctorNotes, renderNursingNotes } from './chart-notes.js';
 import { renderVitals, renderLabs, renderRadiology, renderConsults, VITAL_LABELS } from './chart-clinical.js';
 
@@ -35,6 +37,7 @@ export const TABS = {
   procedures: { label: 'Procedures', render: renderProcedures },
   surgery: { label: 'Surgery', render: renderSurgery },
   supplies: { label: 'Supplies & equipment', render: renderSupplies },
+  charges: { label: 'Charges', render: renderCharges, shown: (db, p, actor) => can(actor.role, 'viewCharges') },
   bundles: { label: 'Bundles', render: renderBundles },
   timeline: { label: 'Timeline', render: renderTimeline },
 };
@@ -58,7 +61,7 @@ export function chartView(ctx, root, { id, tab, day }) {
   root.append(header(ctx, patient), actions);
   const nav = el('nav', { cls: 'tabs', attrs: { 'aria-label': 'Patient chart sections' } });
   for (const [k, t] of Object.entries(TABS)) {
-    if (t.shown && !t.shown(db, patient)) continue;
+    if (t.shown && !t.shown(db, patient, ctx.actor)) continue;
     nav.append(el('a', { cls: 'tab', text: t.label, attrs: { href: `#/patient/${encodeURIComponent(id)}/${k}`, ...(k === key ? { 'aria-current': 'page' } : {}) } }));
   }
   const body = el('section', { cls: 'tab-body', attrs: { 'aria-label': TABS[key].label } });

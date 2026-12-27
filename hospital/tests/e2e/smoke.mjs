@@ -2332,6 +2332,24 @@ export const STEPS = [
     await page.evaluate(() => window.__hospital.db.reset());
     await signOut(page);
   }],
+  ['admin sees a seeded patient’s charges; a nurse has no Charges tab', async ({ page }) => {
+    const id = await idByName(page, 'Orin Vexley');
+    await signInAs(page, 'A9001');
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await page.click('nav.tabs a:text-is("Charges")');
+    for (const group of ['Bed', 'Lab', 'Equipment', 'Supplies']) await page.locator(`.tab-body h2:text-is("${group}")`).waitFor();
+    const total = await page.locator('[data-testid="grand-total"]').innerText();
+    check(/^Total: EGP [1-9][\d,]*$/.test(total), `grand total: ${total}`);
+    check((await page.locator('.tab-body').innerText()).includes('Running estimate — not an invoice'), 'no estimate note');
+    await noStrayValues(page, 'charges tab');
+    await noSidewaysScroll(page, 'charges tab');
+    await signOut(page);
+    await signInAs(page, 'N2001');
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await page.locator('nav.tabs').waitFor();
+    check(await page.locator('nav.tabs a:text-is("Charges")').count() === 0, 'nurse is offered Charges');
+    await signOut(page);
+  }],
 ];
 
 async function main() {

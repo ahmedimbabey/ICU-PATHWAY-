@@ -38,9 +38,12 @@ function opener(text, form) {
   return [el('div', { cls: 'toolbar' }, button(text, () => slot.replaceChildren(form(close)))), slot];
 }
 
-// A button that acts at once; a refusal shows in `box`.
-export const act = (ctx, box, text, label, run) =>
-  button(text, () => { if (mayRedraw()) runAction(ctx, box, run); }, label);
+// A button that acts at once; a refusal shows in `box`, scrolled into view.
+export const act = (ctx, box, text, label, run) => button(text, () => {
+  if (!mayRedraw()) return;
+  runAction(ctx, box, run);
+  box.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
+}, label);
 
 // ---- logging and lists, shared by the chart tab and the case block ----
 
@@ -87,8 +90,10 @@ function assignForm(ctx, patient, close) {
   const { db, actor } = ctx;
   const type = selectOf([...NONE, ...Object.entries(EQUIPMENT_TYPES).map(([id, t]) => [id, t.label])]);
   const item = selectOf(NONE);
-  type.addEventListener('change', () => item.replaceChildren(
-    ...(type.value ? freeItems(db, type.value).map(i => [i.id, i.id]) : NONE).map(option)));
+  type.addEventListener('change', () => {
+    const free = type.value ? freeItems(db, type.value).map(i => [i.id, i.id]) : NONE;
+    item.replaceChildren(...(free.length ? free : [['', 'None free']]).map(option));
+  });
   const { form, row, actions } = actionForm(ctx, {
     title: 'Assign equipment', submit: 'Assign', close,
     save: () => assignEquipment(db, actor, patient.id, chosen(item)),

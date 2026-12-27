@@ -7,7 +7,7 @@ import { startOfMinute } from '../time.js';
 
 const HOUR = 3_600_000;
 const ms = t => new Date(t).getTime();
-const stoppedAt = o => o.discontinuedAt ?? o.cancelledAt ?? null;
+export const stoppedAt = o => o.discontinuedAt ?? o.cancelledAt ?? null;
 // Rate changes take effect at minute precision.
 const effective = r => startOfMinute(r.at).getTime();
 

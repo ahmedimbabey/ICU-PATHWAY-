@@ -38,6 +38,8 @@ import {
 import { STARTING_PRICES } from './data/prices.js';
 import { SUPPLIES, STORES } from './data/supplies.js';
 import { equipmentItems } from './data/equipment.js';
+import { logSupply, reverseSupplyUse } from './domain/supplies.js';
+import { assignEquipment } from './domain/equipment.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -258,6 +260,7 @@ const SEED_PROCEDURES = {
 // Today's times are minutes before now, so at night some of today's steps fall on the evening before; with
 // `yesterday` they are minutes after 09:00 yesterday. day: the list's date in days from today. list: index of
 // the theatre. consents: [slot, at]. preop = when the checklist is done. signIn, timeOut, signOut = WHO phases.
+// items: supplies logged on the case, [minutes before now, item, quantity].
 // note.times = into theatre, anaesthesia start, knife to skin, closure, out of theatre. recovery: aldrete =
 // [when, points of each item], discharge = [when, destination].
 // specimens: each logged and confirmed as labelled at `at` (frozen = a frozen section), received = [when, problem].
@@ -265,6 +268,7 @@ const SEED_PROCEDURES = {
 const SEED_CASES = [
   { name: 'Nadia Fenton', op: 'lap_appendix', book: 600, list: 0, urgency: 'Urgent', indication: 'Acute appendicitis',
     consents: [['surgical', 590], ['anaesthesia', 580]], preop: 550, signIn: 520, timeOut: 505, signOut: 445,
+    items: [[500, 'drape_pack', 1], [498, 'gown', 3], [450, 'suture_absorbable', 2]],
     specimens: [{ at: 470, site: 'Appendix', description: 'Appendix', received: [430] }],
     histology: { at: 250, reviewed: 230, macro: 'Appendix 7 cm with a dull, congested serosa.', micro: 'Transmural acute inflammation. No tumour.',
       diagnosis: 'Acute appendicitis' },
@@ -287,6 +291,7 @@ const SEED_CASES = [
     anaesthesia: 'Regional block', cancel: [120, CANCEL_REASONS.indexOf('Theatre time ran out')] },
   { name: 'Rosalind Heskett', op: 'laparotomy', book: 270, list: 0, urgency: 'Emergency', indication: 'Peritonitis with septic shock',
     emergency: 265, skip: 260, signIn: 250, timeOut: 235, signOut: 145,
+    items: [[240, 'drape_pack', 1], [230, 'urinary_catheter', 1], [155, 'suture_non_absorbable', 3]],
     specimens: [{ at: 180, site: 'Bowel', description: 'Segment of small bowel', received: [120] }],
     histology: { at: 40, urgent: true, macro: 'Dusky small bowel, 40 cm, with a 2 cm nodule in the wall.',
       micro: 'Transmural ischaemic necrosis. The nodule is a neuroendocrine tumour reaching one margin.',
@@ -332,6 +337,21 @@ const ARRIVALS = [
 // Items short of the minimum in the sample stores, so that there are low-stock warnings to see.
 const SEED_LOW = { icu: { central_line_kit: 3, et_tube: 6 }, ward: { dressing_pack: 8 }, er: { iv_cannula: 7 }, theatre: { drape_pack: 4 } };
 const SEED_STOCK_MIN = 10;
+
+// Sample supply use on the units, [item, quantity, minutes before now, minutes before now it was reversed], and
+// equipment in use, [item, minutes before now it was assigned]. All times fall within the patient's stay there.
+const SEED_SUPPLIES = {
+  'Orin Vexley': [['iv_cannula', 2, 900], ['syringe_10ml', 6, 320], ['gloves', 4, 140], ['central_line_kit', 1, 75, 65]],
+  'Tobias Ancrum': [['gloves', 6, 400], ['swabs_pack', 2, 200]],
+  'Hollis Brandt': [['iv_cannula', 1, 700], ['syringe_10ml', 3, 260]],
+  'Juniper Cask': [['dressing_pack', 1, 180], ['giving_set', 1, 90]],
+};
+const SEED_EQUIPMENT = {
+  'Orin Vexley': [['VENT-01', 3700], ['MONITOR-01', 3700], ['PUMP-01', 3650], ['SCD-01', 3600]],
+  'Tobias Ancrum': [['VENT-02', 2100], ['MONITOR-02', 2100], ['PUMP-02', 2050]],
+  'Maribel Tashe': [['MONITOR-03', 3000]],
+  'Lysandra Pell': [['MONITOR-04', 1500], ['PUMP-03', 1450]],
+};
 
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const round1 = x => Math.round(x * 10) / 10;
@@ -539,6 +559,9 @@ export function buildSeed(now) {
     for (const phase of ['timeOut', 'signOut']) {
       step(spec[phase], () => WHO_CHECKLIST[phase].forEach(item => tickWho(db, THEATRE_NURSE, booked.id, phase, item.id)));
     }
+    for (const [m, itemId, qty] of spec.items ?? []) {
+      step(m, () => logSupply(db, THEATRE_NURSE, patient().id, { itemId, qty, caseId: booked.id }));
+    }
     const source = () => ({ kind: 'case', id: booked.id });
     const logged = () => db.state.specimens.filter(s => db.state.histology.some(r => r.source.id === booked.id && r.id === s.requestId));
     for (const sample of spec.specimens ?? []) {
@@ -669,6 +692,14 @@ export function buildSeed(now) {
     if (s.icu) scheduleIcuChart(s, id, chartFrom, sched);
     if (ward) scheduleWard(ward, id);
     scheduleProcedures(s.name, id, admitted);
+    for (const [itemId, qty, ago, reversed] of SEED_SUPPLIES[s.name] ?? []) {
+      const use = { id: null };
+      at(nowMs - ago * MIN, () => { use.id = logSupply(db, NURSE, id.value, { itemId, qty }); });
+      if (reversed != null) at(nowMs - reversed * MIN, () => reverseSupplyUse(db, NURSE, use.id));
+    }
+    for (const [itemId, ago] of SEED_EQUIPMENT[s.name] ?? []) {
+      at(nowMs - ago * MIN, () => assignEquipment(db, NURSE, id.value, itemId));
+    }
     // A long stay: the admission one-off bundles were done on arrival.
     if (s.longStay) {
       at(admitted + 2 * H, () => {

@@ -23,6 +23,7 @@ import { procedureStatus, procedureAlerts, proceduresFor } from '../src/domain/p
 import { consentState, cleanSignature } from '../src/domain/consent.js';
 import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
 import { caseFlags } from '../src/domain/surgery-note.js';
+import { chargesFor } from '../src/domain/charges.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
@@ -400,5 +401,40 @@ test('seed theatre data is clinically consistent', () => {
     const [c] = casesFor(db, nadia.id);
     const before = nadia.sets.filter(v => (v.at ?? v.recordedAt) < c.note.times.intoTheatre);
     assert.ok(before.length && before.every(v => v.pain >= 5), 'pain before appendicectomy');
+  }
+});
+
+test('seed: supply use, equipment in use and bills, whatever the clock', () => {
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const db = dbAt(now);
+    const { supplyUses, equipment, cases, patients } = db.state;
+    const unitOf = id => currentStay(patients.find(p => p.id === id)).unit;
+    const live = supplyUses.filter(u => !u.reversed);
+    for (const unit of ['icu', 'ward']) assert.ok(live.some(u => u.caseId === null && u.store === unit), unit);
+    assert.ok(live.every(u => u.caseId !== null || u.store === unitOf(u.patientId)));
+    const onCases = new Set(live.filter(u => u.caseId !== null).map(u => u.caseId));
+    assert.equal(onCases.size, 2);
+    for (const id of onCases) {
+      const c = cases.find(x => x.id === id);
+      for (const u of live.filter(x => x.caseId === id)) {
+        assert.equal(u.store, 'theatre');
+        assert.ok(u.at >= c.who.signIn.completeAt && u.at <= c.who.signOut.completeAt);
+      }
+    }
+    assert.equal(supplyUses.filter(u => u.reversed).length, 1);
+
+    const holders = type => equipment.filter(e => e.type === type)
+      .flatMap(e => e.assignments.filter(a => a.to === null).map(a => a.patientId));
+    const icu = listUnit(db, 'icu');
+    const ventilated = icu.filter(p => icuSummary(db, p.id, now).devices.some(d => d.type === 'intubated'));
+    assert.deepEqual(holders('vent').sort(), ventilated.map(p => p.id).sort());
+    assert.deepEqual(holders('pump').sort(), icu.filter(p => infusionsFor(db, p.id, now).length).map(p => p.id).sort());
+
+    for (const p of ventilated) {
+      const bill = chargesFor(db, p.id);
+      for (const id of ['bed', 'lab', 'equipment']) assert.ok(bill.groups.find(g => g.id === id)?.total > 0, `${p.name} ${id}`);
+      assert.ok(Number.isFinite(bill.total));
+    }
+    for (const p of patients) assert.ok(chargesFor(db, p.id).lines.every(l => l.priced), p.name);
   }
 });

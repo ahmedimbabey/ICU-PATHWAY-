@@ -1,6 +1,6 @@
 # Hospital record prototype
 
-A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, histopathology specimens and reports, department order queues, and per-unit care bundles with compliance reporting.
+A browser-only, clickable prototype that follows sample patients from admission to discharge across the ER, Medical Ward and ICU: doctor and nursing notes, vitals, labs, radiology, consultations, pharmacy (with verification before the MAR), bedside procedures with signed consent, operating theatre lists and records, histopathology specimens and reports, supplies with store stock, equipment tracking and a running bill in Egyptian pounds, department order queues, and per-unit care bundles with compliance reporting.
 
 > **Prototype — sample data only, not for clinical use.** This text is shown on every screen. All patients and staff are fictional.
 
@@ -48,7 +48,7 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Lab | Lab queue: enter results; Histopathology queue: receive specimens |
 | Radiology | Radiology queue: write reports |
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
-| Admin | Admit and transfer patients; view the audit log; manage staff accounts |
+| Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges |
 | Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note |
 | Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
 | Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge) |
@@ -184,6 +184,28 @@ Tissue sent to the laboratory, from an operation or from a bedside procedure. Ea
 **Sample data.** A reviewed appendix, a gallbladder waiting for its report, a skin lesion just sent, a frozen section from the operation in progress, an urgent unexpected finding waiting for review and a specimen received leaking.
 
 The specimen sites, containers, frozen results, receipt problems and the 20 minutes are placeholders in `src/data/histology.js`.
+
+## Supplies and equipment
+
+The **Supplies & equipment** tab of a chart lists what has been used on the patient and the equipment assigned to them.
+
+**Supplies.** Nurses, theatre nurses and doctors use **Log item** (quantity 1 to 50). It is taken from the store of the area the patient is in: ICU, Ward or ER store. On a theatre case the **Items used** block takes it from the Theatre store; a theatre nurse or surgeon logs there from sign in until sign out. A store never goes below zero: using more than it holds is refused until the admin restocks.
+
+**Stock page** (nurses, theatre nurses, admin): every item in every store, with **Low** below the minimum (10). The admin has **Restock**.
+
+**Equipment.** Nurses and doctors assign a numbered item (ventilator, infusion pump, monitor, BiPAP machine, compression device) from the chart and **Return** it from the chart or the **Equipment** page. One item is with one patient at a time. Discharge returns everything the patient has. The **Equipment** page (nurses, doctors, admin) shows each item, free or with whom, and for how many days; the admin can only look.
+
+**Logged in error.** Whoever logged a supply use or assigned an item can **Reverse** it within 2 hours. The record stays, marked **Reversed**, a reversed use goes back into stock, and neither is billed.
+
+## Charges
+
+Prices are in Egyptian pounds (`EGP 1,234`, whole pounds). They are invented sample prices. The admin edits them on the **Prices** page.
+
+The **Charges** tab of a chart (admin only) is a running bill worked out from the chart each time it is opened; nothing is entered twice. It covers bed days (one per midnight on the ICU or Ward, at least one per stay) and ER visits, resulted labs, reported imaging, answered consults, given doses and days of continuous infusion, procedures done, signed-out operations with theatre time, anaesthesia and recovery, histology, supplies and started days of equipment. It is a **running estimate, not an invoice**: it follows the current price list, so changing a price changes bills already on screen. A line with no price reads **Not priced** and adds nothing.
+
+Invoices, insurance, pre-approval, payments and a finance login come in part 2.
+
+The supply items and stores are in `src/data/supplies.js`, the equipment types and counts in `src/data/equipment.js` and the starting prices in `src/data/prices.js`.
 
 ## Shift handover
 

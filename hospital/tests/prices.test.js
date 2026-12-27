@@ -97,7 +97,7 @@ test('setPrice refusals leave the state unchanged', () => {
   assert.equal(JSON.stringify(db.state), before);
 });
 
-test('seed: price list, stock in every store with some low, and every equipment item free', () => {
+test('seed: price list, stock in every store with some low, and every equipment item', () => {
   const state = buildSeed(new Date(2026, 11, 20, 9));
   assert.deepEqual(state.prices, STARTING_PRICES);
   assert.deepEqual(Object.keys(state.stock), Object.keys(STORES));
@@ -111,6 +111,5 @@ test('seed: price list, stock in every store with some low, and every equipment 
     }
   }
   assert.ok(low >= 2 && low <= 10, `${low} low`);
-  assert.deepEqual(state.equipment, equipmentItems().map(i => ({ ...i, assignments: [] })));
-  assert.deepEqual(state.supplyUses, []);
+  assert.deepEqual(state.equipment.map(({ id, type }) => ({ id, type })), equipmentItems());
 });

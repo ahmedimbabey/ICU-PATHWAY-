@@ -4,6 +4,7 @@ import { PRICE_GROUPS, STARTING_PRICES } from '../data/prices.js';
 import { ABANDONED_BEFORE_START } from '../data/theatre.js';
 import { dayNumber } from '../time.js';
 import { getPatient } from './patients.js';
+import { stoppedAt } from './infusions.js';
 
 const HOUR = 3_600_000;
 const HALF_HOUR = HOUR / 2;
@@ -24,6 +25,8 @@ const groupOf = code => {
 };
 const groupIndex = id => PRICE_GROUPS.findIndex(g => g.id === id);
 const started = (from, to, unit) => Math.max(1, Math.ceil((Date.parse(to) - Date.parse(from)) / unit));
+// Started 24-hour days from one time to another, at least one: how equipment is charged.
+export const startedDays = (from, to) => started(from, to, DAY);
 const charge = (code, date, sourceId, qty = 1) => ({ code, date, sourceId, qty });
 
 // One entry per unbroken time in a unit: a change of bed within it is not a new stay.
@@ -54,7 +57,7 @@ const orders = list => list.filter(o => o.status === DONE_ORDER[o.type]?.[0]).ma
 function infusionDays(order, now) {
   if (!order.details.continuous || !order.verifiedAt) return 0;
   const from = Date.parse(order.verifiedAt);
-  const stop = order.discontinuedAt ?? order.cancelledAt;
+  const stop = stoppedAt(order);
   // The stopping instant is not running time; a running infusion is running now.
   const last = stop ? Date.parse(stop) - 1 : now.getTime();
   if (stop && last < from) return 0;
@@ -93,7 +96,7 @@ const supplies = list => list.filter(u => !u.reversed).map(u => charge(`sup:${u.
 // Each started 24 hours of an assignment; an open one counts to now.
 const equipment = (items, patientId, now) => items.flatMap(item => item.assignments
   .filter(a => a.patientId === patientId && !a.reversed)
-  .map(a => charge(`eq:${item.type}`, a.from, item.id, started(a.from, a.to ?? now.toISOString(), DAY))));
+  .map(a => charge(`eq:${item.type}`, a.from, item.id, startedDays(a.from, a.to ?? now.toISOString()))));
 
 function priced(db, { code, date, sourceId, qty }) {
   const entry = db.state.prices.find(p => p.code === code);

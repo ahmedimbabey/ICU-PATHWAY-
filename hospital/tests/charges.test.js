@@ -81,6 +81,17 @@ test('a transfer bills each unit separately, and a bed move within a unit does n
   assert.equal(of(s, 'bed:icu')[0].amount, 2 * of(s, 'bed:icu')[0].unitPrice);
 });
 
+test('ICU, ward and ICU again are three stays, each counted', () => {
+  const s = setup();
+  s.setNow(local(21, 9));
+  transferPatient(s.db, DOC, s.pid, { unit: 'ward', bed: '9' });
+  s.setNow(local(23, 9));
+  transferPatient(s.db, DOC, s.pid, { unit: 'icu', bed: '2' });
+  s.setNow(local(24, 9));
+  assert.deepEqual(of(s, 'bed:icu').map(l => [l.date, l.qty]), [[iso(20, 8), 1], [iso(23, 9), 1]]);
+  assert.deepEqual(of(s, 'bed:ward').map(l => [l.date, l.qty]), [[iso(21, 9), 2]]);
+});
+
 test('each ER episode is one visit, and ER time is not a bed day', () => {
   const s = setup({ unit: 'er' });
   const visit = arrivedAt => ({ arrivedAt });
@@ -212,7 +223,7 @@ test('theatre time is at least one half hour, and an abandoned operation has no 
   tickPhase(s, c, 'signIn');
   record(s, c).note = { operationPerformed: ABANDONED_BEFORE_START };
   tickPhase(s, c, 'signOut');
-  assert.deepEqual(caseCodes(s), ['op:lap_chole', 'theatre:time', 'anaes:General'].slice(1));
+  assert.deepEqual(caseCodes(s), ['theatre:time', 'anaes:General']);
   assert.deepEqual(qtys(s, 'theatre:time'), [1]);
 });
 

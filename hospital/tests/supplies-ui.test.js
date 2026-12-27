@@ -222,4 +222,41 @@ test('case items block: from sign in, logged by theatre nurse or surgeon until s
   theCase().who.signOut.completeAt = NOW.toISOString();
   assert.deepEqual(buttons(block(THEATRE_NURSE)), ['Reverse Suture (absorbable) ×1']);
   clean(block(PHARM));
+  // Once discharged the block is read-only, even before sign out.
+  theCase().who.signOut.completeAt = null;
+  dischargePatient(db, DOC, patient.id, 'Home');
+  assert.deepEqual(buttons(block(THEATRE_NURSE)), []);
+  assert.match(block(THEATRE_NURSE).textContent, /Suture \(absorbable\)/);
+});
+
+test('tab: with no free item of a type, the list says so and nothing is assigned', () => {
+  const { db, patient, tab } = setup();
+  for (const item of equipmentItems().filter(i => i.type === 'bipap')) assignEquipment(db, NURSE, patient.id, item.id);
+  const page = tab(NURSE);
+  press(page, 'Assign equipment');
+  const form = formNamed(page, 'Assign equipment');
+  const [type, item] = byTag(form, 'select');
+  type.value = 'bipap';
+  type.emit('change');
+  assert.deepEqual(byTag(item, 'option').map(o => [o.value, o.textContent]), [['', 'None free']]);
+  item.value = '';
+  form.emit('submit');
+  assert.match(form.textContent, /Choose an item/);
+});
+
+test('a refused Return or Reverse is scrolled into view', () => {
+  const { db, patient, tab } = setup();
+  assignEquipment(db, NURSE, patient.id, 'PUMP-01');
+  const page = tab(NURSE);
+  const proto = Object.getPrototypeOf(page);
+  const original = proto.scrollIntoView;
+  const scrolled = [];
+  proto.scrollIntoView = function () { scrolled.push(this.textContent); };
+  try {
+    returnEquipment(db, NURSE, 'PUMP-01'); // returned elsewhere, so the button on screen is stale
+    press(page, 'Return PUMP-01');
+  } finally {
+    proto.scrollIntoView = original;
+  }
+  assert.deepEqual(scrolled, ['PUMP-01 is not in use']);
 });
