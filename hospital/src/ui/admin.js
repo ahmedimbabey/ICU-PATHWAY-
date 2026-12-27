@@ -3,6 +3,7 @@ import { el, clear, showError, runAction, fmtDate, fmtDateTime } from './dom.js'
 import { can } from '../roles.js';
 import { UNIT_LABELS } from './board.js';
 import { BEDS, freeBeds } from './beds.js';
+import { consentForm } from './consent.js';
 import { admitPatient, transferPatient, dischargePatient, currentStay } from '../domain/patients.js';
 import { dischargePlanStatus } from '../domain/discharge-plan.js';
 import { buildDischargeSummary } from '../domain/summary.js';
@@ -84,6 +85,12 @@ export function headerActions(ctx, patient) {
   const close = () => clear(slot);
   const buttons = el('div', { cls: 'toolbar' });
   if (can(actor.role, 'transfer')) buttons.append(el('button', { cls: 'btn small', text: 'Transfer', attrs: { type: 'button' }, on: { click: () => open(transferPanel(ctx, patient, close)) } }));
+  // Temporary entry point: the Procedures tab will take this over.
+  if (can(actor.role, 'consent')) {
+    const onSaved = consent => { location.hash = `#/consent/${encodeURIComponent(consent.id)}`; };
+    buttons.append(el('button', { cls: 'btn small', text: 'Consent', attrs: { type: 'button' },
+      on: { click: () => open(consentForm(ctx, patient, { onSaved, onCancel: close })) } }));
+  }
   if (can(actor.role, 'discharge')) {
     const openDischarge = () => {
       const panel = dischargePanel(ctx, patient, close);

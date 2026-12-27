@@ -320,3 +320,9 @@ test('no withdrawal for a discharged patient', () => {
   dischargePatient(db, DOC, pid, 'Home');
   assert.throws(() => withdrawConsent(db, DOC, c.id, 'Patient withdrew'), { message: 'Patient is discharged' });
 });
+
+test('a line or arterial line cannot be consented as Bilateral', () => {
+  for (const procedureId of ['cvc', 'arterial_line']) refused(written({ procedureId, side: 'Bilateral' }), 'Choose Left or Right for this procedure');
+  const { db, pid } = setup();
+  assert.equal(signConsent(db, DOC, pid, written({ procedureId: 'chest_drain', side: 'Bilateral' })).side, 'Bilateral');
+});

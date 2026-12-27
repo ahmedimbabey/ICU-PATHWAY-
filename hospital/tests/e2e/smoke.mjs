@@ -30,6 +30,18 @@ async function signInAs(page, loginId, password = 'demo1234') {
   await page.waitForSelector('#topbar button:has-text("Sign out")');
 }
 
+// Draws a zig-zag on a signature pad with the mouse.
+async function draw(page, pad) {
+  const canvas = pad.locator('canvas');
+  await canvas.evaluate(c => c.scrollIntoView({ block: 'center' }));
+  const box = await canvas.boundingBox();
+  const at = (x, y) => [box.x + box.width * x, box.y + box.height * y];
+  await page.mouse.move(...at(0.1, 0.5));
+  await page.mouse.down();
+  for (const [x, y] of [[0.25, 0.2], [0.4, 0.8], [0.55, 0.3], [0.7, 0.7], [0.9, 0.4]]) await page.mouse.move(...at(x, y), { steps: 4 });
+  await page.mouse.up();
+}
+
 async function signOut(page) {
   await page.click('#topbar button:has-text("Sign out")');
   await page.waitForSelector('#login-id');
@@ -1135,6 +1147,93 @@ export const STEPS = [
     const text = await page.locator('main').innerText();
     for (const part of ['Obs:', 'Escalation:', 'Risk:', 'Discharge:', 'Morse 45 High', 'EDD Today']) check(text.includes(part), `handover lacks ${part}`);
     check(!/\b(null|undefined|NaN)\b/.test(text), 'bad text on the ward handover');
+  }],
+  ['doctor takes written consent with on-screen signatures', async ({ page }) => {
+    if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+    await signInAs(page, 'D1001');
+    const id = await page.evaluate(() => window.__hospital.db.state.patients.find(p => p.name === 'Juniper Cask').id);
+    await page.goto(URL_ + `#/patient/${id}/overview`);
+    await page.click('.header-actions button:text-is("Consent")');
+    const form = page.locator('form[aria-label="Take consent"]');
+    await form.getByLabel('Procedure', { exact: true }).selectOption('cvc');
+    check(!(await form.getByLabel('Side').locator('option').allInnerTexts()).includes('Bilateral'), 'Bilateral offered for a central line');
+    await form.getByLabel('Procedure', { exact: true }).selectOption('chest_drain');
+    await form.getByLabel('Side').selectOption('Right');
+    await form.getByLabel('Consent type').selectOption('Patient');
+    await form.getByLabel('Patient has capacity to consent').selectOption('yes');
+    const pad = name => form.locator(`[data-pad="${name}"]`);
+    check(!(await pad('interpreter').isVisible()) && !(await form.getByLabel('Interpreter name').isVisible()), 'unused interpreter fields shown');
+    await form.getByLabel('Consent type').selectOption('Substitute decision-maker');
+    check(!(await form.getByLabel('Patient unable to sign (has capacity)').isVisible()), 'unable to sign offered to a decision-maker');
+    await form.getByLabel('Consent type').selectOption('Patient');
+    check(await pad('doctor').innerText().then(t => t.includes('Dr. Aldous Quill')), 'doctor pad not labelled with the doctor');
+    check(await pad('consenter').locator('canvas').evaluate(c => getComputedStyle(c).touchAction) === 'none', 'touch-action is not none');
+    const box = await pad('consenter').locator('canvas').boundingBox();
+    check(box.width >= 300 && box.height >= 120, `pad too small: ${box.width} x ${box.height}`);
+    await form.locator('button:text-is("Save consent")').click();
+    check((await form.locator('p[role="alert"]').innerText()).startsWith('Signature needed'), 'unsigned save not refused');
+    for (const name of ['consenter', 'witness', 'doctor']) await draw(page, pad(name));
+    await pad('doctor').locator('button:text-is("Done")').click();
+    await pad('doctor').locator('text=Signature captured').waitFor();
+    await draw(page, pad('doctor')); // locked: nothing changes
+    await form.getByLabel('Witness name').fill('Robin Cask');
+    await form.locator('button:text-is("Save consent")').click();
+
+    const view = page.locator('[data-testid="consent"]');
+    await view.locator('svg.signature').first().waitFor();
+    check(await view.locator('svg.signature').count() === 3, `view signatures: ${await view.locator('svg.signature').count()}`);
+    const saved = await page.evaluate(() => window.__hospital.db.state.consents.at(-1));
+    check(saved.side === 'Right' && saved.witness.name === 'Robin Cask' && saved.interpreter === null, 'saved consent');
+    await view.locator('a:text-is("Print")').click();
+    await page.waitForSelector('.consent-print');
+    const print = page.locator('.consent-print');
+    check((await print.innerText()).includes('Chest drain'), 'print page lacks the procedure');
+    check(await print.locator('svg.signature path').first().getAttribute('d').then(d => d.startsWith('M')), 'no path data');
+    check(await print.locator('svg.signature').count() === 3, 'print signatures');
+    await page.emulateMedia({ media: 'print' });
+    check(!(await page.locator('#topbar').isVisible()), 'top bar shown in print');
+    check(!(await print.locator('button, a').filter({ visible: true }).count()), 'controls shown in print');
+    await page.emulateMedia({ media: null });
+
+    await page.goto(URL_ + '#/consent/nope/print');
+    await page.waitForSelector('text=Consent not found');
+    await signOut(page);
+    await page.goto(URL_ + `#/consent/${saved.id}/print`);
+    await page.waitForSelector('#login-id');
+    check(await page.locator('.consent-print').count() === 0, 'consent shown signed out');
+  }],
+  ['pad clears and unlocks; emergency consent is co-signed by a second doctor', async ({ page }) => {
+    await signInAs(page, 'D1001');
+    // No screen offers emergency consent until the Procedures tab, so the form is mounted directly.
+    const procId = await page.evaluate(async () => {
+      const { db } = window.__hospital;
+      const { planProcedure } = await import('/hospital/src/domain/procedures.js');
+      const { emergencyConsentForm } = await import('/hospital/src/ui/consent.js');
+      const actor = db.state.staff.find(s => s.id === 'doc-1');
+      const patient = db.state.patients.find(p => p.name === 'Juniper Cask');
+      const proc = planProcedure(db, actor, patient.id, { procedureId: 'intubation', urgency: 'Emergency', indication: 'Airway' });
+      document.getElementById('app').replaceChildren(emergencyConsentForm({ db, actor, rerender() {} }, proc, { onSaved() {} }));
+      return proc.id;
+    });
+    const form = page.locator('form[aria-label="Emergency consent"]');
+    await form.getByLabel('Reason', { exact: true }).selectOption('Life-threatening emergency');
+    const second = await form.getByLabel('Second doctor', { exact: true }).locator('option').allInnerTexts();
+    check(second.join('|') === '—|Dr. Juno Harrow', `second doctors: ${second}`);
+    await form.getByLabel('Second doctor', { exact: true }).selectOption('doc-2');
+    const pad = name => form.locator(`[data-pad="${name}"]`);
+    const ink = () => pad('doctor').locator('canvas').evaluate(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v));
+    await draw(page, pad('doctor'));
+    check(await ink(), 'nothing drawn');
+    await pad('doctor').locator('button:text-is("Done")').click();
+    await pad('doctor').locator('button:text-is("Clear")').click();
+    check(!(await ink()), 'Clear left ink');
+    await draw(page, pad('doctor'));
+    check(await ink(), 'pad still locked after Clear');
+    await draw(page, pad('second'));
+    await form.locator('button:text-is("Save emergency consent")').click();
+    await page.waitForFunction(i => window.__hospital.db.state.procedures.find(p => p.id === i).consentId, procId);
+    const saved = await page.evaluate(() => window.__hospital.db.state.consents.at(-1));
+    check(saved.secondDoctor.id === 'doc-2' && saved.secondDoctor.signature.paths.length === 1, 'second doctor signature');
   }],
 ];
 

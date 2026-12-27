@@ -110,11 +110,14 @@ export function signConsent(db, actor, patientId, input) {
   const unableToSign = !!input.unableToSign;
   if (unableToSign && type !== PATIENT) throw new Error('Only a patient with capacity can be recorded as unable to sign');
   const written = procedure.consent === 'written';
+  const side = sideFor(procedure, input.side);
+  // A line goes in on one side.
+  if (procedure.sides && procedure.createsEvent && side === 'Bilateral') throw new Error('Choose Left or Right for this procedure');
 
   const fields = {
     patientId,
     procedureId: procedure.id,
-    side: sideFor(procedure, input.side),
+    side,
     type,
     capacity,
     risks: textList(input.risks, 'risks'),

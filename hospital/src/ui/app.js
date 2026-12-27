@@ -15,6 +15,7 @@ import { queueView } from './queues.js';
 import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
 import { triageView } from './er.js';
+import { consentPageView, consentPrintView } from './consent.js';
 
 const ACTOR_KEY = 'hospital-prototype:session';
 const QUEUE_BY_ROLE = { pharmacist: 'pharmacy', lab: 'lab', radiology: 'radiology', consultant: 'consult' };
@@ -40,6 +41,8 @@ registerRoute('/triage', triageView);
 registerRoute('/compliance', complianceView);
 registerRoute('/audit', auditView);
 registerRoute('/staff', staffView);
+registerRoute('/consent/:id', consentPageView);
+registerRoute('/consent/:id/print', (ctx, root, { id }) => consentPrintView(ctx, root, id));
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {

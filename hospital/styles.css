@@ -142,6 +142,18 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 .handover-field p{margin:2px 0;overflow-wrap:anywhere}
 .handover-card .form{padding:12px 0 4px}
 .print-only{display:none}
+/* Signature pads and drawn signatures. The pad must not scroll the page under a finger or stylus. */
+.sigpad{display:grid;gap:4px;justify-items:start}
+.sigpad-label{font-weight:600;font-size:14px}
+.sigpad canvas{display:block;width:100%;min-width:300px;max-width:480px;aspect-ratio:5/2;touch-action:none;cursor:crosshair;background:#fff;border:2px dashed var(--line);border-radius:8px}
+.sigpad.locked canvas{cursor:default;border-style:solid;border-color:var(--ok)}
+.sigpad .toolbar{margin:0;gap:8px}
+.sigpad p{margin:0}
+.sigpad[hidden],.form label.check[hidden]{display:none}
+svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--fg);border-bottom:1px solid var(--line)}
+.consent-signature{margin:10px 0;break-inside:avoid}
+.consent-signature p{margin:2px 0}
+.consent-view{overflow-wrap:anywhere}
 /* ICU chart: a wide sheet that scrolls sideways, with the row labels fixed. */
 .icu-days h2{margin:0;flex:1 1 100%;text-transform:none;letter-spacing:0}
 .icu-scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:0 0 12px}
@@ -173,6 +185,7 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
   body{padding-top:0;background:#fff;color:#000}
   .banner{position:static;border-bottom:1px solid #000}
   #topbar,button,.btn,.tabs,.form input{display:none}
+  .consent-print .card{border:0;padding:0}
   .chip.ctas{background:#fff;color:#000;border-color:#000}
   .print-only{display:block}
   .screen-only,[data-not-saved]{display:none}
