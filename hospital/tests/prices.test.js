@@ -29,6 +29,7 @@ const priced = () => {
 test('every chargeable thing has exactly one starting price', () => {
   assert.deepEqual(STARTING_PRICES.map(p => p.code).sort(), codes().sort());
   assert.equal(new Set(STARTING_PRICES.map(p => p.code)).size, STARTING_PRICES.length);
+  assert.equal(new Set(STARTING_PRICES.map(p => p.name)).size, STARTING_PRICES.length);
 });
 
 test('starting prices are whole EGP from 0 to 10,000,000, with a name, unit and known group', () => {

@@ -37,7 +37,7 @@ const EQUIPMENT = { vent: 2000, pump: 200, monitor: 300, bipap: 900, scd: 250 };
 
 const price = (code, group, name, unit, amount) => ({ code, group, name, unit, price: amount });
 
-export const STARTING_PRICES = [
+const prices = [
   price('bed:icu', 'bed', 'ICU bed', 'per day', 6000),
   price('bed:ward', 'bed', 'Ward bed', 'per day', 1500),
   price('visit:er', 'bed', 'ER visit', 'per ER visit', 500),
@@ -56,3 +56,8 @@ export const STARTING_PRICES = [
   ...SUPPLIES.map(s => price(`sup:${s.id}`, 'supplies', s.name, 'per item', SUPPLY[s.id] ?? 50)),
   ...Object.entries(EQUIPMENT_TYPES).map(([id, t]) => price(`eq:${id}`, 'equipment', t.label, 'per started day', EQUIPMENT[id] ?? 300)),
 ];
+
+// Names are unique, as the audit names a changed price: a supply that shares its name with something in another
+// group is marked as the item.
+const clashes = p => prices.some(other => other.group !== p.group && other.name === p.name);
+export const STARTING_PRICES = prices.map(p => (p.group === 'supplies' && clashes(p) ? { ...p, name: `${p.name} (item)` } : p));
