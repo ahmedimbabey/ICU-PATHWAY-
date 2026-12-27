@@ -57,7 +57,7 @@ test('a seeded ICU patient has Bed, Lab and Equipment groups with totals, and a 
     const group = bill.groups.find(g => g.id === id);
     assert.ok(group.total > 0, id);
     const box = section(page, id);
-    assert.equal(byTag(box, 'h2')[0].textContent, group.label);
+    assert.equal(byTag(box, 'h3')[0].textContent, group.label);
     assert.ok(box.textContent.includes(`${group.label} total: ${formatEGP(group.total)}`), id);
     assert.equal(byTag(byTag(box, 'tbody')[0], 'tr').length, bill.lines.filter(l => l.group === id).length);
   }

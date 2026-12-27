@@ -2,7 +2,7 @@
 import { el, fmtDateTime } from './dom.js';
 import { can } from '../roles.js';
 import { formatEGP } from '../domain/charges.js';
-import { owed } from '../domain/payments.js';
+import { receiptBalance } from '../domain/payments.js';
 import { payerName } from './finance.js';
 
 const fact = (label, text) => el('p', {}, el('strong', { text: `${label}: ` }), text);
@@ -34,6 +34,6 @@ export function receiptView(ctx, root, { id }) {
     el('div', { cls: 'card' },
       fact('Payer', payerName(payment.payer, invoice)), fact('Method', payment.method),
       fact('Amount', formatEGP(payment.amount)), fact('Received by', payment.by.name),
-      invoice.status === 'cancelled' ? fact('Invoice status', 'Cancelled')
-        : fact('Balance remaining on this share', formatEGP(owed(db, invoice)[payment.payer])))));
+      fact('Balance remaining on this share', formatEGP(receiptBalance(db, payment))),
+      invoice.status === 'cancelled' ? fact('Invoice status', 'Cancelled') : null)));
 }

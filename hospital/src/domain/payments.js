@@ -22,6 +22,17 @@ export function owed(db, invoice) {
   return left;
 }
 
+// What the payment's share still owed just after it was taken, as its receipt shows: later payments and reversals
+// do not change it, and a payment reversed afterwards still counts its own amount.
+export function receiptBalance(db, payment) {
+  const invoice = findInvoice(db, payment.invoiceId);
+  const own = db.state.payments.filter(p => p.invoiceId === invoice.id && p.payer === payment.payer);
+  const taken = own.slice(0, own.findIndex(p => p.id === payment.id) + 1)
+    .filter(p => p.id === payment.id || !p.reversed || Date.parse(p.reversed.at) > Date.parse(payment.at));
+  const share = payment.payer === 'patient' ? invoice.patientShare : invoice.insurerShare;
+  return taken.reduce((left, p) => left - p.amount, share);
+}
+
 export function recordPayment(db, actor, invoiceId, { payer, method, amount }) {
   assertCan(actor, 'payment');
   const invoice = findInvoice(db, invoiceId);

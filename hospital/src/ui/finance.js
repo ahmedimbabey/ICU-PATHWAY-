@@ -132,7 +132,11 @@ export function preapprovalCard(ctx, patient) {
   const labelOf = scope => scopes.find(s => s.scope === scope)?.label
     ?? (scope.startsWith('case|') ? 'Cancelled operation' : `ICU stay from ${dayKey(new Date(scope.slice(4)))}`);
   const slot = el('div', {});
-  const show = record => slot.replaceChildren(answerForm(ctx, record, labelOf(record.scope), () => slot.replaceChildren()));
+  // The rows share one slot, so a form being filled in is not replaced without asking.
+  const show = record => {
+    if (!mayRedraw()) return;
+    slot.replaceChildren(answerForm(ctx, record, labelOf(record.scope), () => slot.replaceChildren()));
+  };
   if (records.length) {
     box.append(table(['For', 'Requested', 'Status', 'Approved', 'Reference', ...(may ? ['Actions'] : [])], records.map(p => {
       const label = labelOf(p.scope);
@@ -189,13 +193,13 @@ function manualForm(ctx, patient, close) {
   const { dischargedAt } = getPatient(db, patient.id);
   const date = el('input', { attrs: { type: 'datetime-local', value: localMinute(dischargedAt ? new Date(dischargedAt) : db.now()) } });
   const reason = blankThen(MANUAL_REASONS);
-  // The box holds whole minutes, so a time on the admission day can fall before the admission: it is taken as then.
+  // The box holds whole minutes, so the admission minute itself reads as before the admission: it is taken as then.
   const when = () => {
     const value = inputValue(date);
     if (!value) throw new Error('Choose a date and time');
     const at = new Date(value);
     const from = new Date(getPatient(db, patient.id).stays[0].from);
-    return (at < from && dayKey(at) === dayKey(from) ? from : at).toISOString();
+    return (at < from && from - at < 60_000 ? from : at).toISOString();
   };
   const { form, row, actions } = actionForm(ctx, {
     title: 'Add manual line', submit: 'Add line', close,
@@ -238,6 +242,7 @@ export function billActions(ctx, box, patient) {
     const { warnings } = draftInvoice(db, patient.id);
     if (warnings.length && !window.confirm(`${warnings.join('\n')}\nIssue the invoice anyway?`)) return;
     runAction(ctx, box, () => issueInvoice(db, actor, patient.id));
+    box.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
   });
   if (blockers.length) issue.setAttribute('disabled', '');
   box.append(el('div', { cls: 'toolbar' },

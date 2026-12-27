@@ -4,7 +4,7 @@ import { installDom, root, byTag, buttons, press, formNamed } from './fake-dom.j
 import { renderCharges } from '../src/ui/charges.js';
 import { receiptView } from '../src/ui/receipt.js';
 import { setInsurance, requestPreapproval, insuranceOf, preapprovalsFor } from '../src/domain/insurance.js';
-import { billable } from '../src/domain/adjustments.js';
+import { billable, addManualLine } from '../src/domain/adjustments.js';
 import { issueInvoice, invoicesFor } from '../src/domain/invoices.js';
 import { recordPayment, paymentsFor, owed } from '../src/domain/payments.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
@@ -204,7 +204,7 @@ test('manual line: defaults to now, is not taken before admission, and can be re
   press(page, 'Add manual line');
   const form = formNamed(page, 'Add manual line');
   assert.equal(control(form, 'Date and time').value, '2026-12-22T09:00');
-  submit(page, 'Add manual line', { Item: 'lab:CBC', Quantity: '2', 'Date and time': '2026-12-20T07:00', Reason: 'Late charge' });
+  submit(page, 'Add manual line', { Item: 'lab:CBC', Quantity: '2', 'Date and time': '2026-12-20T08:00', Reason: 'Late charge' });
   assert.equal(s.db.state.manualLines[0].date, iso(20, 8, 0, 30));
   assert.equal(s.db.state.manualLines[0].qty, 2);
   const name = 'CBC 2026-12-20 08:00';
@@ -213,8 +213,12 @@ test('manual line: defaults to now, is not taken before admission, and can be re
   assert.equal(s.db.state.manualLines.length, 0);
 
   press(page, 'Add manual line');
-  const bad = submit(page, 'Add manual line', { Item: 'lab:CBC', 'Date and time': '2026-12-19T09:00', Reason: 'Late charge' });
+  const bad = submit(page, 'Add manual line', { Item: 'lab:CBC', 'Date and time': '2026-12-20T07:00', Reason: 'Late charge' });
   assert.match(bad.textContent, /Date must be within the record/);
+  fill(bad, { 'Date and time': '2026-12-20T07:59' });
+  bad.emit('submit');
+  assert.match(bad.textContent, /Date must be within the record/);
+  assert.equal(s.db.state.manualLines.length, 0);
   fill(bad, { 'Date and time': '' });
   bad.emit('submit');
   assert.match(bad.textContent, /Choose a date and time/);
@@ -329,8 +333,13 @@ test('receipt: the fields, the balance, Print, and the Reversed banner', () => {
   s.db.state.payments[0].reversed = { at: iso(22, 10), by: s.db.state.payments[0].by, reason: 'Recorded in error' };
   page = s.receipt(id, ADMIN);
   assert.match(page.textContent, /Reversed 2026-12-22 10:00 by Finance Nadia Crane: Recorded in error/);
-  assert.ok(page.textContent.includes('Balance remaining on this share: EGP 9,600'));
+  assert.ok(page.textContent.includes('Balance remaining on this share: EGP 600'), 'its own payment still counts');
   clean(page);
+
+  s.db.state.invoices[0].status = 'cancelled';
+  page = s.receipt(id);
+  assert.ok(page.textContent.includes('Balance remaining on this share: EGP 600'));
+  assert.ok(page.textContent.includes('Invoice status: Cancelled'));
 
   for (const actor of [NURSE, DOC]) {
     const refused = s.receipt(id, actor);
@@ -338,4 +347,29 @@ test('receipt: the fields, the balance, Print, and the Reversed banner', () => {
     assert.doesNotMatch(refused.textContent, /EGP|RCT/);
   }
   assert.match(s.receipt('pay-none').textContent, /Receipt not found/);
+});
+
+test('only corrections pending: the bill points to the preview', () => {
+  const s = setup();
+  addManualLine(s.db, FIN, s.pid, { code: 'lab:CBC', qty: 1, date: iso(21, 12), reason: 'Late charge' });
+  issueInvoice(s.db, FIN, s.pid);
+  s.db.state.manualLines = [];
+  const bill = block(s.tab(), 'bill').textContent;
+  assert.match(bill, /Corrections pending — see Preview split/);
+  assert.doesNotMatch(bill, /Nothing waiting/);
+});
+
+test('Record answer asks before replacing a form being filled in', () => {
+  const s = insured();
+  requestPreapproval(s.db, FIN, s.pid, { scope: `icu|${iso(20, 8, 0, 30)}`, requested: 9000 });
+  const page = s.tab();
+  const open = 'Record answer: ICU stay from 2026-12-20';
+  document.querySelectorAll = () => [{}];
+  window.confirm = () => false;
+  press(page, open);
+  assert.equal(formNamed(page, 'Record answer'), undefined);
+  window.confirm = () => true;
+  press(page, open);
+  assert.ok(formNamed(page, 'Record answer'));
+  document.querySelectorAll = () => [];
 });

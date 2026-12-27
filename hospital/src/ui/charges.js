@@ -7,7 +7,7 @@ import { can } from '../roles.js';
 import { formatEGP } from '../domain/charges.js';
 import { PRICE_GROUPS } from '../data/prices.js';
 import { billable } from '../domain/adjustments.js';
-import { invoicesFor } from '../domain/invoices.js';
+import { invoicesFor, draftInvoice } from '../domain/invoices.js';
 
 const HEADS = ['Date', 'Item', 'Qty', 'Unit price', 'Amount'];
 const sum = lines => lines.reduce((total, l) => total + (l.voided ? 0 : l.amount), 0);
@@ -20,16 +20,19 @@ const waiting = (db, patientId) => billable(db, patientId).lines
     return { ...l, qty, amount: (l.unitPrice ?? 0) * qty };
   });
 
+function emptyText(db, patientId) {
+  if (!invoicesFor(db, patientId).some(i => i.status !== 'cancelled')) return 'No charges yet';
+  return draftInvoice(db, patientId).lines.some(l => l.qty < 0)
+    ? 'Corrections pending — see Preview split' : 'Nothing waiting to be invoiced';
+}
+
 function billCard(ctx, patient) {
   const { db, actor } = ctx;
   const may = can(actor.role, 'adjustBill');
   const box = el('section', { cls: 'card', attrs: { 'data-block': 'bill' } }, el('h2', { text: 'Not yet invoiced' }),
     el('p', { cls: 'muted', text: 'Running estimate — not an invoice' }));
   const lines = waiting(db, patient.id);
-  if (!lines.length) {
-    const invoiced = invoicesFor(db, patient.id).some(i => i.status !== 'cancelled');
-    box.append(el('p', { cls: 'muted', text: invoiced ? 'Nothing waiting to be invoiced' : 'No charges yet' }));
-  }
+  if (!lines.length) box.append(el('p', { cls: 'muted', text: emptyText(db, patient.id) }));
   const lineRow = l => el('tr', { cls: l.voided ? 'voided' : '' },
     cell('Date', fmtDate(l.date)),
     cell('Item', l.name, l.voided ? el('span', { cls: 'chip review', text: `Voided: ${l.voided}` }) : null),
@@ -43,7 +46,7 @@ function billCard(ctx, patient) {
     const own = groups.get(id);
     if (!own) continue;
     box.append(el('section', { attrs: { 'data-group': id } },
-      el('h2', { text: label }),
+      el('h3', { text: label }),
       table(may ? [...HEADS, 'Actions'] : HEADS, own.map(lineRow)),
       el('p', {}, el('strong', { text: `${label} total: ${formatEGP(sum(own))}` }))));
   }

@@ -2337,7 +2337,7 @@ export const STEPS = [
     await signInAs(page, 'A9001');
     await page.goto(URL_ + `#/patient/${id}/overview`);
     await page.click('nav.tabs a:text-is("Charges")');
-    for (const group of ['Bed', 'Lab', 'Equipment', 'Supplies']) await page.locator(`.tab-body h2:text-is("${group}")`).waitFor();
+    for (const group of ['Bed', 'Lab', 'Equipment', 'Supplies']) await page.locator(`.tab-body h3:text-is("${group}")`).waitFor();
     const total = await page.locator('[data-testid="grand-total"]').innerText();
     check(/^Total: EGP [1-9][\d,]*$/.test(total), `grand total: ${total}`);
     check((await page.locator('.tab-body').innerText()).includes('Running estimate — not an invoice'), 'no estimate note');

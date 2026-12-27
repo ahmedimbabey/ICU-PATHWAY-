@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { owed, recordPayment, reversePayment, paymentsFor } from '../src/domain/payments.js';
+import { owed, receiptBalance, recordPayment, reversePayment, paymentsFor } from '../src/domain/payments.js';
 import { issueInvoice, cancelInvoice } from '../src/domain/invoices.js';
 import { setInsurance } from '../src/domain/insurance.js';
 import { admitPatient, dischargePatient } from '../src/domain/patients.js';
@@ -144,4 +144,24 @@ test('paymentsFor lists the invoice\'s payments in order, as copies', () => {
   assert.deepEqual(list.map(p => p.id), [a, b]);
   list[0].amount = 1;
   assert.equal(s.db.state.payments[0].amount, 1000);
+});
+
+test('a receipt keeps the balance of its share at the time of the payment', () => {
+  const s = setup();
+  const record = id => s.db.state.payments.find(p => p.id === id);
+  const balance = id => receiptBalance(s.db, record(id));
+  const first = pay(s);
+  pay(s, { payer: 'insurer', amount: 500 });
+  assert.equal(balance(first), 1400);
+  s.setNow(local(22, 9, 10));
+  const second = pay(s, { amount: 400 });
+  assert.equal(balance(first), 1400);
+  assert.equal(balance(second), 1000);
+  s.setNow(local(22, 9, 20));
+  reversePayment(s.db, FIN, first);
+  assert.equal(balance(first), 1400, 'a reversed receipt still counts its own payment');
+  assert.equal(balance(second), 1000, 'a later reversal does not change it');
+  s.setNow(local(22, 9, 30));
+  const third = pay(s, { amount: 100 });
+  assert.equal(balance(third), 1900, 'a payment reversed before this one was taken is left out');
 });
