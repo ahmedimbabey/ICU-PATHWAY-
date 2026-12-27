@@ -11,6 +11,7 @@ import { eventActive, eventStartSummary, startEventIn } from './bundles.js';
 import { addConsent, cleanSignature, consentState, consentSummary, sideFor, useConsent } from './consent.js';
 
 const DAY = 86_400_000;
+const MINUTE = 60_000;
 const EMERGENCY_CONSENT = CONSENT_TYPES[3];
 
 const text = value => String(value ?? '').trim();
@@ -60,6 +61,16 @@ function checkSite(procedureId, site) {
   return site;
 }
 
+// A line goes in on one side, and an 'R …' or 'L …' site must be on it.
+function checkSideSite(procedureId, side, site) {
+  const { sides, createsEvent } = procedureInfo(procedureId);
+  if (!sides || !createsEvent) return;
+  if (side === 'Bilateral') throw new Error('Choose Left or Right for this procedure');
+  if ((site?.startsWith('R ') && side !== 'Right') || (site?.startsWith('L ') && side !== 'Left')) {
+    throw new Error('Site does not match the side');
+  }
+}
+
 // The time-out confirms the consent, so a change of consent starts the time-out again.
 function setConsent(proc, consentId) {
   Object.assign(proc, { consentId, status: 'planned', timeout: null });
@@ -71,6 +82,7 @@ export function planProcedure(db, actor, patientId, input) {
   const procedure = procedureInfo(input.procedureId);
   const side = sideFor(procedure, input.side);
   const site = checkSite(procedure.id, input.site);
+  checkSideSite(procedure.id, side, site);
   const indication = text(input.indication);
   if (!indication) throw new Error('Indication is required');
   const { urgency } = input;
@@ -169,7 +181,9 @@ function timesFrom(db, proc, input) {
   if (end < start) throw new Error('End cannot be before the start');
   if (start < now - DAY) throw new Error('Start cannot be more than 24 hours ago');
   // An emergency is often recorded afterwards, so it may have started before its time-out.
-  if (proc.urgency !== 'Emergency' && start < Date.parse(proc.timeout.at)) throw new Error('Start cannot be before the time-out');
+  // Times are entered to the minute, so the time-out counts from the start of its minute.
+  const timedOut = Math.floor(Date.parse(proc.timeout.at) / MINUTE) * MINUTE;
+  if (proc.urgency !== 'Emergency' && start < timedOut) throw new Error('Start cannot be before the time-out');
   return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
 }
 
@@ -184,7 +198,7 @@ function complicationsFrom(input) {
   return { complications, complicationOther };
 }
 
-// `input.site` is optional: it replaces the planned site when the line went in somewhere else.
+// `input.site` is optional: when given and not empty it replaces the planned site when the line went in somewhere else.
 export function recordDone(db, actor, procId, input) {
   assertCan(actor, 'procedure');
   const proc = openProcedure(db, procId);
@@ -200,7 +214,8 @@ export function recordDone(db, actor, procId, input) {
   const event = procedure.createsEvent ?? null;
   if (event && typeof input.deviceInPlace !== 'boolean') throw new Error('Say whether the device is in place');
   const deviceInPlace = event ? input.deviceInPlace : null;
-  const site = input.site === undefined ? proc.site : checkSite(procedure.id, input.site);
+  const site = input.site ? checkSite(procedure.id, input.site) : proc.site;
+  checkSideSite(procedure.id, proc.side, site);
   const alreadyRecorded = !!deviceInPlace && eventActive(db, proc.patientId, event);
 
   const summary = `Procedure done: ${procedure.name} (${outcome.complications.join(', ')})`;

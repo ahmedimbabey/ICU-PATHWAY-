@@ -312,12 +312,12 @@ test('CVC done: event started, consent used, one commit, exact audit', () => {
   const commit = db.commit;
   db.commit = (...args) => { writes++; return commit(...args); };
   const audits = db.state.audit.length;
-  const r = recordDone(db, DOC, proc.id, outcome({ operatorId: 'doc-2', assistant: ' Fenn ', site: 'L IJ' }));
+  const r = recordDone(db, DOC, proc.id, outcome({ operatorId: 'doc-2', assistant: ' Fenn ', site: 'R subclavian' }));
   assert.equal(writes, 1);
   const [event] = db.state.events;
-  assert.deepEqual([event.patientId, event.type, event.site, event.insertedAt, event.endedAt], [pid, 'central_line', 'L IJ', iso(30 * MIN), null]);
+  assert.deepEqual([event.patientId, event.type, event.site, event.insertedAt, event.endedAt], [pid, 'central_line', 'R subclavian', iso(30 * MIN), null]);
   assert.equal(r.status, 'done');
-  assert.equal(r.site, 'L IJ');
+  assert.equal(r.site, 'R subclavian');
   assert.deepEqual(r.done, {
     operatorId: 'doc-2', assistant: 'Fenn', startAt: iso(10 * MIN), endAt: iso(30 * MIN), attempts: 1, complications: ['None'],
     complicationOther: null, specimens: false, specimenText: null, technique: 'Seldinger', deviceInPlace: true,
@@ -326,8 +326,8 @@ test('CVC done: event started, consent used, one commit, exact audit', () => {
   const used = consentsFor(db, pid).find(c => c.id === consent.id);
   assert.deepEqual([used.usedBy, used.usedAt], [proc.id, iso(HOUR)]);
   assert.deepEqual(db.state.audit.slice(audits).map(a => a.summary),
-    ['Procedure done: Central venous catheter (None)', 'Event started: Central line (L IJ)']);
-  assert.ok(db.state.bundleInstances.some(i => i.bundleId.length && i.startedAt === iso(HOUR)));
+    ['Procedure done: Central venous catheter (None)', 'Event started: Central line (R subclavian)']);
+  assert.ok(db.state.bundleInstances.some(i => i.bundleId === 'clabsi' && i.startedAt === iso(HOUR)));
   assert.deepEqual(status(db, proc.id), { status: 'done', needsConsent: true, consentState: 'used', gateOpen: false, label: 'Done' });
   unchanged(db, () => recordDone(db, DOC, proc.id, outcome()), 'Procedure is closed');
   unchanged(db, () => abandonProcedure(db, DOC, proc.id, 'Patient declined'), 'Procedure is closed');
@@ -390,4 +390,61 @@ test("discharge: unfinished procedures show 'Not done — discharged' and every 
     () => abandonProcedure(db, DOC, planned.id, 'Patient declined'),
   ];
   for (const write of writes) unchanged(db, write, 'Patient is discharged');
+});
+
+test('non-emergency start compares with the time-out floored to the minute', () => {
+  const { db, pid, clock } = setup();
+  const p = plan(db, pid);
+  linkConsent(db, DOC, p.id, sign(db, pid).id);
+  clock(30_000);
+  tickAll(db, p.id);
+  clock(HOUR);
+  unchanged(db, () => recordDone(db, DOC, p.id, outcome({ startAt: iso(-MIN) })), 'Start cannot be before the time-out');
+  unchanged(db, () => recordDone(db, DOC, p.id, outcome({ startAt: iso(-1) })), 'Start cannot be before the time-out');
+  assert.equal(recordDone(db, DOC, p.id, outcome({ startAt: iso(0) })).done.startAt, iso(0));
+});
+
+test('planning a sided line: no Bilateral, and the site agrees with the side', () => {
+  const { db, pid } = setup();
+  const lines = [['cvc', 'R IJ', 'L IJ'], ['arterial_line', 'R radial', 'L radial']];
+  for (const [procedureId, right, left] of lines) {
+    for (const site of [right, null]) {
+      unchanged(db, () => plan(db, pid, { procedureId, side: 'Bilateral', site }), 'Choose Left or Right for this procedure');
+    }
+    unchanged(db, () => plan(db, pid, { procedureId, side: 'Left', site: right }), 'Site does not match the side');
+    unchanged(db, () => plan(db, pid, { procedureId, side: 'Right', site: left }), 'Site does not match the side');
+    assert.equal(plan(db, pid, { procedureId, side: 'Left', site: left }).site, left);
+    assert.equal(plan(db, pid, { procedureId, side: 'Right', site: right }).site, right);
+  }
+  assert.equal(plan(db, pid, { procedureId: 'chest_drain', side: 'Bilateral', site: null }).side, 'Bilateral');
+});
+
+test('done checks the side against the final site, planned or overridden', () => {
+  const { db, proc } = ready();
+  unchanged(db, () => recordDone(db, DOC, proc.id, outcome({ site: 'L IJ' })), 'Site does not match the side');
+  stored(db, proc.id).site = 'L femoral';
+  unchanged(db, () => recordDone(db, DOC, proc.id, outcome()), 'Site does not match the side');
+  assert.equal(recordDone(db, DOC, proc.id, outcome({ site: 'R femoral' })).site, 'R femoral');
+});
+
+test('an empty site on done keeps the planned one', () => {
+  for (const site of ['', null, undefined]) {
+    const { db, proc } = ready();
+    assert.equal(recordDone(db, DOC, proc.id, outcome({ site })).site, 'R IJ');
+    assert.equal(db.state.events[0].site, 'R IJ');
+  }
+});
+
+test('a commit that fails after the event is added changes nothing', () => {
+  const { db, proc } = ready();
+  const log = db.log;
+  let eventsAtFailure;
+  db.log = (...entry) => {
+    if (entry[1] !== 'event-start') return log(...entry);
+    eventsAtFailure = db.state.events.length;
+    throw new Error('boom');
+  };
+  unchanged(db, () => recordDone(db, DOC, proc.id, outcome()), 'boom');
+  assert.equal(eventsAtFailure, 1);
+  assert.equal(db.state.events.length, 0);
 });
