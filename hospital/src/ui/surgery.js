@@ -42,19 +42,21 @@ const whoAt = x => `${x.by.name}, ${fmtDateTime(x.at)}`;
 
 // ---- chips ----
 
-// { text, cls } for each theatre chip of an admitted patient: the next open case from today on, whether the
-// patient is in theatre, and what is left to do afterwards.
+// { text, cls } for each theatre chip of an admitted patient: open cases left on a past date and never signed
+// in, the next open case from today on, whether the patient is in theatre, and what is left to do afterwards.
 export function surgeryChipList(db, patient, now) {
   if (patient.dischargedAt) return [];
   const cases = casesFor(db, patient.id);
   const today = fmtDate(now);
   const chips = [];
-  const [next] = cases.filter(c => !over(c) && c.date >= today)
+  const open = cases.filter(c => !over(c))
     .sort((a, b) => a.date.localeCompare(b.date) || a.theatreId.localeCompare(b.theatreId) || a.position - b.position);
-  if (next) {
-    const { label } = caseStatus(db, next, now);
-    const day = next.date === today ? 'today' : fmtDayMonth(`${next.date}T00:00`);
-    chips.push({ text: `Theatre ${day}: ${operationName(next)} · ${label.toLowerCase()}`, cls: label === 'Consent pending' ? 'review' : 'pending' });
+  const left = open.filter(c => c.date < today && !signedIn(c));
+  const next = open.find(c => c.date >= today);
+  for (const c of [...left, ...(next ? [next] : [])]) {
+    const { label } = caseStatus(db, c, now);
+    const day = c.date === today ? 'today' : fmtDayMonth(`${c.date}T00:00`);
+    chips.push({ text: `Theatre ${day}: ${operationName(c)} · ${label.toLowerCase()}`, cls: label === 'Consent pending' ? 'review' : 'pending' });
   }
   if (cases.some(c => signedIn(c) && !over(c))) chips.push({ text: 'In theatre', cls: 'pending' });
   const flags = cases.map(c => caseFlags(db, c, now));
@@ -104,11 +106,18 @@ const numberOf = box => (inputValue(box) === '' ? null : Number(box.value));
 // A button that runs `run`, showing any refusal in `box`.
 const act = (ctx, box, text, run, label) => button(text, () => runAction(ctx, box, run), label);
 
-// Controls that save as they are changed: the screen is redrawn, so put the keyboard back.
-function saveOnChange(ctx, box, control, run) {
+// Forms that hold work which redrawing the screen would lose.
+const UNSAVED = ['Operation note', 'Take consent', 'Emergency consent'].map(t => `form[aria-label="${t}"]`).join(', ');
+const mayRedraw = () => !document.querySelector(UNSAVED) || window.confirm('Discard the open form?');
+
+// Controls that save as they are changed: the screen is redrawn, so put the keyboard back. `confirm` returning
+// false saves nothing; `undo` then puts the control back.
+function saveOnChange(ctx, box, control, run, { confirm = () => true, undo = () => { control.checked = false; } } = {}) {
   control.addEventListener('change', () => {
+    if (!mayRedraw()) { undo(); return; }
+    if (!confirm()) { ctx.rerender(); return; }
     runAction(ctx, box, () => {
-      try { run(); } catch (err) { control.checked = false; throw err; }
+      try { run(); } catch (err) { undo(); throw err; }
     });
     document.getElementById(control.id)?.focus();
   });
@@ -147,7 +156,7 @@ function bookingForm(ctx, patient, close) {
       date: inputValue(date),
       anaesthesiaType: anaesthesia.value,
       bloodLikely: blood.checked,
-      minutes: numberOf(minutes) ?? undefined,
+      minutes: numberOf(minutes),
       indication: indication.value,
       surgeonId: surgeon.value,
       anaesthetistId: anaesthetist.value || null,
@@ -341,17 +350,28 @@ function preopBlock(ctx, c, open) {
     const times = el('div', { cls: 'form fasting' },
       el('label', { text: 'Last food', attrs: { for: food.id } }), food,
       el('label', { text: 'Last clear fluid', attrs: { for: fluid.id } }), fluid);
-    times.append(act(ctx, times, 'Save fasting times',
-      () => setFastingTimes(db, actor, c.id, { lastFood: inputValue(food), lastFluid: inputValue(fluid) })));
+    times.append(button('Save fasting times', () => {
+      if (!mayRedraw()) return;
+      runAction(ctx, times, () => setFastingTimes(db, actor, c.id, { lastFood: inputValue(food), lastFluid: inputValue(fluid) }));
+    }));
     if (fasting) times.append(el('p', { cls: 'muted', text: fasting }));
     block.append(times);
     for (const item of PREOP_CHECKLIST) {
       const set = el('fieldset', { cls: 'preop-item' }, el('legend', { text: item.label }));
+      const saved = preop.answers[item.id]?.value;
+      // The last answer locks the list, so it is confirmed first.
+      const last = PREOP_CHECKLIST.every(i => i.id === item.id || preop.answers[i.id]);
+      const radios = [];
+      // A change not saved puts back the answer that was.
+      const undo = () => { for (const r of radios) r.radio.checked = r.value === saved; };
       for (const value of ['Yes', 'N/A']) {
         const radio = input('radio', { name: `preop-${c.id}-${item.id}`, id: `preop-${c.id}-${item.id}-${value === 'Yes' ? 'yes' : 'na'}` });
-        radio.checked = preop.answers[item.id]?.value === value;
+        radio.checked = saved === value;
+        radios.push({ radio, value });
         radio.disabled = value === 'N/A' && preopMustBeYes(c, item);
-        saveOnChange(ctx, set, radio, () => answerPreop(db, actor, c.id, item.id, value));
+        saveOnChange(ctx, set, radio, () => answerPreop(db, actor, c.id, item.id, value), {
+          undo, confirm: () => !last || window.confirm('This completes the pre-op checklist and locks it. Save?'),
+        });
         set.append(check(value, radio));
       }
       block.append(set);

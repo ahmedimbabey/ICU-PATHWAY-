@@ -1757,9 +1757,20 @@ export const STEPS = [
     check(await item('Operation site marked').getByLabel('N/A').isDisabled(), 'N/A offered for a sided operation');
     for (const label of ['Identity band correct', 'Allergies checked and recorded', 'Fasting confirmed', 'Consent forms present',
       'Operation site marked', 'Jewellery, make-up and prostheses removed', 'Pregnancy test done',
-      'Group and save / blood available', 'Pre-op medicines given or withheld as instructed']) {
-      await item(label).getByLabel(label === 'Pregnancy test done' ? 'N/A' : 'Yes').click(); // the last answer locks the form
+      'Group and save / blood available']) {
+      await item(label).getByLabel(label === 'Pregnancy test done' ? 'N/A' : 'Yes').click();
     }
+    // The last answer locks the list: declining the confirmation saves nothing and leaves it editable.
+    const lastItem = item('Pre-op medicines given or withheld as instructed').getByLabel('Yes');
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.dismiss(); });
+    await lastItem.click();
+    check(asked.includes('locks it'), `no confirmation before the last answer: ${asked}`);
+    const { preop: unsaved } = await last();
+    check(!unsaved.completeAt && !unsaved.answers.meds, 'dismissed answer was saved');
+    check(!(await lastItem.isChecked()) && await lastItem.isEnabled(), 'list not editable after dismissing');
+    page.once('dialog', d => d.accept());
+    await lastItem.click();
     await status('Ready for theatre');
 
     await open('T8101');
@@ -1812,6 +1823,85 @@ export const STEPS = [
     await status('Done');
     check(await page.locator('[data-testid="surgery-chips"]').count() === 0, 'theatre chip left after discharge from recovery');
   }],
+  ['abandoned operation: noted after sign in, signed out without time out; an open form is not lost', async ({ page }) => {
+    const id = await idByName(page, 'Cedric Holloway');
+    // Booking, consent, pre-op and sign in through the domain: the step above covers their screens.
+    await page.evaluate(async patientId => {
+      const { db } = window.__hospital;
+      const { bookCase, linkCaseConsent, skipPreop, tickWho } = await import('/hospital/src/domain/theatre.js');
+      const { signConsent } = await import('/hospital/src/domain/consent.js');
+      const { WHO_CHECKLIST } = await import('/hospital/src/data/theatre.js');
+      const [surgeon, anaesthetist, nurse] = ['sur-1', 'ana-1', 'thn-1'].map(i => db.state.staff.find(s => s.id === i));
+      const signature = { w: 300, h: 120, paths: ['M10 10 L20 20'] };
+      const d = new Date();
+      const two = n => String(n).padStart(2, '0');
+      const c = bookCase(db, surgeon, patientId, {
+        operationId: 'lap_appendix', urgency: 'Emergency', theatreId: 'or2', date: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`,
+        anaesthesiaType: 'General', indication: 'Smoke abandoned', surgeonId: surgeon.id, anaesthetistId: anaesthetist.id,
+      });
+      for (const [actor, slot, extra] of [[surgeon, 'surgical', { procedureId: 'lap_appendix', additional: [] }],
+        [anaesthetist, 'anaesthesia', { anaesthesiaType: 'General' }]]) {
+        const consent = signConsent(db, actor, patientId, {
+          kind: slot, ...extra, type: 'Patient', capacity: true, risks: [], benefits: [], alternatives: [],
+          consenter: { name: 'Cedric Holloway', signature }, witness: { name: 'Robin Cask', signature }, doctorSignature: signature,
+        });
+        linkCaseConsent(db, actor, c.id, slot, consent.id);
+      }
+      skipPreop(db, surgeon, c.id);
+      for (const item of WHO_CHECKLIST.signIn) tickWho(db, nurse, c.id, 'signIn', item.id);
+    }, id);
+
+    const chart = URL_ + `#/patient/${id}/surgery`;
+    const card = page.locator('[data-case]').first();
+    const button = name => card.locator(`button:text-is("${name}")`);
+    const open = async loginId => {
+      if (await page.locator('#topbar button:has-text("Sign out")').count()) await signOut(page);
+      await signInAs(page, loginId);
+      await page.goto(chart);
+      await card.waitFor();
+    };
+
+    await open('S7001');
+    await button('Operation note').click();
+    const form = page.locator('form[aria-label="Operation note"]');
+    check(await form.getByLabel('Operation performed').inputValue() === '', 'an operation preselected before time out');
+    await form.getByLabel('Operation performed').selectOption('Abandoned before start');
+    // Ticking redraws the screen, so it asks before throwing the note away.
+    const box = card.locator('[data-phase="timeOut"] input').first();
+    let asked = '';
+    page.once('dialog', d => { asked = d.message(); d.dismiss(); });
+    await box.click();
+    check(asked === 'Discard the open form?', `dialog: ${asked}`);
+    check(!(await box.isChecked()) && await form.getByLabel('Operation performed').inputValue() === 'Abandoned before start', 'form or tick');
+    check(await page.evaluate(() => !Object.keys(window.__hospital.db.state.cases.at(-1).who.timeOut.ticks).length), 'tick saved');
+
+    const times = await page.evaluate(() => {
+      const d = new Date(Date.now() - 60_000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    });
+    for (const label of ['Into theatre', 'Anaesthesia start', 'Out of theatre']) await form.getByLabel(label, { exact: true }).fill(times);
+    await form.getByLabel('Specimens taken').selectOption('no');
+    await form.getByLabel('Estimated blood loss (ml)').fill('0');
+    await form.getByLabel('None', { exact: true }).check();
+    await form.getByLabel('Additional procedure during the operation').selectOption('None');
+    await form.locator('button:text-is("Sign operation note")').click();
+    await card.locator('[data-block="note"] >> text=Abandoned before start').waitFor();
+
+    await open('T8101');
+    const signOutBoxes = card.locator('[data-phase="signOut"] input');
+    for (let i = 0; i < await signOutBoxes.count(); i++) await signOutBoxes.nth(i).click();
+    await card.locator('[data-phase="signOut"] p:has-text("Complete ")').waitFor();
+    await button('Arrived in recovery').click();
+    await card.locator('button:text-is("Save arrival")').click();
+    await button('Aldrete score').click();
+    const aldrete = card.locator('form[aria-label="Aldrete score"]');
+    for (const group of await aldrete.locator('fieldset').all()) await group.locator('input[value="2"]').check();
+    await aldrete.locator('button:text-is("Save score")').click();
+    await button('Discharge from recovery').click();
+    await card.locator('button:text-is("Discharge")').click();
+    await card.locator('h3 .chip:text-is("Done — abandoned")').waitFor();
+    check(await page.evaluate(() => !window.__hospital.db.state.cases.at(-1).who.timeOut.completeAt), 'time out completed');
+  }],
   ['surgical and anaesthesia consents show in the chart; theatre emergency, move, cancel, read-only', async ({ page }) => {
     const id = await idByName(page, 'Juniper Cask');
     await signOut(page);
@@ -1837,6 +1927,10 @@ export const STEPS = [
     await booking.getByLabel('Urgency').selectOption('Emergency');
     await booking.getByLabel('Indication').fill('Smoke perforation');
     await booking.getByLabel('Anaesthetist (optional for Local)').selectOption('ana-1');
+    await booking.getByLabel('Estimated minutes').fill('');
+    await booking.locator('button:text-is("Save booking")').click();
+    await booking.locator('p[role="alert"]:has-text("Minutes must be a whole number")').waitFor();
+    await booking.getByLabel('Estimated minutes').fill('150');
     await booking.locator('button:text-is("Save booking")').click();
     const card = page.locator('[data-case]').first();
     await card.locator('h3:has-text("Laparotomy")').waitFor();

@@ -91,7 +91,8 @@ export function bookCase(db, actor, patientId, input) {
   if (!ANAESTHESIA_TYPES.includes(anaesthesiaType)) throw new Error('Unknown anaesthesia type');
   const bloodLikely = input.bloodLikely ?? operation.bloodLikely;
   if (typeof bloodLikely !== 'boolean') throw new Error('Say whether blood is likely');
-  const minutes = input.minutes ?? operation.minutes;
+  // Left out means the catalogue length; a blank box (null) is refused.
+  const minutes = input.minutes === undefined ? operation.minutes : input.minutes;
   if (!Number.isInteger(minutes) || minutes < 1) throw new Error('Minutes must be a whole number, 1 or more');
   const indication = text(input.indication);
   if (!indication) throw new Error('Indication is required');

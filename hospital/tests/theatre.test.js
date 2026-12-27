@@ -755,3 +755,9 @@ test('discharge: an open case is "Not done — discharged" and read-only', () =>
     () => signInFirst(s, c),
   ]) refused(s, write, 'Patient is discharged');
 });
+
+test('a blank estimated length is refused, not replaced by the catalogue value', () => {
+  const s = setup();
+  assert.throws(() => book(s, { minutes: null }), /Minutes must be a whole number/);
+  assert.equal(s.db.state.cases.length, 0);
+});

@@ -91,3 +91,22 @@ test('surgery chips: only the next open case, dated when in the future; none onc
   dischargePatient(s.db, DOC, s.patient.id, 'Home');
   assert.deepEqual(s.chips(), []);
 });
+
+test('surgery chips: a case left on a past date keeps a dated chip until signed in, beside the next case', () => {
+  const s = setup();
+  const left = s.book();
+  s.book({ date: '2026-12-23' });
+  const later = new Date(2026, 11, 22, 8, 0);
+  const at = () => surgeryChipList(s.db, s.current(), later).map(c => c.text);
+  assert.deepEqual(at(), [
+    'Theatre 20 Dec: Inguinal hernia repair · consent pending',
+    'Theatre 23 Dec: Inguinal hernia repair · consent pending',
+  ]);
+  cancelCase(s.db, SURGEON, left.id, 'Theatre time ran out');
+  assert.deepEqual(at(), ['Theatre 23 Dec: Inguinal hernia repair · consent pending']);
+
+  const signed = s.book();
+  toTheatre(s, signed);
+  phase(s, signed, 'signIn');
+  assert.deepEqual(at(), ['Theatre 23 Dec: Inguinal hernia repair · consent pending', 'In theatre']);
+});
