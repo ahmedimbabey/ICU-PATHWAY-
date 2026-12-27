@@ -9,6 +9,10 @@ import { bundleStatus } from './bundles.js';
 import { abnormalLabs, firstLine, OPEN } from './summary.js';
 import { icuSummary } from './icu.js';
 import { erStatus, sepsisScreen } from './er.js';
+import { obsStatus, wardStayStart } from './obs.js';
+import { escalationStatus } from './escalation.js';
+import { riskStatus } from './risk.js';
+import { dischargePlanStatus } from './discharge-plan.js';
 
 const ORDER_LABELS = { lab: 'Lab', imaging: 'Imaging', consult: 'Consult', med: 'Medication' };
 
@@ -50,6 +54,22 @@ function erBlock(db, patient) {
   return { status: erStatus(patient, now), sepsis: sepsisScreen(db, patient, now) };
 }
 
+// The ward block of a card: the latest state, even on an ended shift's page; only `review`, the last
+// escalation review of this ward stay timed within the shift, belongs to the shift.
+function wardBlock(db, patient, shift) {
+  const now = db.now();
+  const arrived = Date.parse(wardStayStart(patient));
+  const review = db.state.escalations.findLast(e => e.patientId === patient.id && e.reviewed && Date.parse(e.triggerAt) >= arrived
+    && Date.parse(e.reviewed.at) >= shift.start.getTime() && Date.parse(e.reviewed.at) < shift.end.getTime())?.reviewed;
+  return {
+    obs: obsStatus(db, patient, now),
+    escalation: escalationStatus(db, patient, now),
+    review: review ? structuredClone(review) : null,
+    risk: riskStatus(db, patient, now),
+    plan: dischargePlanStatus(patient, now),
+  };
+}
+
 function card(db, patient, shift, now) {
   const pid = patient.id;
   const inShift = t => Date.parse(t) >= shift.start.getTime() && Date.parse(t) < shift.end.getTime();
@@ -70,6 +90,7 @@ function card(db, patient, shift, now) {
     bed: currentStay(patient).bed,
     ...(currentStay(patient).unit === 'icu' ? { icu: icuBlock(db, pid, shift) } : {}),
     ...(currentStay(patient).unit === 'er' ? { er: erBlock(db, patient) } : {}),
+    ...(currentStay(patient).unit === 'ward' ? { ward: wardBlock(db, patient, shift) } : {}),
     news2: latestNews2(db, pid),
     vitalsAt: vitals?.at ?? null,
     abnormalVitals: vitals ? Object.entries(flagVitals(vitals)).map(([field, flag]) => ({ field, value: vitals[field], flag })) : [],

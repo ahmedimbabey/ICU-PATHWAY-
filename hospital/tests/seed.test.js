@@ -13,14 +13,19 @@ import { allergyMatch } from '../src/domain/pharmacy.js';
 import { latestNews2 } from '../src/domain/news2.js';
 import { icuSummary } from '../src/domain/icu.js';
 import { rateHistory, infusionsFor } from '../src/domain/infusions.js';
+import { obsStatus } from '../src/domain/obs.js';
+import { escalationStatus } from '../src/domain/escalation.js';
+import { riskStatus } from '../src/domain/risk.js';
+import { dischargePlanStatus } from '../src/domain/discharge-plan.js';
+import { handoverFor } from '../src/domain/handover.js';
 
 const NOWS = [new Date(2026, 11, 20, 14, 30), new Date(2026, 11, 21, 3, 10)];
 const dbAt = now => createDb({ storage: null, now: () => now, seed: buildSeed });
 
-test('seed: 16 active patients (er 8, ward 4, icu 4) and 1 discharged', () => {
+test('seed: 20 active patients (er 8, ward 8, icu 4) and 1 discharged', () => {
   for (const now of NOWS) {
     const db = dbAt(now);
-    assert.deepEqual(['er', 'ward', 'icu'].map(u => listUnit(db, u).length), [8, 4, 4]);
+    assert.deepEqual(['er', 'ward', 'icu'].map(u => listUnit(db, u).length), [8, 8, 4]);
     assert.equal(listUnit(db, 'discharged').length, 1);
     const d = listUnit(db, 'discharged')[0];
     assert.deepEqual(d.stays.map(s => s.unit), ['er', 'icu', 'ward']);
@@ -98,10 +103,10 @@ test('seed: does not throw when bundle definitions are edited or removed', () =>
     BUNDLES.find(b => b.id === 'sepsis-hour1').items[0].id = 'renamed';
     EVENT_TYPES.splice(EVENT_TYPES.findIndex(e => e.id === 'chest_pain'), 1);
     const s = buildSeed(NOWS[0]);
-    assert.equal(s.patients.filter(p => !p.dischargedAt).length, 16);
+    assert.equal(s.patients.filter(p => !p.dischargedAt).length, 20);
     assert.equal(s.patients.filter(p => p.dischargedAt).length, 1);
     BUNDLES.length = 0; EVENT_TYPES.length = 0;
-    assert.equal(buildSeed(NOWS[0]).patients.length, 17);
+    assert.equal(buildSeed(NOWS[0]).patients.length, 21);
   } finally {
     BUNDLES.splice(0, BUNDLES.length, ...bundles);
     EVENT_TYPES.splice(0, EVENT_TYPES.length, ...events);
@@ -191,4 +196,36 @@ test('seed has ER data', () => {
       assert.ok(p.er.seenAt && p.er.decision, p.name);
     }
   }
+});
+
+test('seed has ward data', () => {
+  // Around the clock: midnight and both shift changes included.
+  for (const now of [...NOWS, new Date(2026, 11, 21, 0, 10), new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 23, 59)]) {
+    const db = dbAt(now);
+    const ward = listUnit(db, 'ward').map(p => ({
+      p, obs: obsStatus(db, p, now), esc: escalationStatus(db, p, now), risk: riskStatus(db, p, now), plan: dischargePlanStatus(p, now),
+    }));
+    const names = rows => rows.map(r => r.p.name).join();
+    const some = (test, n, label) => { const found = ward.filter(test); assert.equal(found.length, n, `${label}: ${names(found)} at ${now}`); };
+    assert.ok(ward.length >= 8);
+    some(r => r.obs.flag === 'red', 2, 'obs overdue');
+    some(r => r.esc.open, 1, 'open escalations');
+    some(r => r.esc.open && r.esc.level === 'urgent' && r.esc.informed && !r.esc.informedLate && !r.esc.reviewLate, 1, 'urgent, informed, not reviewed');
+    some(r => !r.esc.open && r.esc.lastReviewed, 1, 'reviewed escalation');
+    some(r => r.obs.source === 'override', 1, "doctor's override");
+    assert.ok(ward.some(r => r.risk.tools.morse.last?.level === 'High'), 'high falls risk');
+    assert.ok(ward.some(r => r.risk.tools.braden.last?.level === 'High'), 'high Braden risk');
+    some(r => Object.values(r.risk.tools).some(t => t.state === 'overdue'), 1, 'risk assessment overdue');
+    some(r => r.risk.anyDue, 1, 'risk due');
+    some(r => r.plan.eddLabel === 'Today', 2, 'home today');
+    some(r => r.plan.eddLabel === 'Today' && r.plan.fit && r.plan.done === r.plan.total, 1, 'fit, checklist complete');
+    some(r => r.plan.eddLabel === 'Today' && r.plan.done < r.plan.total, 1, 'checklist incomplete');
+    some(r => r.plan.eddLabel?.startsWith('Overdue'), 1, 'overdue EDD');
+    const exEr = ward.find(r => r.p.name === 'Hollis Brandt');
+    assert.ok(exEr.p.er.decision.kind === 'ward' && exEr.p.stays.some(s => s.unit === 'er'));
+    // The smoke test builds on this patient having no discharge plan or escalation.
+    assert.equal(ward.find(r => r.p.name === 'Juniper Cask').p.dischargePlan ?? null, null);
+  }
+  const reviewed = handoverFor(dbAt(NOWS[0]), 'ward', NOWS[0]).patients.filter(c => c.ward.review);
+  assert.equal(reviewed.length, 1);
 });

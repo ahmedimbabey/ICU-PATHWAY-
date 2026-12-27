@@ -8,6 +8,8 @@ import { UNIT_LABELS, news2Chip, dripText, deviceChips, ventUncharted } from './
 import { TRENDS } from './chart.js';
 import { VITAL_LABELS, rassText } from './chart-clinical.js';
 import { ctasChip, duration, flagged, dispositionText, sepsisText } from './er.js';
+import { obsText, escalationText } from './ward.js';
+import { RISK_TOOLS, intervalLabel } from '../data/ward.js';
 
 const TAB_LABELS = { er: 'ER', ward: 'Ward', icu: 'ICU' };
 
@@ -43,7 +45,7 @@ function renderHandover(ctx, root, unit, previous) {
       el('button', { cls: 'btn', text: 'Print', attrs: { type: 'button' }, on: { click: () => print(root) } })),
     el('p', { text: `${shift.label} shift ${times(shift)}` }),
     el('p', { cls: 'print-only', text: `As of ${fmtDateTime(now)}` }),
-    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ICU block show the latest values.' })] : []),
+    ...(previous ? [el('p', { cls: 'muted', text: 'Doses, notes, concerns, escalation reviews and the ICU balance are from that shift. NEWS2, vitals, labs, orders, the ER block and the rest of the ward and ICU blocks show the latest values.' })] : []),
     el('p', { cls: 'screen-only' }, previous
       ? el('a', { text: 'Back to current shift', attrs: { href: `#/handover/${unit}` } })
       : el('a', { text: `Show previous shift (${ended.label} ${times(ended)})`, attrs: { href: `${path(unit)}/previous` } })),
@@ -98,19 +100,46 @@ function erField({ status, sepsis }, now) {
   return el('div', { cls: 'handover-er' }, field('ER', ...content));
 }
 
+const labelled = (label, ...content) => el('p', {}, el('strong', { text: `${label}: ` }), ...content);
+
+function wardField({ obs, escalation, review, risk, plan }, now) {
+  const at = t => fmtShortTime(t, now);
+  let frequency = 'On arrival';
+  if (obs.intervalMin !== null) frequency = intervalLabel(obs.intervalMin);
+  if (obs.override) frequency += ` (${obs.override.setBy.name})`;
+  const due = obs.flag === 'ok' ? '' : ` · ${obsText(obs)}`;
+  let escalated = 'None';
+  if (escalation.open) escalated = escalationText(escalation);
+  else if (review) escalated = `Reviewed ${at(review.at)} — ${review.outcome.toLowerCase()}`;
+  const levels = Object.values(RISK_TOOLS).map(tool => {
+    const { last, state } = risk.tools[tool.id];
+    const level = last ? `${last.total} ${last.level}` : 'not assessed';
+    return `${tool.short} ${level}${state === 'ok' ? '' : ` (${state})`}`;
+  });
+  const discharge = [
+    plan.eddLabel ? `EDD ${plan.eddLabel}` : 'EDD not set',
+    plan.fit ? 'Medically fit' : 'Not marked fit',
+    `Checklist ${plan.done}/${plan.total}`,
+  ];
+  return el('div', { cls: 'handover-ward' }, field('Ward',
+    labelled('Obs', flagged(obs.flag, `${frequency} · next due ${at(obs.dueAt)}${due}`)),
+    labelled('Escalation', flagged(escalation.informedLate || escalation.reviewLate ? 'red' : null, escalated)),
+    labelled('Risk', levels.join(' · ')),
+    labelled('Discharge', discharge.join(' · '))));
+}
+
 // `ended` is the shift of the previous-shift page, else null.
 function icuField(icu, now, ended) {
   const at = t => fmtShortTime(t, now);
-  const line = (label, ...content) => el('p', {}, el('strong', { text: `${label}: ` }), ...content);
   return el('div', { cls: 'handover-icu' }, field('ICU',
-    line('Ventilator', icu.vent ? `${icu.vent.text} · ${at(icu.vent.at)}` : ventUncharted(icu.devices) ?? 'None'),
-    line('Drips', icu.drips.length ? icu.drips.map(d => `${dripText(d)} · ${at(d.at)}`).join('; ') : 'None'),
-    line('Lines and tubes', icu.devices.length ? '' : 'None'),
+    labelled('Ventilator', icu.vent ? `${icu.vent.text} · ${at(icu.vent.at)}` : ventUncharted(icu.devices) ?? 'None'),
+    labelled('Drips', icu.drips.length ? icu.drips.map(d => `${dripText(d)} · ${at(d.at)}`).join('; ') : 'None'),
+    labelled('Lines and tubes', icu.devices.length ? '' : 'None'),
     icu.devices.length ? deviceChips(icu.devices) : null,
-    line('RASS', icu.rass ? `${rassText(icu.rass.value)} · ${at(icu.rass.at)}` : 'None'),
+    labelled('RASS', icu.rass ? `${rassText(icu.rass.value)} · ${at(icu.rass.at)}` : 'None'),
     ended
-      ? line(`Balance that shift (${times(ended)})`, `${signed(icu.balanceShift)} mL`)
-      : line('Balance this ICU day so far', `${signed(icu.balanceToday)} mL since ${at(dayWindow(now).start)}`)));
+      ? labelled(`Balance that shift (${times(ended)})`, `${signed(icu.balanceShift)} mL`)
+      : labelled('Balance this ICU day so far', `${signed(icu.balanceToday)} mL since ${at(dayWindow(now).start)}`)));
 }
 
 // The shift's note (or None), and on its own line any addendum signed since.
@@ -130,6 +159,7 @@ function handoverCard(c, now, ended, concerns) {
       : el('span', { cls: 'muted', text: 'No known allergies' })),
     news2Field(c.news2, c.vitalsAt !== null, now),
     c.er ? erField(c.er, now) : null,
+    c.ward ? wardField(c.ward, now) : null,
     c.icu ? icuField(c.icu, now, ended) : null,
     c.vitalsAt
       ? list(`Abnormal vitals (${fmtShortTime(c.vitalsAt, now)})`, c.abnormalVitals.map(v => `${VITAL_LABELS[v.field]} ${v.value} ${v.flag}`))

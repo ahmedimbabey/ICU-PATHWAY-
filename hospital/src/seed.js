@@ -16,6 +16,11 @@ import { entryWindowStart } from './time.js';
 import { buildDischargeSummary } from './domain/summary.js';
 import { triagePatient, triageExisting, markSeen, setDecision } from './domain/er.js';
 import { makeAccount } from './domain/staff.js';
+import { setObsOverride } from './domain/obs.js';
+import { recordInformed, recordReviewed } from './domain/escalation.js';
+import { recordRisk } from './domain/risk.js';
+import { setEdd, setMedicallyFit, setChecklistItem } from './domain/discharge-plan.js';
+import { RISK_TOOLS, DISCHARGE_CHECKLIST } from './data/ward.js';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -68,7 +73,7 @@ const ROWS = [
       img(0, 'Chest X-ray', 'Severe asthma, exclude pneumothorax', null, { ago: 20, u: 'urgent' })] },
   { name: 'Hollis Brandt', sex: 'M', age: 72, h: 26, stays: ['er ER5', 'ward W1 2'], dx: 'Acute decompensated heart failure', pr: ['Heart failure', 'Hypertension', 'Type 2 diabetes'], al: [],
     er: { mode: 'Referral', complaint: 'Shortness of breath', level: 3, seen: 25, decision: ['ward', 70] },
-    v: [92, 128, 76, 22, 92, 36.9, 15, 2, 45],
+    v: [88, 128, 76, 20, 95, 36.9, 15, 2, 45],
     adm: 'Three days of worsening breathlessness and leg swelling. Crackles to the mid zones. Admitted via ER for diuresis.',
     prog: 'Net negative 1.5 L overnight. Weight down 2 kg. Continue IV furosemide.', nn: 'Urinary catheter in situ for strict fluid balance. Sat out of bed with help.',
     ev: [['urinary_catheter', 300]],
@@ -78,7 +83,7 @@ const ROWS = [
       med(120, 'Furosemide', '40 mg', 'IV', 'q12h', 'Heart failure', { n: 6, ev: 12, held: 'Systolic BP 88, discussed with doctor' }),
       med(120, 'Enoxaparin', '40 mg', 'SC', 'daily', 'VTE prophylaxis', { f: 'reject', why: 'Duplicate: prophylactic anticoagulant already on the chart' })] },
   { name: 'Perdita Wexcombe', sex: 'F', age: 85, h: 50, stays: ['ward W2'], dx: 'Community-acquired pneumonia', pr: ['COPD', 'Atrial fibrillation'], al: [],
-    v: [104, 118, 70, 24, 90, 38.4, 15, 2, null],
+    v: [92, 118, 70, 18, 96, 37.8, 15, 2, null],
     adm: 'Productive cough, fever and breathlessness for 4 days. Right basal crackles. Started on IV antibiotics.',
     prog: 'Still febrile but oxygen requirement stable. Continue antibiotics, review CRP tomorrow.', nn: 'Chest physiotherapy done. Poor oral intake, encouraged fluids.',
     ord: [lab(20, 'CBC', { hb: 11.8, wbc: 15.4, plt: 280 }), lab(20, 'CRP', { crp: 142 }), img(30, 'Chest X-ray', 'Pneumonia', 'Right lower zone consolidation.'),
@@ -97,6 +102,26 @@ const ROWS = [
     ord: [lab(20, 'BMP', { na: 138, k: 5.4, cr: 310, urea: 22.1, glu: 6.2 }, { u: 'urgent' }), img(40, 'Ultrasound abdomen', 'AKI', 'Normal sized kidneys, no hydronephrosis.'),
       con(60, 'Nephrology', 'AKI on CKD, cause and fluid plan?', 'Likely prerenal. Gentle IV fluids, stop ACE inhibitor, repeat chemistry in 12 hours.'),
       med(60, 'Sodium chloride 0.9%', '1 L', 'IV', 'q12h', 'AKI', { n: 3, ev: 12 })] },
+  { name: 'Agnes Thornbury', sex: 'F', age: 88, h: 40, stays: ['ward W5'], dx: 'Fall with fractured neck of femur, repaired', pr: ['Osteoporosis', 'Mild dementia'], al: [],
+    v: [92, 118, 70, 18, 96, 36.8, 15, 3, null],
+    adm: 'Fall at home with a fractured neck of femur. Surgically repaired, admitted to the ward for recovery.',
+    prog: 'Wound clean. Slow to mobilise, physiotherapy continuing.', nn: 'Needs two staff to transfer. Pressure areas checked and repositioned.',
+    ord: [lab(20, 'CBC', { hb: 10.4, wbc: 9.6, plt: 260 }), med(40, 'Paracetamol', '1 g', 'PO', 'q6h', 'Pain', { n: 6, ev: 6 })] },
+  { name: 'Cedric Holloway', sex: 'M', age: 66, h: 66, stays: ['ward W6'], dx: 'Infective exacerbation of COPD', pr: ['COPD', 'Ex-smoker'], al: [],
+    v: [88, 126, 78, 18, 96, 36.9, 15, 0, null],
+    adm: 'Increased breathlessness and purulent sputum for 3 days. Nebulisers, steroids and antibiotics started.',
+    prog: 'Wheeze settling after an episode of tachycardia. Continue treatment.', nn: 'Using inhalers with a spacer. Sputum sample sent.',
+    ord: [lab(20, 'CBC', { hb: 14.2, wbc: 11.9, plt: 250 }), med(40, 'Prednisolone', '30 mg', 'PO', 'daily', 'COPD', { n: 2, ev: 24 })] },
+  { name: 'Nadia Fenton', sex: 'F', age: 37, h: 60, stays: ['ward W7'], dx: 'Appendicitis, after laparoscopic appendicectomy', pr: [], al: [],
+    v: [82, 118, 74, 16, 98, 36.7, 15, 1, null],
+    adm: 'Right iliac fossa pain for 1 day. Appendicectomy performed, admitted for recovery.',
+    prog: 'Eating and drinking, wounds clean. Home today.', nn: 'Walking freely. Discharge advice given.',
+    ord: [lab(20, 'CBC', { hb: 13.0, wbc: 10.2, plt: 300 })] },
+  { name: 'Bertram Oakes', sex: 'M', age: 74, h: 50, stays: ['ward W8'], dx: 'Urinary tract infection with confusion, resolved', pr: ['Benign prostatic hyperplasia'], al: [],
+    v: [92, 124, 72, 18, 96, 36.8, 15, 0, null],
+    adm: 'New confusion and urinary symptoms. Treated for urinary tract infection.',
+    prog: 'Back to baseline, completing oral antibiotics. Aiming for home today.', nn: 'Oriented and mobile with a stick. Family to confirm transport.',
+    ord: [lab(20, 'BMP', { na: 134, k: 4.3, cr: 104, urea: 7.8, glu: 6.0 }), med(40, 'Nitrofurantoin', '100 mg', 'PO', 'q12h', 'UTI', { n: 4, ev: 12 })] },
   { name: 'Orin Vexley', sex: 'M', age: 67, h: 30, stays: ['er ER4', 'icu ICU1 3'], dx: 'Septic shock, pneumonia', pr: ['COPD', 'Ex-smoker'], al: [],
     er: { mode: 'Ambulance', complaint: 'Shortness of breath', level: 1, infection: true, seen: 1, decision: ['icu', 150] },
     v: [126, 82, 48, 28, 90, 39.1, 8, 0, 18], o2: true,
@@ -146,6 +171,45 @@ const ROWS = [
       con(120, 'Infectious Diseases', 'Duration of antibiotics?', 'Seven days total. Switch to oral amoxicillin once afebrile for 48 hours.'),
       med(30, 'Ceftriaxone', '2 g', 'IV', 'daily', 'Pneumonia', { n: 4, ev: 24 })] },
 ];
+
+// Risk answers as the chosen option of each item, in the order of data/ward.js.
+const MORSE_LOW = [0, 1, 0, 0, 0, 0];
+const MORSE_MODERATE = [0, 1, 0, 1, 0, 0];
+const MORSE_HIGH = [1, 1, 1, 1, 1, 0];
+const BRADEN_NONE = [3, 3, 3, 3, 3, 2];
+const BRADEN_MILD = [2, 2, 2, 2, 1, 1];
+const BRADEN_HIGH = [1, 1, 1, 1, 1, 1];
+const PADUA_LOW = [];
+const PADUA_HIGH = [0, 0, 1, 0, 0, 1];
+const MUST_LOW = [];
+const MUST_MEDIUM = [1];
+
+// Ward care of the current ward patients; every time is in minutes before now.
+// obs [[ago, vitals]]: the latest sets, in place of the regular ones from the first of them on.
+// risk: answers per tool, assessed 5 h ago unless riskAgo says otherwise.
+// escalation: { informed, reviewed: [ago, outcome] }. override: [ago, interval, duration, reason].
+// plan: edd [set, days from today], fit, ticked (how much of the checklist: 'all' or 'half').
+const WARD = {
+  'Hollis Brandt': { risk: { morse: MORSE_MODERATE, braden: BRADEN_MILD, padua: PADUA_HIGH, must: MUST_LOW }, riskAgo: { braden: 30 * 60 },
+    plan: { edd: [48 * 60, -1] } },
+  'Perdita Wexcombe': { obs: [[40, [104, 112, 68, 22, 94, 38.4, 15, 2, null]]], escalation: { informed: 25 },
+    risk: { morse: MORSE_HIGH, braden: BRADEN_MILD, padua: PADUA_HIGH, must: MUST_MEDIUM } },
+  'Juniper Cask': { risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_LOW } },
+  'Alaric Dunmore': { obs: [[50, [82, 150, 92, 18, 96, 36.7, 15, 1, 40]]], override: [170, 120, 1440, 'Clinical concern'],
+    risk: { morse: MORSE_MODERATE, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_MEDIUM } },
+  'Agnes Thornbury': { obs: [[330, [92, 118, 70, 18, 96, 36.8, 15, 3, null]]],
+    risk: { morse: MORSE_HIGH, braden: BRADEN_HIGH, padua: PADUA_HIGH, must: MUST_MEDIUM }, plan: { edd: [200, 5] } },
+  'Cedric Holloway': { obs: [[300, [115, 122, 76, 22, 95, 37.0, 15, 0, null]], [180, [94, 124, 76, 21, 96, 36.9, 15, 0, null]]],
+    escalation: { informed: 285, reviewed: [250, 'Continue current plan'] },
+    risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_HIGH, must: MUST_LOW }, plan: { edd: [200, 1] } },
+  'Nadia Fenton': { risk: { morse: MORSE_LOW, braden: BRADEN_NONE, padua: PADUA_LOW, must: MUST_LOW },
+    plan: { edd: [200, 0], fit: true, ticked: 'all' } },
+  'Bertram Oakes': { obs: [[300, [92, 124, 72, 18, 96, 36.8, 15, 0, null]]],
+    risk: { morse: MORSE_MODERATE, braden: BRADEN_MILD, padua: PADUA_LOW, must: MUST_LOW }, plan: { edd: [200, 0], ticked: 'half' } },
+};
+
+// Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.
+const riskAnswers = (tool, picks) => Object.fromEntries(tool.items.map((item, i) => [item.id, Math.min(picks[i] ?? 0, item.options.length - 1)]));
 
 // Arrivals still going through the ER, registered by triage. ago, seen and decision are minutes before now.
 const ARRIVALS = [
@@ -211,6 +275,37 @@ export function buildSeed(now) {
     }
   };
 
+  const dayFromNow = days => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+    const two = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  };
+
+  const scheduleWard = (w, id) => {
+    const ago = m => nowMs - m * MIN;
+    for (const [m, [hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo]] of w.obs ?? []) {
+      at(ago(m), () => recordVitals(db, NURSE, id.value, { hr, sbp, dbp, rr, spo2, temp, gcs, pain, uo }));
+    }
+    const { informed, reviewed } = w.escalation ?? {};
+    if (informed) at(ago(informed), () => recordInformed(db, NURSE, id.value, { doctorId: DOC.id }));
+    if (reviewed) at(ago(reviewed[0]), () => recordReviewed(db, DOC, id.value, { outcome: reviewed[1] }));
+    if (w.override) {
+      const [m, intervalMin, durationMin, reason] = w.override;
+      at(ago(m), () => setObsOverride(db, DOC, id.value, { intervalMin, durationMin, reason }));
+    }
+    for (const [toolId, picks] of Object.entries(w.risk ?? {})) {
+      const tool = RISK_TOOLS[toolId];
+      if (tool) at(ago(w.riskAgo?.[toolId] ?? 300), () => recordRisk(db, NURSE, id.value, toolId, riskAnswers(tool, picks)));
+    }
+    const { edd, fit, ticked } = w.plan ?? {};
+    if (edd) at(ago(edd[0]), () => setEdd(db, DOC, id.value, dayFromNow(edd[1])));
+    if (fit) at(ago(150), () => setMedicallyFit(db, DOC, id.value, true));
+    if (ticked) {
+      const items = DISCHARGE_CHECKLIST.slice(0, ticked === 'all' ? DISCHARGE_CHECKLIST.length : Math.floor(DISCHARGE_CHECKLIST.length / 2));
+      for (const item of items) at(ago(120), () => setChecklistItem(db, NURSE, id.value, item.id, true));
+    }
+  };
+
   for (const s of ROWS) {
     const t0 = s.h != null ? startMs + s.h * H : nowMs - s.ago * MIN;
     const end = s.out != null ? startMs + s.out * H : Infinity;
@@ -244,10 +339,12 @@ export function buildSeed(now) {
     sched(when(15), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'admission', text: s.adm }));
     sched(when(30), () => addNote(db, NURSE, id.value, { kind: 'nursing', type: 'shift', text: s.nn }));
     sched(when(40), () => addNote(db, DOC, id.value, { kind: 'doctor', type: 'progress', text: s.prog }));
+    const ward = WARD[s.name];
     // ICU charting is hourly, from the start of the previous ICU day (or an hour after arrival, if later);
     // before that, and on other units, vitals are four-hourly.
     const chartFrom = s.icu ? Math.max(entryWindowStart(now).getTime(), t0 + (Number(moves.at(-1)?.[2] ?? 0) + 1) * H) : Infinity;
-    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs && t < chartFrom; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, { ...vitalsAt(s.v, n), ...(s.o2 && { o2: true }) }));
+    const regularUntil = Math.min(chartFrom, ward?.obs ? nowMs - ward.obs[0][0] * MIN : Infinity);
+    for (let n = 0, t = t0 + 5 * MIN; t <= nowMs && t < regularUntil; n++, t += 4 * H) sched(t, () => recordVitals(db, NURSE, id.value, { ...vitalsAt(s.v, n), ...(s.o2 && { o2: true }) }));
 
     // Bundle content is user-editable: skip events/ticks that no longer exist instead of failing.
     const eventInstance = type => db.state.bundleInstances.find(i => i.patientId === id.value && i.endedAt === null
@@ -284,6 +381,7 @@ export function buildSeed(now) {
     }
 
     if (s.icu) scheduleIcuChart(s, id, chartFrom, sched);
+    if (ward) scheduleWard(ward, id);
 
     if (s.out != null) {
       at(end, () => dischargePatient(db, DOC, id.value, `${buildDischargeSummary(db, id.value)}${FOLLOW_UP}\n`));

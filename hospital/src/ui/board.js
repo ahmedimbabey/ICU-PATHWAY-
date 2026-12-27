@@ -10,6 +10,11 @@ import { dayWindow } from '../time.js';
 import { rassText } from './chart-clinical.js';
 import { erStatus, erCounts, sepsisScreen, timeInEr } from '../domain/er.js';
 import { ctasChip, duration, flagged, dispositionText } from './er.js';
+import { obsStatus } from '../domain/obs.js';
+import { escalationStatus } from '../domain/escalation.js';
+import { riskStatus } from '../domain/risk.js';
+import { dischargePlanStatus } from '../domain/discharge-plan.js';
+import { obsText, escalationText, riskChips, dischargeText } from './ward.js';
 
 export const UNIT_LABELS = { er: 'ER', ward: 'Medical Ward', icu: 'ICU', discharged: 'Discharged' };
 
@@ -47,6 +52,53 @@ export const deviceChips = devices => el('div', { cls: 'chips' },
 export const ventUncharted = devices => (devices.some(d => d.type === 'intubated') ? 'ETT · no settings' : null);
 
 const ICU_HEADS = ['Vent', 'Drips', 'Lines', 'RASS', 'Balance'];
+
+const WARD_HEADS = ['Obs due', 'Escalation', 'Risk', 'Discharge'];
+
+// Open emergency escalations first, then open urgent ones, then overdue obs.
+function wardTier({ obs, escalation }) {
+  if (escalation.open) return escalation.level === 'emergency' ? 0 : 1;
+  return obs.flag === 'red' ? 2 : 3;
+}
+
+// Each ward patient with their statuses, most urgent first; `patients` come in bed order, kept within a tier.
+export function wardRows(db, patients, now) {
+  return patients.map(p => ({
+    p,
+    obs: obsStatus(db, p, now),
+    escalation: escalationStatus(db, p, now),
+    risk: riskStatus(db, p, now),
+    plan: dischargePlanStatus(p, now),
+  })).sort((a, b) => wardTier(a) - wardTier(b));
+}
+
+export function wardCounts(rows) {
+  const count = test => rows.filter(test).length;
+  return {
+    obsOverdue: count(r => r.obs.flag === 'red'),
+    escalationsOpen: count(r => r.escalation.open),
+    riskDue: count(r => r.risk.anyDue),
+    homeToday: count(r => r.plan.eddLabel === 'Today'),
+  };
+}
+
+function wardSummary(rows) {
+  const { obsOverdue, escalationsOpen, riskDue, homeToday } = wardCounts(rows);
+  const text = `Obs overdue ${obsOverdue} · Escalations open ${escalationsOpen} · Risk due ${riskDue} · Home today ${homeToday}`;
+  return el('p', { text, attrs: { 'data-testid': 'ward-summary' } });
+}
+
+// Board cells under WARD_HEADS, in order.
+function wardCells({ obs, escalation, risk, plan }) {
+  const late = escalation.informedLate || escalation.reviewLate;
+  const chips = riskChips(risk);
+  return [
+    el('div', {}, flagged(obs.flag, obsText(obs))),
+    el('div', {}, flagged(late ? 'red' : null, escalationText(escalation))),
+    el('div', {}, chips.length ? el('div', { cls: 'chips' }, ...chips) : el('span', { text: '—' })),
+    el('div', { text: dischargeText(plan) }),
+  ];
+}
 
 // Board cells under ICU_HEADS, in order. Every value carries the time it was recorded or counted from.
 function icuCells(db, patientId, now) {
@@ -158,10 +210,15 @@ export function boardView(ctx, root, { unit }) {
 
   const patients = listUnit(db, unit);
   if (unit === 'er') { erBoard(ctx, root, patients, now); return; }
+  const ward = unit === 'ward';
+  const wardList = ward ? wardRows(db, patients, now) : null;
+  if (ward) root.append(wardSummary(wardList));
   if (!patients.length) { root.append(el('p', { cls: 'muted', text: 'No patients here.' })); return; }
 
-  const heads = ['Bed', 'Name', 'Age/Sex', 'MRN', 'Diagnosis', discharged ? 'Discharged' : 'Day', ...(discharged ? [] : ['NEWS2']), ...(icu ? ICU_HEADS : []), 'Attending', 'Alerts'];
-  const rows = patients.map(p => {
+  const heads = ['Bed', 'Name', 'Age/Sex', 'MRN', 'Diagnosis', discharged ? 'Discharged' : 'Day', ...(discharged ? [] : ['NEWS2']),
+    ...(ward ? WARD_HEADS : []), ...(icu ? ICU_HEADS : []), 'Attending', 'Alerts'];
+  const rows = (wardList ?? patients.map(p => ({ p }))).map(row => {
+    const { p } = row;
     const stay = currentStay(p) ?? p.stays.at(-1);
     const link = text => el('a', { text, attrs: { href: patientHref(p) } });
     const plain = text => el('div', { text });
@@ -174,10 +231,11 @@ export function boardView(ctx, root, { unit }) {
       cell('Diagnosis', plain(p.diagnosis)),
       cell(discharged ? 'Discharged' : 'Day', discharged ? dischargedCell(p) : plain(String(dayNumber(p.admittedAt, now)))),
       discharged ? null : cell('NEWS2', news2Cell(latest, vitalsFor(db, p.id).length > 0, now)),
+      ...(ward ? wardCells(row).map((content, i) => cell(WARD_HEADS[i], content)) : []),
       ...(icu ? icuCells(db, p.id, now).map((content, i) => cell(ICU_HEADS[i], content)) : []),
       cell('Attending', plain(p.attending ?? '—')),
       cell('Alerts', alertChips(patientAlerts(db, p, now), latest?.score)),
     );
   });
-  root.append(boardTable(icu ? 'board icu-board' : 'board', heads, rows));
+  root.append(boardTable(icu ? 'board icu-board' : ward ? 'board ward-board' : 'board', heads, rows));
 }

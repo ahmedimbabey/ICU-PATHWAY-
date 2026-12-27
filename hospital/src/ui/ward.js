@@ -34,13 +34,14 @@ const RISK_CHIP_CLASS = {
 
 const chip = (cls, text) => el('span', { cls: `chip ${cls}`, text });
 
-// The ward board's chips: the falls and pressure levels of this ward stay, and `Risk due` for any tool.
+// The ward board's chips: raised falls (Morse) and pressure (Braden) risk of this ward stay, and `Risk due`
+// for any tool. The lowest levels get no chip; the chart shows every score.
 export function riskChips(status) {
   if (!status) return [];
   const { morse, braden } = status.tools;
   const chips = [];
-  if (morse.last) chips.push(chip(RISK_CHIP_CLASS[morse.last.level], `Falls ${morse.last.level}`));
-  if (braden.last) chips.push(chip(RISK_CHIP_CLASS[braden.last.level], `Braden ${braden.last.total} ${braden.last.level}`));
+  if (morse.last && morse.last.level !== 'Low') chips.push(chip(RISK_CHIP_CLASS[morse.last.level], `Falls ${morse.last.level}`));
+  if (braden.last && braden.last.level !== 'No risk') chips.push(chip(RISK_CHIP_CLASS[braden.last.level], `Braden ${braden.last.total} ${braden.last.level}`));
   if (status.anyDue) {
     const overdue = Object.values(status.tools).some(t => t.state === 'overdue');
     chips.push(chip(overdue ? 'state-overdue' : 'state-due', 'Risk due'));
@@ -206,7 +207,7 @@ function riskRows(ctx, p, now, ward) {
     const slot = el('div', {});
     const list = el('div', {});
     const buttons = toolbar();
-    if (!p.dischargedAt && can(ctx.actor.role, 'riskAssessment')) {
+    if (can(ctx.actor.role, 'riskAssessment')) {
       buttons.append(opener(slot, 'Assess', close => riskForm(ctx, p, tool, close)));
     }
     if (history.length) {

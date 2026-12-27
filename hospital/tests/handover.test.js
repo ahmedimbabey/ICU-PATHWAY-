@@ -11,6 +11,9 @@ import { startEvent } from '../src/domain/bundles.js';
 import { recordFluid, recordVent } from '../src/domain/icu-entries.js';
 import { handoverFor, saveHandoverNote } from '../src/domain/handover.js';
 import { triagePatient, markSeen, setDecision } from '../src/domain/er.js';
+import { recordReviewed, recordInformed } from '../src/domain/escalation.js';
+import { recordRisk } from '../src/domain/risk.js';
+import { setEdd, setChecklistItem, setMedicallyFit } from '../src/domain/discharge-plan.js';
 
 const at = (h, m = 0, day = 20) => new Date(2026, 11, day, h, m);
 
@@ -301,4 +304,44 @@ test('handover ER card has ER block; ward card none', () => {
   // The previous shift's page still shows the ER as it is now.
   setNow(at(19, 30));
   assert.equal(card(db, 'er', at(18, 59), waiting).er.status.losMin, 690);
+});
+
+// Staff accounts are not in an empty db, so the doctor informed is named by hand.
+test('handover ward card has ward block; ER/ICU card none', () => {
+  const { db, setNow } = makeDb(at(8));
+  const pid = admit(db, 'W1', 'ward');
+  const icu = admit(db, 'ICU1');
+  const er = admit(db, 'ER1', 'er');
+  const ward = now => card(db, 'ward', now, pid).ward;
+
+  const fresh = ward(at(8));
+  assert.deepEqual([fresh.obs.dueAt, fresh.obs.intervalMin, fresh.escalation.open, fresh.review], [at(8).toISOString(), null, false, null]);
+  assert.deepEqual(Object.values(fresh.risk.tools).map(t => t.last), [null, null, null, null]);
+  assert.deepEqual([fresh.plan.edd, fresh.plan.fit, fresh.plan.done], [null, false, 0]);
+
+  recordVitals(db, NURSE, pid, { hr: 115, sbp: 120, rr: 22, spo2: 95, temp: 37, gcs: 15 }); // NEWS2 5
+  recordRisk(db, NURSE, pid, 'must', { bmi: 2, weightLoss: 0, acutelyIll: 0 });
+  setEdd(db, DOC, pid, '2026-12-20');
+  setMedicallyFit(db, DOC, pid, true);
+  setChecklistItem(db, NURSE, pid, 'transport', true);
+  setNow(at(8, 10));
+  recordInformed(db, NURSE, pid, { doctorOther: 'Dr. Haddad' });
+  const open = ward(at(8, 20));
+  assert.deepEqual([open.obs.intervalMin, open.obs.dueAt], [60, at(9).toISOString()]);
+  assert.deepEqual([open.escalation.open, open.escalation.level, open.review], [true, 'urgent', null]);
+  assert.equal(open.escalation.informed.doctorOther, 'Dr. Haddad');
+  assert.equal(open.risk.tools.must.last.level, 'High');
+  assert.deepEqual([open.plan.eddLabel, open.plan.fit, open.plan.done, open.plan.total], ['Today', true, 1, 6]);
+
+  setNow(at(8, 30));
+  recordReviewed(db, DOC, pid, { outcome: 'Plan changed' });
+  const reviewed = ward(at(9));
+  assert.deepEqual([reviewed.escalation.open, reviewed.review.at, reviewed.review.outcome], [false, at(8, 30).toISOString(), 'Plan changed']);
+  // The review belongs to the Day shift: not on the Night card, but still on the previous-shift page.
+  assert.equal(ward(at(19, 30)).review, null);
+  setNow(at(19, 30));
+  assert.equal(ward(at(18, 59)).review.outcome, 'Plan changed');
+
+  assert.equal(card(db, 'icu', at(9), icu).ward, undefined);
+  assert.equal(card(db, 'er', at(9), er).ward, undefined);
 });

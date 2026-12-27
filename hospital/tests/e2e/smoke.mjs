@@ -1109,6 +1109,33 @@ export const STEPS = [
     await button(must, 'Save').click();
     await must.locator('text=0 Low').waitFor();
   }],
+  ['ward board flags and sorts', async ({ page }) => {
+    page.once('dialog', d => d.accept());
+    await page.click('text=Reset demo data');
+    await page.waitForFunction(() => !window.__hospital.db.state.riskAssessments.some(r => r.tool === 'must' && r.total === 0
+      && window.__hospital.db.state.patients.find(p => p.id === r.patientId).name === 'Tobias Ancrum'));
+    await page.goto(URL_ + '#/unit/ward');
+    const summary = page.locator('[data-testid="ward-summary"]');
+    await summary.waitFor();
+    check(await summary.innerText() === 'Obs overdue 2 · Escalations open 1 · Risk due 1 · Home today 2', `summary: ${await summary.innerText()}`);
+    const rows = page.locator('table.ward-board tbody tr');
+    check(await rows.count() === 8, `ward rows ${await rows.count()}`);
+    const cell = (row, label) => row.locator(`td[data-label="${label}"]`);
+    check((await cell(rows.first(), 'Escalation').innerText()).includes('Urgent · informed, not reviewed'), `first row: ${await rows.first().innerText()}`);
+    const overdue = rows.filter({ has: page.locator('td[data-label="Obs due"] .er-red') });
+    check(await overdue.count() === 2, `red obs rows ${await overdue.count()}`);
+    check((await cell(overdue.first(), 'Obs due').innerText()).includes('Overdue'), 'red obs not labelled Overdue');
+    check((await cell(rows.nth(1), 'Obs due').innerText()).includes('Overdue'), 'overdue obs not sorted after the escalation');
+    check(await rows.filter({ has: page.locator('td[data-label="Discharge"]', { hasText: 'Today' }) }).count() === 2, 'Home today rows');
+    check(await rows.locator('.chip:text-is("Risk due")').count() === 1, 'Risk due chip');
+    check(!/null|undefined|NaN/.test(await page.locator('#app').innerText()), 'bad text on the ward board');
+    await page.goto(URL_ + '#/handover/ward');
+    await page.waitForSelector('.handover-ward');
+    check(await page.locator('.handover-ward').count() === 8, 'ward blocks on the handover');
+    const text = await page.locator('main').innerText();
+    for (const part of ['Obs:', 'Escalation:', 'Risk:', 'Discharge:', 'Morse 85 High', 'EDD Today']) check(text.includes(part), `handover lacks ${part}`);
+    check(!/\b(null|undefined|NaN)\b/.test(text), 'bad text on the ward handover');
+  }],
 ];
 
 async function main() {

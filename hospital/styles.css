@@ -69,11 +69,11 @@ button,.btn{font:inherit;cursor:pointer}
 .form-row:not([hidden]){display:grid;gap:6px}
 .ctas-levels{border:1px solid var(--line);border-radius:8px;margin:0;padding:4px 10px;min-width:0}
 .ctas-levels legend{font-weight:600;font-size:14px}
-/* The ER and ICU boards have more columns: tighter cells, and they scroll sideways if they still do not fit. */
+/* The ER, ward and ICU boards have more columns: tighter cells, and they scroll sideways if they still do not fit. */
 @media (min-width:700px){
-  .board.er-board,.board.icu-board{display:block;overflow-x:auto;font-size:14px}
-  .er-board th,.icu-board th{font-size:12px;letter-spacing:0;padding:8px 5px}
-  .board.er-board td>a,.board.er-board td>div,.board.icu-board td>a,.board.icu-board td>div{padding:8px 5px}
+  .board.er-board,.board.ward-board,.board.icu-board{display:block;overflow-x:auto;font-size:14px}
+  .er-board th,.ward-board th,.icu-board th{font-size:12px;letter-spacing:0;padding:8px 5px}
+  .board.er-board td>a,.board.er-board td>div,.board.ward-board td>a,.board.ward-board td>div,.board.icu-board td>a,.board.icu-board td>div{padding:8px 5px}
 }
 .er-board td[data-label="Arrived"]>div,.er-board td[data-label="In ER"]>div{white-space:nowrap}
 .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

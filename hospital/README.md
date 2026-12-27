@@ -87,6 +87,31 @@ The NEWS2 early warning score appears in the unit board column (with an alert ch
 
 The CTAS targets, the 4 h and 6 h thresholds and the complaint list are placeholders in `src/data/er.js`. The nurse chooses the CTAS level; there is no decision support.
 
+## Ward
+
+**Obs schedule.** Each ward patient has a next-obs-due time: the latest complete vitals set of this ward stay plus an interval set by its NEWS2. With no complete set since arriving on the ward, obs are due at arrival; a partial set does not reset the clock.
+
+| NEWS2 | Frequency |
+|---|---|
+| 0 | 12-hourly |
+| 1–4 | 4-hourly |
+| 3 in a single parameter (total 4 or less), or 5–6 | Hourly |
+| 7 or more | Continuous (every 15 min) |
+
+A doctor can override the frequency on the chart, for a set time or until cancelled. A set that opens or raises an escalation ends an override that is less frequent than NEWS2 asks.
+
+**Escalation.** NEWS2 5–6, or 3 in a single parameter, opens an **Urgent** escalation; 7 or more an **Emergency** one. A nurse or doctor records **Doctor informed** and a doctor records **Reviewed**, which closes it. Informed and reviewed are due within 30 and 60 min of the triggering set (urgent), or 15 and 30 min (emergency), and show red when late.
+
+**Risk assessments.** Morse Fall Scale and Braden (redone every 24 h), Padua VTE (72 h) and MUST (7 days), scored on the chart. Each is first due 24 h after arriving on the ward. They can also be recorded in the ER and ICU.
+
+**Discharge planning.** A doctor sets the expected discharge date and **Medically fit**; nurses and doctors tick the checklist. Discharging with items left shows a warning but is not blocked. The plan is cleared when the patient leaves the ward.
+
+**Board.** The Ward board adds **Obs due** (amber within 30 min, red once overdue), **Escalation**, **Risk** (falls risk Moderate or High, Braden Mild or worse, and **Risk due**) and **Discharge**. Open emergency escalations are listed first, then urgent ones, then overdue obs, then the rest by bed. The summary line counts overdue obs, open escalations, patients with a risk assessment due and patients going home today. The board is updated when the page is redrawn.
+
+**Handover.** Ward cards add the obs frequency and next due time, the open escalation or the last review in that shift, all four risk levels and the discharge plan.
+
+The intervals, response targets, risk tools and checklist are placeholders in `src/data/ward.js`.
+
 ## Shift handover
 
 Doctors and nurses have a **Handover** link in the top bar, with tabs for ER, Ward and ICU, covering the current shift (Day 07:00–19:00 or Night 19:00–07:00).
