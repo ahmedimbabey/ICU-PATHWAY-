@@ -76,7 +76,12 @@ function renderHome() {
   const input = el('input', { attrs: { type: 'search', 'aria-label': S.searchLabel, placeholder: S.searchPlaceholder, autocomplete: 'off' } });
   input.value = query;
   const results = el('div');
-  app.append(el('h1', { text: S.appTitle }), input, results);
+  app.append(el('h1', { text: S.appTitle }), input, results,
+    el('h2', { text: S.tools }),
+    el('ul', { cls: 'list' }, el('li', { cls: 'item' },
+      el('a', { attrs: { href: 'lung-ultrasound/' } },
+        el('span', { cls: 't', text: S.lungSim }),
+        el('span', { cls: 'muted', text: S.lungSimNote })))));
 
   const draw = () => {
     results.replaceChildren();
