@@ -14,6 +14,7 @@ export const ROLES = [
 // Fictional staff for the prototype.
 export const STAFF = [
   { id: 'doc-1', loginId: 'D1001', name: 'Dr. Aldous Quill', role: 'doctor' },
+  { id: 'doc-2', loginId: 'D1002', name: 'Dr. Juno Harrow', role: 'doctor' },
   { id: 'nur-1', loginId: 'N2001', name: 'Nurse Brindle Fenn', role: 'nurse' },
   { id: 'pha-1', loginId: 'P3001', name: 'Pharm. Corva Lund', role: 'pharmacist' },
   { id: 'lab-1', loginId: 'L4001', name: 'Lab Tech Dorin Vale', role: 'lab' },
@@ -50,6 +51,9 @@ const PERMISSIONS = {
   riskAssessment: ['nurse', 'doctor'],
   edd: ['doctor'],
   dischargeChecklist: ['nurse', 'doctor'],
+  consent: ['doctor'],
+  procedure: ['doctor'],
+  timeout: ['nurse', 'doctor'],
   verifyMed: ['pharmacist'],
   resultLab: ['lab'],
   reportImaging: ['radiology'],

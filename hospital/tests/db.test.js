@@ -4,7 +4,7 @@ import { createDb, emptyState } from '../src/db.js';
 import { makeDb } from './helpers.js';
 
 const KEY = 'hospital-prototype:v1';
-const seed = () => ({ version: 3, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [] });
+const seed = () => ({ version: 4, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [] });
 const now = () => new Date('2026-12-20T08:00:00Z');
 const fakeStorage = (initial = null) => {
   const s = { data: initial, sets: [], getItem: () => s.data, setItem: (k, v) => { s.sets.push(k); s.data = v; } };
@@ -171,13 +171,30 @@ test('a stored version-1 state is replaced by the seed', () => {
   const db = createDb({ storage, now, seed });
   assert.deepEqual(db.state, seed());
   assert.deepEqual(JSON.parse(storage.data), seed());
-  assert.equal(emptyState().version, 3);
+  assert.equal(emptyState().version, 4);
 });
 
 test('a stored version-2 state is replaced by the seed', () => {
   const storage = fakeStorage(JSON.stringify({ ...seed(), version: 2, seq: 7 }));
   const db = createDb({ storage, now, seed });
   assert.deepEqual(db.state, seed());
+});
+
+test('a stored version-3 state is replaced by the seed, once', () => {
+  const storage = fakeStorage(JSON.stringify({ ...seed(), version: 3, seq: 7 }));
+  assert.deepEqual(createDb({ storage, now, seed }).state, seed());
+  let seeded = 0;
+  createDb({ storage, now, seed: () => { seeded += 1; return seed(); } });
+  assert.equal(seeded, 0);
+});
+
+test('emptyState has the consent and procedure arrays, and a state missing one reseeds', () => {
+  for (const key of ['consents', 'procedures']) {
+    assert.deepEqual(emptyState()[key], [], key);
+    const old = JSON.stringify({ ...emptyState(), [key]: undefined, seq: 7 });
+    const db = createDb({ storage: fakeStorage(old), now, seed: emptyState });
+    assert.equal(db.state.seq, 0, key);
+  }
 });
 
 test('emptyState has the ward arrays, and a state missing one reseeds', () => {

@@ -114,10 +114,10 @@ test('seed: does not throw when bundle definitions are edited or removed', () =>
   }
 });
 
-test('seed: 9 demo accounts that can sign in', () => {
+test('seed: 10 demo accounts that can sign in', () => {
   const db = dbAt(NOWS[0]);
   assert.deepEqual(listStaff(db).map(s => [s.id, s.loginId]), [
-    ['doc-1', 'D1001'], ['nur-1', 'N2001'], ['pha-1', 'P3001'], ['lab-1', 'L4001'], ['rad-1', 'R5001'],
+    ['doc-1', 'D1001'], ['doc-2', 'D1002'], ['nur-1', 'N2001'], ['pha-1', 'P3001'], ['lab-1', 'L4001'], ['rad-1', 'R5001'],
     ['adm-1', 'A9001'], ['con-card', 'C6001'], ['con-neph', 'C6002'], ['con-id', 'C6003'],
   ]);
   assert.equal(signIn(db, 'A9001', 'demo1234')?.id, 'adm-1');

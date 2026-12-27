@@ -45,6 +45,10 @@ test('signIn with correct ID and password returns the public staff record', () =
   assert.equal(db.state.audit.at(-1).patientId, null);
 });
 
+test('the second demo doctor signs in', () => {
+  assert.deepEqual(signIn(seedAccounts(), 'D1002', 'demo1234'), { id: 'doc-2', loginId: 'D1002', name: 'Dr. Juno Harrow', role: 'doctor' });
+});
+
 test('signIn trims and ignores case of the ID', () => {
   const db = seedAccounts();
   assert.equal(signIn(db, '  d1001 ', 'demo1234')?.id, 'doc-1');

@@ -23,6 +23,7 @@ Sign in with a staff ID and password; what you can do depends on the account's r
 | Staff ID | Name | Role |
 |---|---|---|
 | D1001 | Dr. Aldous Quill | Doctor |
+| D1002 | Dr. Juno Harrow | Doctor |
 | N2001 | Nurse Brindle Fenn | Nurse |
 | P3001 | Pharm. Corva Lund | Pharmacist |
 | L4001 | Lab Tech Dorin Vale | Laboratory |

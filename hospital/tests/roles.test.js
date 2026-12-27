@@ -71,3 +71,10 @@ test('ward permissions', () => {
     for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
   }
 });
+
+test('procedure and consent permissions', () => {
+  const table = { consent: ['doctor'], procedure: ['doctor'], timeout: ['nurse', 'doctor'] };
+  for (const [action, allowed] of Object.entries(table)) {
+    for (const { id } of ROLES) assert.equal(can(id, action), allowed.includes(id), `${id} ${action}`);
+  }
+});
