@@ -1,0 +1,132 @@
+// The running bill: a pure read that works each line out from the chart and prices it from the live list. Nothing is
+// written, so a bill follows the current prices (freezing it is the invoice's job).
+import { PRICE_GROUPS, STARTING_PRICES } from '../data/prices.js';
+import { ABANDONED_BEFORE_START } from '../data/theatre.js';
+import { dayNumber } from '../time.js';
+import { getPatient } from './patients.js';
+
+const HOUR = 3_600_000;
+const HALF_HOUR = HOUR / 2;
+const DAY = 24 * HOUR;
+const BED_CODES = { icu: 'bed:icu', ward: 'bed:ward' }; // ER time is charged as a visit
+const DONE_ORDER = { lab: ['resulted', 'lab', 'panel'], imaging: ['reported', 'img', 'study'], consult: ['replied', 'consult'] };
+// The part of a code before the colon, where it is not the group's own id.
+const PREFIX_GROUP = {
+  visit: 'bed', img: 'imaging', med: 'medicine', proc: 'procedure', op: 'operation', anaes: 'anaesthesia',
+  histo: 'histology', sup: 'supplies', eq: 'equipment',
+};
+
+export const formatEGP = n => `EGP ${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+
+const groupOf = code => {
+  const prefix = code.split(':')[0];
+  return PREFIX_GROUP[prefix] ?? prefix;
+};
+const groupIndex = id => PRICE_GROUPS.findIndex(g => g.id === id);
+const started = (from, to, unit) => Math.max(1, Math.ceil((Date.parse(to) - Date.parse(from)) / unit));
+const charge = (code, date, sourceId, qty = 1) => ({ code, date, sourceId, qty });
+
+// One entry per unbroken time in a unit: a change of bed within it is not a new stay.
+function unitStays(stays) {
+  const out = [];
+  for (const { unit, from, to } of stays) {
+    const last = out.at(-1);
+    if (last?.unit === unit && last.to === from) last.to = to;
+    else out.push({ unit, from, to });
+  }
+  return out;
+}
+
+// A day for each local midnight in the unit, at least one.
+const bedDays = (patient, now) => unitStays(patient.stays)
+  .filter(s => Object.hasOwn(BED_CODES, s.unit))
+  .map(s => charge(BED_CODES[s.unit], s.from, patient.id, Math.max(1, dayNumber(s.from, new Date(s.to ?? now)) - 1)));
+
+const erVisits = patient => [...(patient.erVisits ?? []), patient.er].filter(Boolean)
+  .map(er => charge('visit:er', er.arrivedAt, patient.id));
+
+const orders = list => list.filter(o => o.status === DONE_ORDER[o.type]?.[0]).map(o => {
+  const [, prefix, key] = DONE_ORDER[o.type];
+  return charge(key ? `${prefix}:${o.details[key]}` : prefix, o.resultedAt, o.id);
+});
+
+// Local days on which a continuous infusion ran at any moment: from verification until it stopped.
+function infusionDays(order, now) {
+  if (!order.details.continuous || !order.verifiedAt) return 0;
+  const from = Date.parse(order.verifiedAt);
+  const stop = order.discontinuedAt ?? order.cancelledAt;
+  // The stopping instant is not running time; a running infusion is running now.
+  const last = stop ? Date.parse(stop) - 1 : now.getTime();
+  if (stop && last < from) return 0;
+  return dayNumber(order.verifiedAt, new Date(last));
+}
+
+const infusions = (list, now) => list.filter(o => o.type === 'med')
+  .map(o => charge('med:infusion', o.verifiedAt, o.id, infusionDays(o, now)))
+  .filter(c => c.qty > 0);
+
+const doses = list => list.filter(d => d.outcome === 'given').map(d => charge('med:dose', d.at, d.id));
+
+const procedures = list => list.filter(p => p.status === 'done')
+  .map(p => charge(`proc:${p.procedureId}`, p.done.endAt, p.id));
+
+// Billed once signed out. The operation is the one the note says was performed, where there is a note.
+function caseCharges(c) {
+  const signedOut = c.who.signOut.completeAt;
+  if (c.cancelled || !signedOut) return [];
+  const performed = c.note?.operationPerformed ?? c.operationId;
+  return [
+    ...(performed === ABANDONED_BEFORE_START ? [] : [charge(`op:${performed}`, signedOut, c.id)]),
+    charge('theatre:time', signedOut, c.id, started(c.who.signIn.completeAt, signedOut, HALF_HOUR)),
+    charge(`anaes:${c.anaesthesiaType}`, signedOut, c.id),
+    ...(c.recovery?.arrivedAt ? [charge('recovery', c.recovery.arrivedAt, c.id)] : []),
+  ];
+}
+
+const specimens = list => list.flatMap(s => [
+  ...(s.received ? [charge('histo:specimen', s.received.at, s.id)] : []),
+  ...(s.frozen && s.frozenResult ? [charge('histo:frozen', s.frozenResult.at, s.id)] : []),
+]);
+
+const supplies = list => list.filter(u => !u.reversed).map(u => charge(`sup:${u.itemId}`, u.at, u.id, u.qty));
+
+// Each started 24 hours of an assignment; an open one counts to now.
+const equipment = (items, patientId, now) => items.flatMap(item => item.assignments
+  .filter(a => a.patientId === patientId && !a.reversed)
+  .map(a => charge(`eq:${item.type}`, a.from, item.id, started(a.from, a.to ?? now.toISOString(), DAY))));
+
+function priced(db, { code, date, sourceId, qty }) {
+  const entry = db.state.prices.find(p => p.code === code);
+  const name = (entry ?? STARTING_PRICES.find(p => p.code === code))?.name ?? code;
+  const unitPrice = entry?.price ?? null;
+  return { date, group: groupOf(code), code, name, qty, unitPrice, amount: (unitPrice ?? 0) * qty, priced: !!entry, sourceId };
+}
+
+const sum = lines => lines.reduce((total, line) => total + line.amount, 0);
+
+export function chargesFor(db, patientId) {
+  const patient = getPatient(db, patientId);
+  const st = db.state;
+  const now = db.now();
+  const mine = list => list.filter(x => x.patientId === patientId);
+  const requests = new Set(mine(st.histology).map(r => r.id));
+  const patientOrders = mine(st.orders);
+  const lines = [
+    ...bedDays(patient, now),
+    ...erVisits(patient),
+    ...orders(patientOrders),
+    ...doses(mine(st.doses)),
+    ...infusions(patientOrders, now),
+    ...procedures(mine(st.procedures)),
+    ...mine(st.cases).flatMap(caseCharges),
+    ...specimens(st.specimens.filter(s => requests.has(s.requestId))),
+    ...supplies(mine(st.supplyUses)),
+    ...equipment(st.equipment, patientId, now),
+  ].map(c => priced(db, c))
+    .sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || groupIndex(a.group) - groupIndex(b.group));
+  const groups = PRICE_GROUPS.flatMap(({ id, label }) => {
+    const own = lines.filter(l => l.group === id);
+    return own.length ? [{ id, label, total: sum(own) }] : [];
+  });
+  return { lines, groups, total: sum(lines) };
+}
