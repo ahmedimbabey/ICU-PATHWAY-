@@ -78,7 +78,9 @@ export function draftInvoice(db, patientId) {
     ...(unpriced ? [plural(unpriced, '1 line is not priced — price it or void it',
       `${unpriced} lines are not priced — price them or void them`)] : []),
     ...(lines.length ? [] : ['Nothing to invoice']),
-    ...([result.total, result.insurerShare, result.patientShare].some(n => n < 0) ? [`Charges fell after ${invoices.at(-1).number} — cancel it and re-issue`] : []),
+    ...(result.total < 0 ? [`Charges fell after ${invoices.at(-1).number} — cancel it and re-issue`]
+      : Math.min(result.insurerShare, result.patientShare) < 0
+        ? [`A share would be negative — cancel ${invoices.at(-1).number} and re-issue`] : []),
   ];
   return { ...result, insurance, warnings, blockers };
 }

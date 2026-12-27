@@ -98,7 +98,7 @@ Record: `{ id, patientId, scope, requested, status, approved, ref, at, by, decid
 
 - Finance records a request (amount requested, whole EGP) — status `requested`.
 - Finance records the insurer's answer: `approved` (approved = requested), `partial` (approved amount below requested) or `declined` (approved 0), with the insurer's reference (4–20 letters, digits or dashes) for approved/partial.
-- One pre-approval per scope per insurer. Its answer can be recorded or changed at any time; it never changes an issued invoice; the next invoice with lines in that scope settles the difference, because the limits are counted across all of the record's invoices (or cancel and re-issue).
+- One pre-approval per scope per insurer. Its answer can be recorded or changed at any time; it never changes an issued invoice; the next invoice with lines in that scope settles the difference, because the limits are counted across all of the record's invoices (or cancel and re-issue). A scope invoiced before any pre-approval was recorded for it had no limit; a later pre-approval limits only lines invoiced after it.
 - Only for insured patients. A pre-approval belongs to the insurer it was made with: it applies only while that is the patient's insurer (otherwise it shows "Other insurer" and is ignored).
 
 Effect on the split (no effect on what is clinically done):
@@ -131,7 +131,7 @@ The invoice shows per-line amount and insurer part, the adjustment rows, and the
 ## Invoices
 
 - Finance issues an invoice from the Charges tab. It includes every priced, not-voided line not yet invoiced, and for growing lines the quantity added since the last invoice (same key, quantity difference).
-- **Charges that went down** after an invoice (a reversed supply use, a cancelled order, an equipment assignment reversed): the next invoice carries a correction row per affected key with the negative quantity difference (a key that vanished counts its whole invoiced quantity), priced at the frozen price, and a negative insurer part in proportion. If that would make the next invoice's total negative, issuing is refused: "Charges fell after <invoice no> — cancel it and re-issue".
+- **Charges that went down** after an invoice (a reversed supply use, a cancelled order, an equipment assignment reversed): the next invoice carries a correction row per affected key with the negative quantity difference (a key that vanished counts its whole invoiced quantity), priced at the frozen price, and a negative insurer part in proportion. If that would make the next invoice's total negative, issuing is refused: "Charges fell after <invoice no> — cancel it and re-issue". A negative insurer or patient share (with a total of 0 or more) is refused too: "A share would be negative — cancel <invoice no> and re-issue".
 - Added quantity on a growing line is priced at today's price.
 - Unpriced lines block issuing ("2 lines are not priced — price them or void them").
 - An invoice with no lines cannot be issued.

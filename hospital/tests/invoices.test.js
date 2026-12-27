@@ -311,7 +311,7 @@ test('a vanished key gives back its quantity newest first, each at the price it 
 });
 
 test('an invoice whose insurer or patient share would be negative is refused', () => {
-  const fell = 'Charges fell after INV-2026-0001 — cancel it and re-issue';
+  const fell = 'A share would be negative — cancel INV-2026-0001 and re-issue';
   // A declined ICU stay gives the insurer nothing for its new day, while a fall outside it takes the insurer below 0.
   const a = insured();
   const pa = requestPreapproval(a.db, FIN, a.pid, { scope: ICU_SCOPE, requested: 9000 });
@@ -339,4 +339,42 @@ test('an invoice whose insurer or patient share would be negative is refused', (
   assert.deepEqual(d.blockers, [fell]);
   assert.throws(() => issue(b), { message: fell });
   assert.equal(b.db.state.invoices.length, 1);
+});
+
+test('a pre-approval answered after an invoice that would make a share negative is refused', () => {
+  const share = 'A share would be negative — cancel INV-2026-0001 and re-issue';
+  // Undecided at the first invoice (the insurer gave nothing for the stay), approved for 9,000 afterwards: the
+  // next invoice would give the insurer more than its total.
+  const late = insured();
+  const asked = requestPreapproval(late.db, FIN, late.pid, { scope: ICU_SCOPE, requested: 9000 });
+  assert.equal(byId(late, issue(late)).insurerShare, 0);
+  answerPreapproval(late.db, FIN, asked.id, { status: 'approved', ref: 'REF-001' });
+  late.setNow(local(23, 9));
+  const d = draftInvoice(late.db, late.pid);
+  assert.deepEqual([d.total, d.insurerShare, d.patientShare], [6000, 9000, -3000]);
+  assert.deepEqual(d.blockers, [share]);
+  assert.throws(() => issue(late), { message: share });
+  // Approved for 20,000 at the first invoice, cut to 5,000 afterwards: the insurer would give back.
+  const cut = insured();
+  const pa = requestPreapproval(cut.db, FIN, cut.pid, { scope: ICU_SCOPE, requested: 20000 });
+  answerPreapproval(cut.db, FIN, pa.id, { status: 'approved', ref: 'REF-001' });
+  assert.equal(byId(cut, issue(cut)).insurerShare, 9600);
+  answerPreapproval(cut.db, FIN, pa.id, { status: 'partial', approved: 5000, ref: 'REF-002' });
+  cut.setNow(local(23, 9));
+  const c = draftInvoice(cut.db, cut.pid);
+  assert.deepEqual([c.total, c.insurerShare, c.patientShare], [6000, -4600, 10600]);
+  assert.deepEqual(c.blockers, [share]);
+  assert.throws(() => issue(cut), { message: share });
+  assert.equal(cut.db.state.invoices.length, 1);
+});
+
+test('a scope invoiced before its pre-approval was recorded is limited only from then on', () => {
+  const s = insured({ coverPct: 100 });
+  assert.equal(byId(s, issue(s)).insurerShare, 12000);
+  const pa = requestPreapproval(s.db, FIN, s.pid, { scope: ICU_SCOPE, requested: 9000 });
+  answerPreapproval(s.db, FIN, pa.id, { status: 'partial', approved: 4000, ref: 'REF-001' });
+  s.setNow(local(23, 9));
+  const d = draftInvoice(s.db, s.pid);
+  assert.deepEqual(d.adjustments, [{ label: 'Above pre-approved amount — ICU stay from 2026-12-20', amount: 2000 }]);
+  assert.deepEqual([d.insurerShare, d.patientShare, d.blockers], [4000, 2000, []]);
 });
