@@ -21,7 +21,7 @@
 
 **Tech Stack:** plain ES modules, no build, no dependencies. Tests with `node --test`, plus the Playwright smoke test (`hospital/tests/e2e/smoke.mjs`).
 
-**Spec:** `docs/superpowers/specs/2026-12-28-hospital-theatre-design.md` (binding; its "controller's call" lines are binding too).
+**Spec:** `docs/superpowers/specs/2026-12-28-hospital-theatre-design.md` (binding; its "controller's call" lines are binding too, including the "Addition: histopathology" section).
 
 ## Global Constraints
 
@@ -476,3 +476,108 @@ Details the brief fixes:
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `npm test` and the smoke test. Expected: all PASS.
 - [ ] **Step 5: Commit** `Add the Theatres page, theatre chips, handover and sample data`.
+
+### Task 6: Histopathology domain (specimens, frozen section, requests, reports)
+
+**Files:**
+- Create:
+  - `hospital/src/data/histology.js` (the spec's lists, verbatim)
+  - `hospital/src/domain/histology.js`
+  - `hospital/tests/histology.test.js`
+- Modify:
+  - `hospital/src/roles.js`: role `pathologist`; account `pat-1` H4101 Dr. Mira Osk; permissions `logSpecimen`, `receiveSpecimen`, `reportHistology`, `reviewHistology` as in the spec.
+  - `hospital/src/db.js`: add `histology` and `specimens` arrays, and bump the version to 6.
+  - `hospital/src/domain/theatre.js`: the sign-out item `Specimens labelled`; send routine specimens at sign-out complete.
+  - `hospital/src/domain/surgery-note.js`: the note's specimens are filled in from the log.
+  - `hospital/src/domain/procedures.js`: procedure records can log specimens.
+
+**Interfaces:**
+- **Specimen record:**
+  ```
+  { id, requestId, label, letter, site, description, container, pots, frozen: boolean, takenAt, loggedBy,
+    labelledAt|null, sentAt|null, received: null|{ at, by, problem, resolved: null|{ at, by } },
+    frozenResult: null|{ category, text, at, by, surgeonTold } }
+  ```
+- **Request record:**
+  ```
+  { id, patientId, source: { kind: 'case'|'procedure', id }, clinicalDetails, createdAt, report: null|{ macro, micro, diagnosis, comment, urgent, at, by },
+    addenda: [..], reviewed: null|{ at, by } }
+  ```
+- **Produces:**
+  - Logging:
+    - `logSpecimen(db, actor, { kind, id }, { site, description, container, pots, frozen, takenAt })`. For a case, this is allowed between time out complete and sign-out complete. For a procedure, between time-out complete and done, plus up to 2 h after done.
+    - `confirmLabelled(db, actor, specimenId)`;
+    - `setClinicalDetails(db, actor, requestId, text)`, allowed until anything is sent.
+  - Lab and pathologist:
+    - `receiveSpecimen(db, actor, specimenId, { at, problem })`;
+    - `resolveSpecimenProblem(db, actor, specimenId)` (doctor roles);
+    - `recordFrozenResult(db, actor, specimenId, { category, text, surgeonTold })`. `surgeonTold` must be the case surgeon or a surgeon on the case; for a procedure, the operator.
+    - `reportHistology(db, actor, requestId, { macro, micro, diagnosis, comment, urgent })`. Allowed only when every non-frozen specimen is received. Written once.
+    - `addHistologyAddendum(db, actor, requestId, text)`.
+  - Team: `reviewHistology(db, actor, requestId)`.
+  - Status and lists:
+    - `histologyStatus(db, req, now)` returns `{ label, chips: [..] }`. Labels: `Not sent`, `Sent`, `Received`, `Reported`, `Reviewed`. The chip texts are exactly those in the spec. `Frozen section overdue` applies after 20 min.
+    - `histologyQueue(db)` returns `{ frozen: [...], toReceive: [...], toReport: [...] }`.
+    - `histologyFor(db, patientId)`.
+- **Label numbers:** `H-<yy>-<NNNN>-<A..>`. NNNN is a per-year counter kept in state (`st.histologySeq`).
+- **Frozen sections** are sent at logging. Routine specimens are sent at case sign-out complete, or at procedure done (or when logged after done).
+- **WHO sign out** `specimens` item: refused until every logged specimen on the case has `labelledAt`.
+
+- [ ] **Step 1: Write failing tests:**
+  - Logging:
+    - log windows (before time out refused; after sign out refused);
+    - label format and letters A, B…;
+    - a frozen section is sent immediately;
+    - the sign-out `specimens` tick is refused until labelled;
+    - sign out sends the routine specimens;
+    - the operation note lists the labels.
+  - Lab and pathologist:
+    - receive by lab only; a problem shows `Specimen problem` until resolved;
+    - the frozen result by the pathologist only; `surgeonTold` is validated; overdue after 20 min;
+    - report refused until all received; written once; the addendum keeps the original; `urgent` gives the `Urgent histology` chip until reviewed;
+    - review by doctor roles only.
+  - The queue groups and order.
+  - A procedure (`bone_marrow`) can log a specimen and the request flows the same way.
+  - The audit strings are exact. Discharged patients are read-only for the team; the lab and pathologist can still receive and report specimens of discharged patients.
+- [ ] **Step 2: Run** `npm test`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `npm test`. Expected: all PASS.
+- [ ] **Step 5: Commit** `Add histopathology specimens, frozen sections, requests and reports`.
+
+### Task 7: Histopathology queue, specimen UI, chips, handover, seed, README
+
+**Files:**
+- Modify:
+  - `hospital/src/ui/queues.js` or a new `hospital/src/ui/histology.js`: the Histopathology queue.
+  - `hospital/src/ui/app.js`: `QUEUE_BY_ROLE` gets `pathologist` → histopathology; `lab` sees a Histopathology link next to Lab.
+  - `hospital/src/ui/surgery.js` and `hospital/src/ui/procedures.js`: the Specimens block.
+  - The chart results area, `hospital/src/ui/board.js`, `hospital/src/ui/theatre.js`, and handover in domain and UI.
+  - `hospital/src/seed.js`, `hospital/README.md`, `hospital/tests/e2e/smoke.mjs`.
+
+**Specimens block:**
+- the log table (label, site, container, pots, frozen, status);
+- **Log specimen**: theatre nurse or surgeon; doctor roles on a procedure;
+- **Confirm labelled** for each specimen;
+- **Print label**: a small printable page `#/specimen/<id>/label` with the label number, patient name, MRN, date of birth (or `Not recorded`), site and date;
+- the frozen-section result, shown prominently;
+- the report when it arrives, with **Reviewed** for doctor roles;
+- **Resolve** for specimen problems.
+
+**Queue:**
+- frozen sections in red, with minutes since sent and the result form (pathologist);
+- **Receive** (lab tech), with the time and a problem select;
+- **Report** form (pathologist): macro, micro, diagnosis, comment, an urgent tick, and a confirm.
+
+**Chips, handover and seed:**
+- Chips and handover lines as in the spec.
+- Seed: every spec sample item, built through domain functions and timed. Keep earlier smoke steps' patients intact.
+- README: a Histopathology section covering both specimen kinds, the roles and the new H4101 account.
+
+- [ ] **Step 1: Write the smoke steps:**
+  - **`frozen section during an operation`:** on the seeded in-progress case, T8101 logs a lymph-node frozen section. As H4101: it is at the top of the queue in red; record `Margins clear`, with surgeon told S7001. Back on the case card: the result shows.
+  - **`routine specimen to report and review`:** log an appendix on a case and confirm it labelled; sign out; as L4001, receive it; as H4101, report it urgent; as S7001, the chip `Urgent histology` shows, then press Reviewed and it clears.
+  - **Label page:** shows the label number.
+- [ ] **Step 2: Run** them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `npm test` and the smoke test. Expected: all PASS.
+- [ ] **Step 5: Commit** `Add the histopathology queue, specimen logging and labels, chips, handover and sample data`.

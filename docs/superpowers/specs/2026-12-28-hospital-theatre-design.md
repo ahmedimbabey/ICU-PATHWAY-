@@ -387,3 +387,102 @@ Existing permissions widened to include surgeon and anaesthetist: `doctorNote`, 
   - book → surgical and anaesthesia consent on the tablet → pre-op → sign in refused before consent, allowed after → time out → sign out → operation note → recovery → discharge;
   - the Theatres page order and summary;
   - the additional-procedure rule.
+
+## Addition: histopathology (user request)
+
+The user asked for histopathology samples. They chose a **separate pathologist role**, and asked whether samples are taken during the operation. They are, in two ways, and both are covered here. The same flow also serves bedside procedures that send tissue, such as a bone marrow biopsy.
+
+### Two kinds of specimen
+
+1. **Routine specimen** (most specimens): tissue taken during the operation and sent for the full report.
+   - The **theatre nurse logs it when it is taken**, between time out and sign out.
+   - The log records the time, the site from a list, a description, the container (`Formalin`, `Fresh`, `Other`) and the number of pots.
+   - Each specimen gets a label number: `H-<yy>-<4-digit seq>-<letter>`, where the letter is A, B, C… within one request.
+   - The label can be printed from the case card.
+2. **Frozen section** (urgent, while the patient is still asleep): a specimen marked `Frozen section — patient in theatre`. Its result can change what the surgeon does next, for example clearing margins or deciding whether to remove lymph nodes.
+   - **Sending:** it goes to the top of the queue in red, with a timer from sent.
+   - **Rapid result:** the pathologist records one of `Benign`, `Malignant`, `Margins clear`, `Margins involved`, `Inadequate sample`, `Deferred to final report`, plus optional text.
+   - **Telling the surgeon:** the pathologist records the result time and the surgeon told, chosen from the case's surgeons.
+   - **On the case card:** the result shows in the operating room straight away.
+   - **Afterwards:** the same tissue continues to the full report.
+   - **Target:** a placeholder of 20 minutes from sent to result. The queue and case card show `Frozen section overdue` after that.
+
+### Request and steps
+
+- **One request per case,** or one per procedure record.
+  - **Created:** when the first specimen is logged.
+  - **Clinical details:** prefilled from the indication and the operation, editable until sent.
+  - **Sent:** at sign out, all routine specimens are sent. A frozen section is sent as soon as it is logged.
+- **WHO sign-out item "Specimens labelled":** it can be ticked only when every logged specimen has been confirmed as labelled (a tick per specimen) or when no specimens were logged.
+- **Operation note:** the `specimens` field fills itself from the log and lists the label numbers.
+- **Each specimen's steps:**
+
+  | Step | Who |
+  |---|---|
+  | `Sent` | theatre staff |
+  | `Received in lab` | lab technician, permission `receiveSpecimen` |
+  | `Reported` | pathologist, permission `reportHistology` |
+
+  - **On receipt:** the lab technician records the time received and any problem: `None`, `Unlabelled`, `Leaking`, `Wrong container`, `No request form`.
+  - **If there is a problem:** a specimen received with a problem other than `None` shows `Specimen problem` to the team until a surgeon records `Resolved`.
+- **Report** (one per request, written once with dated addenda, like the operation note):
+  - macroscopic description, microscopic description, diagnosis and comment;
+  - an **Urgent / unexpected finding** tick.
+- **Review:** the surgeon (any surgeon, or the requesting doctor for a procedure) marks the report `Reviewed`. Until then the chips show.
+
+### Who
+
+**New role:** `pathologist` (label `Pathologist`). It is a doctor-type role for reading the chart, but it is not added to `DOCTOR_ROLES`: pathologists don't write clinical notes, orders or consent.
+
+**Sample account:** `pat-1` H4101, Dr. Mira Osk, password `demo1234`.
+
+**Permissions:**
+
+| Permission | Roles |
+|---|---|
+| `logSpecimen` | theatre_nurse, surgeon (for bedside procedures: doctor roles) |
+| `receiveSpecimen` | lab |
+| `reportHistology` | pathologist |
+| `reviewHistology` | doctor roles |
+
+### Where it shows
+
+- **Histopathology queue** (`#/queue/histopathology`), for the lab and pathologist roles:
+  - frozen sections waiting, at the top, in red, with minutes since sent;
+  - then specimens to receive;
+  - then requests to report, oldest first.
+
+  The pathologist's start page is this queue.
+- **Chart:**
+  - the Surgery tab card has a Specimens block (the log, labels, frozen-section result, status);
+  - the procedure card does the same;
+  - reports appear in the chart's results area with the other results.
+- **Chips** in the header and on unit boards:
+  - `Histology pending`;
+  - `Frozen section pending` (red);
+  - `Histology reported — review`;
+  - `Urgent histology` (red, until reviewed);
+  - `Specimen problem`.
+- **Theatres page:** a `Frozen section pending` chip on the case row.
+- **Handover:** histology pending, reported awaiting review, and urgent findings.
+- **Audit**, fixed strings only:
+  - `Specimen logged: <site>`, `Frozen section sent: <site>`, `Frozen section result: <category>`;
+  - `Specimens sent`, `Specimen received`, `Specimen problem: <problem>`, `Specimen problem resolved`;
+  - `Histology reported`, `Histology reported (urgent)`, `Histology addendum`, `Histology reviewed`.
+
+### Sample data
+
+- an appendix from today's completed appendicectomy, reported and reviewed;
+- a gallbladder from yesterday, received but not yet reported;
+- a skin lesion just sent from a debridement;
+- a lymph-node frozen section from the operation in progress, waiting for its rapid result;
+- an urgent unexpected finding, reported and waiting for review;
+- one specimen received `Leaking`.
+
+### Lists (placeholders in `src/data/histology.js`)
+
+- `SPECIMEN_SITES`: `Appendix`, `Gallbladder`, `Bowel`, `Hernia sac`, `Skin lesion`, `Soft tissue`, `Lymph node`, `Bone`, `Bone marrow`, `Amputated limb`, `Other`.
+- `CONTAINERS`: `Formalin`, `Fresh`, `Other`.
+- `FROZEN_RESULTS`: `Benign`, `Malignant`, `Margins clear`, `Margins involved`, `Inadequate sample`, `Deferred to final report`.
+- `RECEIPT_PROBLEMS`: `None`, `Unlabelled`, `Leaking`, `Wrong container`, `No request form`.
+- `FROZEN_TARGET_MIN`: 20.
