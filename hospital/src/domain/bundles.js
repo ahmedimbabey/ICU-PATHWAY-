@@ -82,19 +82,29 @@ export function startEvent(db, actor, patientId, type, { site = null, insertedAt
   const patient = getPatient(db, patientId);
   guardActive(patient);
   if (!EVENT_TYPES.some(e => e.id === type)) throw new Error(`Unknown event ${type}`);
-  if (db.state.events.some(e => e.patientId === patientId && e.type === type && e.endedAt === null)) {
+  if (eventActive(db, patientId, type)) {
     throw new Error('Event already active');
   }
   checkInsertion(type, site, insertedAt, db.now());
-  const unit = currentStay(patient).unit;
-  const id = db.commit(actor, 'event-start', patientId, `Event started: ${startSummary(type, site)}`, st => {
-    const at = db.now().toISOString();
-    const event = { id: db.id('ev'), patientId, type, at, by: who(actor), endedAt: null, site, insertedAt: insertedAt === undefined ? at : iso(insertedAt) };
-    st.events.push(event);
-    startInstances(db, st, patientId, BUNDLES.filter(b => b.units.includes(unit) && triggeredBy(b, type)), at);
-    return event.id;
-  });
+  const id = db.commit(actor, 'event-start', patientId, eventStartSummary(type, site),
+    st => startEventIn(st, db, actor, patientId, type, { site, insertedAt }).id);
   return structuredClone(getEvent(db, id));
+}
+
+export const eventStartSummary = (type, site) => `Event started: ${startSummary(type, site)}`;
+
+export const eventActive = (db, patientId, type) =>
+  db.state.events.some(e => e.patientId === patientId && e.type === type && e.endedAt === null);
+
+// Adds the event and starts the bundles it triggers. Must run inside a commit; the caller checks
+// permission, the patient, the site and time, that the event is not already active, and logs the audit.
+export function startEventIn(draft, db, actor, patientId, type, { site = null, insertedAt } = {}) {
+  const unit = currentStay(draft.patients.find(p => p.id === patientId)).unit;
+  const at = db.now().toISOString();
+  const event = { id: db.id('ev'), patientId, type, at, by: who(actor), endedAt: null, site, insertedAt: insertedAt === undefined ? at : iso(insertedAt) };
+  draft.events.push(event);
+  startInstances(db, draft, patientId, BUNDLES.filter(b => b.units.includes(unit) && triggeredBy(b, type)), at);
+  return event;
 }
 
 export function endEvent(db, actor, eventId) {

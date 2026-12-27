@@ -47,11 +47,14 @@ function person(input, message) {
 }
 
 // Optional only for verbal consent. An untouched form section counts as no witness.
-function witnessFrom(db, input, required) {
+// A witness picked from the staff list takes that name, whatever was typed.
+function witnessFrom(db, actor, input, required) {
   if (!required && !text(input?.name) && !input?.staffId && !input?.signature) return null;
-  const { name, signature } = person(input, 'Witness name and signature are required');
-  const staffId = input.staffId || null;
-  if (staffId && !findStaff(db, staffId)) throw new Error('Unknown staff member');
+  const staffId = input?.staffId || null;
+  const staff = staffId && findStaff(db, staffId);
+  if (staffId && !staff) throw new Error('Unknown staff member');
+  if (staffId === actor.id) throw new Error('The consenting doctor cannot be the witness');
+  const { name, signature } = person(staff ? { ...input, name: staff.name } : input, 'Witness name and signature are required');
   return { name, staffId, signature };
 }
 
@@ -74,7 +77,7 @@ function textList(value, label) {
   return value.map(text).filter(Boolean);
 }
 
-function sideFor(procedure, side) {
+export function sideFor(procedure, side) {
   if (!procedure.sides) {
     if (side) throw new Error('This procedure has no side');
     return null;
@@ -84,6 +87,15 @@ function sideFor(procedure, side) {
 }
 
 const recordById = (db, id) => structuredClone(db.state.consents.find(c => c.id === id));
+
+export const consentSummary = (procedure, type) => `Consent signed: ${procedure.name} (${type})`;
+
+// Stores a newly signed consent. Must run inside a commit; the caller validates `fields`.
+export function addConsent(db, st, fields) {
+  const record = { id: db.id('c'), ...fields, signedAt: db.now().toISOString(), withdrawn: null, usedBy: null, usedAt: null };
+  st.consents.push(record);
+  return record;
+}
 
 export function signConsent(db, actor, patientId, input) {
   assertCan(actor, 'consent');
@@ -112,18 +124,14 @@ export function signConsent(db, actor, patientId, input) {
     interpreter: interpreterFrom(input.interpreter),
     unableToSign,
     consenter: written && !unableToSign ? person(input.consenter, 'Consenter name and signature are required') : null,
-    witness: witnessFrom(db, input.witness, written || unableToSign),
+    witness: witnessFrom(db, actor, input.witness, written || unableToSign),
     doctor: { id: actor.id, name: actor.name, signature: cleanSignature(input.doctorSignature) },
     secondDoctor: null,
     emergencyReason: null,
     emergencyOther: null,
   };
 
-  const id = db.commit(actor, 'consent-signed', patientId, `Consent signed: ${procedure.name} (${type})`, st => {
-    const record = { id: db.id('c'), ...fields, signedAt: db.now().toISOString(), withdrawn: null, usedBy: null, usedAt: null };
-    st.consents.push(record);
-    return record.id;
-  });
+  const id = db.commit(actor, 'consent-signed', patientId, consentSummary(procedure, type), st => addConsent(db, st, fields).id);
   return recordById(db, id);
 }
 
@@ -134,6 +142,7 @@ export function withdrawConsent(db, actor, consentId, reason) {
   guardActive(getPatient(db, consent.patientId));
   if (!WITHDRAW_REASONS.includes(reason)) throw new Error('Unknown reason');
   if (consent.withdrawn) throw new Error('Consent already withdrawn');
+  if (consent.usedBy) throw new Error('Consent already used by a procedure');
   db.commit(actor, 'consent-withdrawn', consent.patientId, `Consent withdrawn: ${reason}`, st => {
     st.consents.find(c => c.id === consentId).withdrawn =
       { at: db.now().toISOString(), by: { name: actor.name, role: actor.role }, reason };

@@ -287,3 +287,36 @@ test('state precedence: withdrawn, used, discharged, expired', () => {
   assert.equal(consentState(db, { ...c, usedBy: 'pr-1' }, far), 'used');
   assert.equal(consentState(db, { ...c, usedBy: 'pr-1', withdrawn: {} }, far), 'withdrawn');
 });
+
+test('a used consent cannot be withdrawn', () => {
+  const { db, pid } = setup();
+  const c = signConsent(db, DOC, pid, written());
+  db.commit(DOC, 'x', pid, 'x', st => useConsent(st, c.id, 'pr-1', START.toISOString()));
+  assert.throws(() => withdrawConsent(db, DOC, c.id, 'Patient withdrew'), { message: 'Consent already used by a procedure' });
+  assert.equal(db.state.consents[0].withdrawn, null);
+});
+
+test('a staff witness takes the staff name, and cannot be the consenting doctor', () => {
+  const { db, pid } = setup();
+  for (const name of ['', 'Someone Else']) {
+    const c = signConsent(db, DOC, pid, written({ witness: { name, staffId: 'nur-1', signature: SIG } }));
+    assert.equal(c.witness.name, 'Nurse Brindle Fenn');
+  }
+  refused(written({ witness: { name: 'Me', staffId: DOC.id, signature: SIG } }), 'The consenting doctor cannot be the witness');
+});
+
+test('stored signatures are the cleaned copy', () => {
+  const { db, pid } = setup();
+  const dirty = { ...SIG, extra: '<script>' };
+  const c = signConsent(db, DOC, pid, written({
+    consenter: { name: 'A', signature: dirty }, witness: { name: 'W', signature: dirty }, doctorSignature: dirty,
+  }));
+  assert.deepEqual([c.consenter.signature, c.witness.signature, c.doctor.signature], [SIG, SIG, SIG]);
+});
+
+test('no withdrawal for a discharged patient', () => {
+  const { db, pid } = setup();
+  const c = signConsent(db, DOC, pid, written());
+  dischargePatient(db, DOC, pid, 'Home');
+  assert.throws(() => withdrawConsent(db, DOC, c.id, 'Patient withdrew'), { message: 'Patient is discharged' });
+});
