@@ -533,7 +533,7 @@ test('seed: a full anaesthetic record and an open one, whatever the clock', () =
       const [c] = casesFor(db, db.state.patients.find(p => p.name === name).id);
       return { c, record: anaestheticFor(db, c.id) };
     };
-    assert.equal(db.state.anaesthetics.length, 2);
+    assert.equal(db.state.anaesthetics.length, 6);
     // Every entry from the minute of sign in up to the ISO time `until`, none struck.
     const within = ({ c, record }, until) => {
       const from = Math.floor(Date.parse(c.who.signIn.completeAt) / 60_000) * 60_000;
@@ -574,6 +574,24 @@ test('seed: a full anaesthetic record and an open one, whatever the clock', () =
     assert.equal(Date.parse(lastVitals.at), now.getTime());
     assert.equal(anaestheticFlags(db, live.c, now).vitalsGap, false);
 
+    // Every other case signed out under a general or regional anaesthetic has a short finished record, so the
+    // Theatres list does not show it as open for good.
+    const signedOut = db.state.cases.filter(c => c.who.signOut.completeAt && c.anaesthesiaType !== 'Local' && !c.cancelled);
+    assert.equal(signedOut.length, 5);
+    for (const c of signedOut) {
+      const record = anaestheticFor(db, c.id);
+      assert.equal(record.assessment.status, 'complete');
+      assert.ok(record.induction && record.end);
+      assert.equal(anaestheticFlags(db, c, now).recordOpen, false);
+      if (c.id === done.c.id) continue;
+      const vitals = record.entries.filter(e => e.kind === 'vitals');
+      assert.ok(vitals.length >= 3 && vitals.length <= 4);
+      within({ c, record }, record.end.at);
+    }
+    const spinal = signedOut.find(c => c.anaesthesiaType === 'Spinal');
+    assert.equal(anaestheticFor(db, spinal.id).induction.airway.device, 'None');
+    assert.ok(anaestheticFor(db, spinal.id).induction.regional);
+
     assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
     const audit = db.state.audit.filter(a => a.action.startsWith('anaesthetic'));
     assert.ok(audit.length && audit.every(a => ANAESTHETIC_AUDIT.includes(a.summary)));
@@ -600,9 +618,9 @@ test('seed: does not throw when an anaesthesia list value it uses is removed', (
   for (const [label, list, value, used] of removals) {
     without(list, x => (x.name ?? x) === value, () => {
       const records = dbAt(NOWS[0]).state.anaesthetics;
-      assert.equal(records.length, 2, label);
+      assert.equal(records.length, 6, label);
       assert.ok(records.every(r => r.assessment.status === 'complete' && r.induction), label);
-      assert.equal(records.filter(r => r.end).length, 1, label);
+      assert.equal(records.filter(r => r.end).length, 5, label);
       assert.ok(records.every(r => !used(r).includes(value)), label);
     });
   }
@@ -613,8 +631,8 @@ test('seed: skips the step when an anaesthesia list is emptied', () => {
   for (const [label, list] of Object.entries(lists)) {
     without(list, () => true, () => {
       const records = dbAt(NOWS[0]).state.anaesthetics;
-      assert.equal(records.length, 2, label);
-      const ended = ['AIRWAY_DEVICES', 'END_AIRWAY', 'END_STATE'].includes(label) ? 0 : 1;
+      assert.equal(records.length, 6, label);
+      const ended = ['AIRWAY_DEVICES', 'END_AIRWAY', 'END_STATE'].includes(label) ? 0 : 5;
       assert.equal(records.filter(r => r.end).length, ended, label);
     });
   }

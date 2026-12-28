@@ -31,7 +31,7 @@ import { RISK_TOOLS, DISCHARGE_CHECKLIST } from './data/ward.js';
 import { saveAssessment, recordInduction, addEntry, endAnaesthetic, addAnaestheticAddendum } from './domain/anaesthesia.js';
 import {
   ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, AIRWAY_PLANS, AIRWAY_DEVICES, LARYNGOSCOPY_GRADES,
-  DRUGS, FLUIDS, VENT_MODES, END_AIRWAY, END_STATE, RECOVERY_INSTRUCTIONS,
+  REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES, REGIONAL_SIDES, DRUGS, FLUIDS, VENT_MODES, END_AIRWAY, END_STATE, RECOVERY_INSTRUCTIONS,
 } from './data/anaesthesia.js';
 import {
   PROCEDURES, CONSENT_TYPES, EMERGENCY_REASONS, WITHDRAW_REASONS, ABANDON_REASONS, TIMEOUT_CHECKLIST,
@@ -276,7 +276,8 @@ const SEED_PROCEDURES = {
 // note.times = into theatre, anaesthesia start, knife to skin, closure, out of theatre. recovery: aldrete =
 // [when, points of each item], discharge = [when, destination].
 // anaesthetic: the anaesthesia record. assessed, induced, ended, addendum = when; vitals are charted every 5 minutes
-// from induction until `ended`, or until now while it is open. profile: hr, sbp, dbp at induction; asa; weight; height.
+// from induction until `ended`, or until now while it is open, or only at `vitalsAt` where given. vitals: hr, sbp,
+// dbp at induction; asa; weight; height. plan, device, inPlace, endAirway, endState: where not the usual tube.
 // specimens: each logged and confirmed as labelled at `at` (frozen = a frozen section), received = [when, problem].
 // histology: the report on them, with `at` when it is written and `reviewed` when the surgeon reviews it.
 const SEED_CASES = [
@@ -306,7 +307,12 @@ const SEED_CASES = [
     anaesthesia: 'Spinal', consents: [['surgical', 490], ['anaesthesia', 485]], preop: 300, signIn: 200, timeOut: 190, signOut: 65,
     specimens: [{ at: 80, site: 'Hernia sac', description: 'Hernia sac', received: [40, 'Leaking'] }],
     note: { at: 50, times: [205, 198, 185, 70, 62], findings: 'Indirect hernia, mesh repair', implants: 'Polypropylene mesh', bloodLoss: 30 },
-    recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] } },
+    recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] },
+    anaesthetic: {
+      assessed: 250, induced: 198, ended: 62, vitalsAt: [198, 150, 100, 65], asa: 2, weight: 82, height: 178,
+      vitals: [72, 134, 80], plan: 'Not applicable', device: 'None', endAirway: 'Not applicable',
+      entries: [[198, 'drug', { drug: 'Bupivacaine 0.5%', dose: 2.6 }]],
+    } },
   { name: 'Maribel Tashe', op: 'laparotomy', book: 480, list: 1, urgency: 'Urgent', indication: 'Perforated sigmoid diverticulitis',
     consents: [['surgical', 470], ['anaesthesia', 465], ['blood', 460]], preop: 150, signIn: 80, timeOut: 70,
     specimens: [{ at: 12, site: 'Lymph node', description: 'Mesenteric lymph node', container: 'Fresh', frozen: true }],
@@ -332,13 +338,21 @@ const SEED_CASES = [
       diagnosis: 'Ischaemic small bowel with an unexpected neuroendocrine tumour' },
     note: { at: 135, times: [255, 248, 232, 150, 142], findings: 'Ischaemic small bowel, resected', bloodLoss: 400,
       covered: 'Bowel resection' },
-    recovery: { arrive: 140, aldrete: [100, [2, 2, 1, 2, 2]], discharge: [90, 'icu'] } },
+    recovery: { arrive: 140, aldrete: [100, [2, 2, 1, 2, 2]], discharge: [90, 'icu'] },
+    anaesthetic: {
+      assessed: 252, induced: 248, ended: 142, vitalsAt: [248, 215, 180, 145], asa: 4, weight: 68, height: 160,
+      vitals: [124, 88, 50], endAirway: 'Remains intubated', endState: 'Intubated and ventilated', entries: [],
+    } },
   { name: 'Perdita Wexcombe', op: 'lap_chole', yesterday: true, book: 0, list: 0, day: -1, urgency: 'Urgent', indication: 'Acute cholecystitis',
     surgeon: SURGEON_2.id, consents: [['surgical', 10], ['anaesthesia', 20]], preop: 60, signIn: 90, timeOut: 105, signOut: 192,
     specimens: [{ at: 180, site: 'Gallbladder', description: 'Gallbladder with stones', received: [260] }],
     note: { at: 210, times: [80, 85, 110, 185, 195], findings: 'Inflamed gallbladder. Incidental right ovarian cyst.',
       bloodLoss: 50, notDone: 'Right ovarian cyst, about 6 cm' },
-    recovery: { arrive: 205, aldrete: [235, [2, 2, 2, 2, 2]], discharge: [245, 'unit'] } },
+    recovery: { arrive: 205, aldrete: [235, [2, 2, 2, 2, 2]], discharge: [245, 'unit'] },
+    anaesthetic: {
+      assessed: 70, induced: 92, ended: 195, vitalsAt: [92, 125, 160, 192], asa: 1, weight: 58, height: 165,
+      vitals: [76, 118, 72], entries: [],
+    } },
   { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 28, list: 0, day: 1, urgency: 'Elective', indication: 'Locked left knee, rebooked',
     anaesthesia: 'Regional block', consents: [['surgical', 26], ['anaesthesia', 24]] },
   { name: 'Orin Vexley', op: 'debridement', side: 'Right', book: 20, list: 0, day: 1, minutes: 30, urgency: 'Elective',
@@ -348,7 +362,12 @@ const SEED_CASES = [
     consents: [['surgical', 145], ['anaesthesia', 140]], preop: 90, signIn: 65, timeOut: 55, signOut: 20,
     specimens: [{ at: 35, site: 'Skin lesion', description: 'Ulcer edge from the right buttock' }],
     note: { at: 12, times: [62, 58, 48, 24, 18], findings: 'Sloughy ulcer, debrided to bleeding tissue', bloodLoss: 10 },
-    recovery: { arrive: 10, aldrete: [7, [2, 2, 2, 1, 2]], discharge: [4, 'unit'] } },
+    recovery: { arrive: 10, aldrete: [7, [2, 2, 2, 1, 2]], discharge: [4, 'unit'] },
+    // On the ICU ventilator: the tube was already in place, and he goes back on it.
+    anaesthetic: {
+      assessed: 85, induced: 58, ended: 18, vitalsAt: [58, 45, 32, 20], asa: 3, weight: 75, height: 180,
+      vitals: [84, 128, 74], inPlace: true, endAirway: 'Remains intubated', endState: 'Intubated and ventilated', entries: [],
+    } },
 ];
 
 // Out-of-range picks are clamped, as the tools in data/ward.js are user-editable.
@@ -672,10 +691,14 @@ export function buildSeed(now) {
   // Its lists are user-editable: a value that has gone is replaced by the first of its list, and a drug, a fluid or a
   // step with nothing left to choose from is left out.
   const scheduleAnaesthetic = (spec, booked, step, type) => {
-    const { assessed, induced, ended, addendum, asa, weight, height, entries, vitals: [hr, sbp, dbp] } = spec.anaesthetic;
+    const {
+      assessed, induced, ended, addendum, asa, weight, height, entries, vitals: [hr, sbp, dbp], vitalsAt,
+      plan: wantedPlan = 'Endotracheal tube', device: wantedDevice = 'Endotracheal tube', inPlace = false,
+      endAirway = 'Extubated awake', endState = 'Awake',
+    } = spec.anaesthetic;
     const pick = (list, wanted) => (list.includes(wanted) ? wanted : list[0]);
     step(assessed, () => {
-      const plan = pick(AIRWAY_PLANS, 'Endotracheal tube');
+      const plan = pick(AIRWAY_PLANS, wantedPlan);
       const fields = {
         asa: pick(ASA_GRADES, asa), mallampati: pick(MALLAMPATI, 2), mouthOpening: MOUTH_OPENING[0],
         neckMovement: NECK_MOVEMENT[0], dentition: DENTITION[0], weight, height, airwayPlan: plan ? [plan] : [],
@@ -686,11 +709,17 @@ export function buildSeed(now) {
       saveAssessment(db, ANAES, booked.id, fields, { complete });
     });
     step(induced, () => {
-      const device = pick(AIRWAY_DEVICES, 'Endotracheal tube');
+      const device = pick(AIRWAY_DEVICES, wantedDevice);
       const grade = pick(LARYNGOSCOPY_GRADES, 1);
       if (!device || (device === 'Endotracheal tube' && grade === undefined)) return;
+      // A spinal at L3–4 with a fine pencil-point needle, in the midline.
+      const regional = REGIONAL_TYPES.includes(type) ? {
+        site: pick(REGIONAL_SITES[type] ?? [], 'L3–4'), gauge: 25, needleType: pick(NEEDLE_TYPES, 'Pencil-point'),
+        side: pick(REGIONAL_SIDES, 'Not applicable'),
+      } : null;
+      if (regional && [regional.site, regional.needleType, regional.side].includes(undefined)) return;
       recordInduction(db, ANAES, booked.id, {
-        at: clock.toISOString(), airway: { device, size: 7.5, grade, attempts: 1 }, regional: null,
+        at: clock.toISOString(), airway: { device, size: 7.5, grade, attempts: 1, inPlace }, regional,
       });
     });
     const add = (m, kind, values) => step(m, () => addEntry(db, ANAES, booked.id, kind, values));
@@ -701,15 +730,17 @@ export function buildSeed(now) {
       else if (VENT_MODES.length) add(m, kind, { ...values, mode: pick(VENT_MODES, values.mode) });
     }
     // Every 5 minutes, up to the end; an open record is charted up to now.
-    for (let m = induced, n = 0; m >= (ended ?? 0); m -= 5, n++) {
+    const every5 = [];
+    for (let m = induced; m >= (ended ?? 0); m -= 5) every5.push(m);
+    (vitalsAt ?? every5).forEach((m, n) => {
       const wave = [0, -3, -6, -4, -2, 1][n % 6];
       add(m, 'vitals', { hr: hr + wave, sbp: sbp + 2 * wave, dbp: dbp + wave, spo2: 99 - (n % 3 ? 0 : 1), etco2: n % 2 ? 4.8 : 5 });
-    }
+    });
     if (ended == null) return;
     const record = () => db.state.anaesthetics.find(r => r.caseId === booked.id);
     step(ended, () => {
-      const airway = pick(END_AIRWAY, 'Extubated awake');
-      const state = pick(END_STATE, 'Awake');
+      const airway = pick(END_AIRWAY, endAirway);
+      const state = pick(END_STATE, endState);
       if (!record()?.induction || !airway || !state) return;
       endAnaesthetic(db, ANAES, booked.id, {
         at: clock.toISOString(), airway, state, handedTo: THEATRE_NURSE.id,
