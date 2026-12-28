@@ -29,7 +29,10 @@ import { recordRisk } from './domain/risk.js';
 import { setEdd, setMedicallyFit, setChecklistItem } from './domain/discharge-plan.js';
 import { RISK_TOOLS, DISCHARGE_CHECKLIST } from './data/ward.js';
 import { saveAssessment, recordInduction, addEntry, endAnaesthetic, addAnaestheticAddendum } from './domain/anaesthesia.js';
-import { MOUTH_OPENING, NECK_MOVEMENT, DENTITION, DRUGS, FLUIDS, RECOVERY_INSTRUCTIONS } from './data/anaesthesia.js';
+import {
+  ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, AIRWAY_PLANS, AIRWAY_DEVICES, LARYNGOSCOPY_GRADES,
+  DRUGS, FLUIDS, VENT_MODES, END_AIRWAY, END_STATE, RECOVERY_INSTRUCTIONS,
+} from './data/anaesthesia.js';
 import {
   PROCEDURES, CONSENT_TYPES, EMERGENCY_REASONS, WITHDRAW_REASONS, ABANDON_REASONS, TIMEOUT_CHECKLIST,
 } from './data/procedures.js';
@@ -666,34 +669,57 @@ export function buildSeed(now) {
   };
 
   // The anaesthesia record of a case, after the case's own steps so that sign in comes first at the same minute.
-  // Drugs and fluids that have gone from the editable lists are left out.
+  // Its lists are user-editable: a value that has gone is replaced by the first of its list, and a drug, a fluid or a
+  // step with nothing left to choose from is left out.
   const scheduleAnaesthetic = (spec, booked, step, type) => {
     const { assessed, induced, ended, addendum, asa, weight, height, entries, vitals: [hr, sbp, dbp] } = spec.anaesthetic;
-    step(assessed, () => saveAssessment(db, ANAES, booked.id, {
-      asa, mallampati: 2, mouthOpening: MOUTH_OPENING[0], neckMovement: NECK_MOVEMENT[0], dentition: DENTITION[0],
-      weight, height, airwayPlan: ['Endotracheal tube'], risksDiscussed: ANAESTHESIA_RISKS[type].slice(0, 3),
-    }, { complete: true }));
-    step(induced, () => recordInduction(db, ANAES, booked.id, {
-      at: clock.toISOString(), airway: { device: 'Endotracheal tube', size: 7.5, grade: 1, attempts: 1 }, regional: null,
-    }));
+    const pick = (list, wanted) => (list.includes(wanted) ? wanted : list[0]);
+    step(assessed, () => {
+      const plan = pick(AIRWAY_PLANS, 'Endotracheal tube');
+      const fields = {
+        asa: pick(ASA_GRADES, asa), mallampati: pick(MALLAMPATI, 2), mouthOpening: MOUTH_OPENING[0],
+        neckMovement: NECK_MOVEMENT[0], dentition: DENTITION[0], weight, height, airwayPlan: plan ? [plan] : [],
+        risksDiscussed: ANAESTHESIA_RISKS[type].slice(0, 3),
+      };
+      const complete = [fields.asa, fields.mallampati, fields.mouthOpening, fields.neckMovement, fields.dentition, plan]
+        .every(v => v !== undefined);
+      saveAssessment(db, ANAES, booked.id, fields, { complete });
+    });
+    step(induced, () => {
+      const device = pick(AIRWAY_DEVICES, 'Endotracheal tube');
+      const grade = pick(LARYNGOSCOPY_GRADES, 1);
+      if (!device || (device === 'Endotracheal tube' && grade === undefined)) return;
+      recordInduction(db, ANAES, booked.id, {
+        at: clock.toISOString(), airway: { device, size: 7.5, grade, attempts: 1 }, regional: null,
+      });
+    });
     const add = (m, kind, values) => step(m, () => addEntry(db, ANAES, booked.id, kind, values));
     for (const [m, kind, values] of entries) {
       if (kind === 'drug' && !DRUGS.some(d => d.name === values.drug)) continue;
       if (kind === 'fluid' && !FLUIDS.some(f => f.name === values.fluid)) continue;
-      add(m, kind, values);
+      if (kind !== 'vent') add(m, kind, values);
+      else if (VENT_MODES.length) add(m, kind, { ...values, mode: pick(VENT_MODES, values.mode) });
     }
-    // Every 5 minutes, up to the end; an open record is charted up to 5 minutes before now.
-    for (let m = induced, n = 0; m >= (ended ?? 5); m -= 5, n++) {
+    // Every 5 minutes, up to the end; an open record is charted up to now.
+    for (let m = induced, n = 0; m >= (ended ?? 0); m -= 5, n++) {
       const wave = [0, -3, -6, -4, -2, 1][n % 6];
       add(m, 'vitals', { hr: hr + wave, sbp: sbp + 2 * wave, dbp: dbp + wave, spo2: 99 - (n % 3 ? 0 : 1), etco2: n % 2 ? 4.8 : 5 });
     }
     if (ended == null) return;
-    step(ended, () => endAnaesthetic(db, ANAES, booked.id, {
-      at: clock.toISOString(), airway: 'Extubated awake', state: 'Awake', handedTo: THEATRE_NURSE.id,
-      instructions: ['Oxygen', 'Analgesia as charted', 'Antiemetic as needed'].filter(i => RECOVERY_INSTRUCTIONS.includes(i)),
-      instructionsNote: '', handoverNote: 'Uneventful anaesthetic. Reversed and extubated awake.',
-    }));
-    step(addendum, () => addAnaestheticAddendum(db, ANAES, booked.id, 'Seen in recovery: comfortable, no nausea or sore throat.'));
+    const record = () => db.state.anaesthetics.find(r => r.caseId === booked.id);
+    step(ended, () => {
+      const airway = pick(END_AIRWAY, 'Extubated awake');
+      const state = pick(END_STATE, 'Awake');
+      if (!record()?.induction || !airway || !state) return;
+      endAnaesthetic(db, ANAES, booked.id, {
+        at: clock.toISOString(), airway, state, handedTo: THEATRE_NURSE.id,
+        instructions: ['Oxygen', 'Analgesia as charted', 'Antiemetic as needed'].filter(i => RECOVERY_INSTRUCTIONS.includes(i)),
+        instructionsNote: '', handoverNote: 'Uneventful anaesthetic.',
+      });
+    });
+    step(addendum, () => {
+      if (record()?.end) addAnaestheticAddendum(db, ANAES, booked.id, 'Seen in recovery: comfortable, no nausea or sore throat.');
+    });
   };
 
   // The insurance is recorded soon after admission, before anything is invoiced.

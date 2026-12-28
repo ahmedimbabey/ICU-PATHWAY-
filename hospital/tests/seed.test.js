@@ -23,6 +23,9 @@ import { procedureStatus, procedureAlerts, proceduresFor } from '../src/domain/p
 import { consentState, cleanSignature } from '../src/domain/consent.js';
 import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
 import { anaestheticFor, anaestheticFlags } from '../src/domain/anaesthesia.js';
+import {
+  AIRWAY_PLANS, AIRWAY_DEVICES, END_AIRWAY, END_STATE, VENT_MODES, DRUGS, FLUIDS,
+} from '../src/data/anaesthesia.js';
 import { caseFlags } from '../src/domain/surgery-note.js';
 import { chargesFor } from '../src/domain/charges.js';
 import { owed } from '../src/domain/payments.js';
@@ -566,9 +569,53 @@ test('seed: a full anaesthetic record and an open one, whatever the clock', () =
     assert.equal(live.record.end, null);
     assert.ok(live.record.entries.some(e => e.kind === 'vitals') && live.record.entries.some(e => e.kind === 'drug'));
     within(live, now.toISOString());
+    // Charted up to now, so no reminder the moment the sample data is made.
+    const lastVitals = live.record.entries.filter(e => e.kind === 'vitals').at(-1);
+    assert.equal(Date.parse(lastVitals.at), now.getTime());
+    assert.equal(anaestheticFlags(db, live.c, now).vitalsGap, false);
 
     assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
     const audit = db.state.audit.filter(a => a.action.startsWith('anaesthetic'));
     assert.ok(audit.length && audit.every(a => ANAESTHETIC_AUDIT.includes(a.summary)));
+  }
+});
+
+// `run` with `gone` taken out of `list`, which is then put back.
+function without(list, gone, run) {
+  const kept = [...list];
+  list.splice(0, list.length, ...kept.filter(x => !gone(x)));
+  try { run(); } finally { list.splice(0, list.length, ...kept); }
+}
+
+test('seed: does not throw when an anaesthesia list value it uses is removed', () => {
+  const removals = [
+    ['AIRWAY_PLANS', AIRWAY_PLANS, 'Endotracheal tube', r => r.assessment.airwayPlan],
+    ['AIRWAY_DEVICES', AIRWAY_DEVICES, 'Endotracheal tube', r => [r.induction.airway.device]],
+    ['END_AIRWAY', END_AIRWAY, 'Extubated awake', r => [r.end?.airway]],
+    ['END_STATE', END_STATE, 'Awake', r => [r.end?.state]],
+    ['VENT_MODES', VENT_MODES, 'Volume control', r => r.entries.map(e => e.values.mode)],
+    ['DRUGS', DRUGS, 'Propofol', r => r.entries.map(e => e.values.drug)],
+    ['FLUIDS', FLUIDS, 'Hartmann\'s', r => r.entries.map(e => e.values.fluid)],
+  ];
+  for (const [label, list, value, used] of removals) {
+    without(list, x => (x.name ?? x) === value, () => {
+      const records = dbAt(NOWS[0]).state.anaesthetics;
+      assert.equal(records.length, 2, label);
+      assert.ok(records.every(r => r.assessment.status === 'complete' && r.induction), label);
+      assert.equal(records.filter(r => r.end).length, 1, label);
+      assert.ok(records.every(r => !used(r).includes(value)), label);
+    });
+  }
+});
+
+test('seed: skips the step when an anaesthesia list is emptied', () => {
+  const lists = { AIRWAY_PLANS, AIRWAY_DEVICES, END_AIRWAY, END_STATE, VENT_MODES, DRUGS, FLUIDS };
+  for (const [label, list] of Object.entries(lists)) {
+    without(list, () => true, () => {
+      const records = dbAt(NOWS[0]).state.anaesthetics;
+      assert.equal(records.length, 2, label);
+      const ended = ['AIRWAY_DEVICES', 'END_AIRWAY', 'END_STATE'].includes(label) ? 0 : 1;
+      assert.equal(records.filter(r => r.end).length, ended, label);
+    });
   }
 });
