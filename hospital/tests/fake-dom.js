@@ -42,6 +42,7 @@ export function installDom() {
     createElement: tag => new Node(tag),
     querySelectorAll: () => [],
     getElementById: () => null,
+    createElementNS: (_, tag) => new Node(tag),
   };
   globalThis.window = { confirm: () => true };
 }

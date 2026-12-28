@@ -7,6 +7,7 @@ import { can } from '../roles.js';
 import { THEATRES } from '../data/theatre.js';
 import { casesOn, caseStatus, listStartTimes, reorderCase, operationName, isInTheatre } from '../domain/theatre.js';
 import { findStaff } from '../domain/staff.js';
+import { anaestheticFlags } from '../domain/anaesthesia.js';
 import { getPatient } from '../domain/patients.js';
 import { dayKey, parseLocalDate } from '../time.js';
 
@@ -70,6 +71,8 @@ function caseRow(ctx, root, open, c, start) {
     field('Surgeon', findStaff(db, c.surgeonId)?.name ?? '—'),
     field('Status', statusChip(label)),
     frozenPending(db, c, db.now()) ? field('Histology', el('span', { cls: 'chip overdue', text: 'Frozen section pending' })) : null,
+    anaestheticFlags(db, c, db.now()).recordOpen
+      ? field('Anaesthesia', el('span', { cls: 'chip overdue', text: 'Anaesthetic record open' })) : null,
     c.cancelled ? null : field('Readiness', readinessChips(readiness)));
   // A past list keeps its order.
   if (can(actor.role, 'bookCase') && !c.cancelled && !signedIn(c) && !patient.dischargedAt && c.date >= dayKey(db.now())) {

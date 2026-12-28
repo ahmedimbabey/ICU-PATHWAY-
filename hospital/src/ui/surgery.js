@@ -5,6 +5,7 @@ import { consentForm, caseEmergencyConsentForm, STATE_LABEL } from './consent.js
 import { button, actionForm, reasonForm, consentHref } from './procedures.js';
 import { specimensBlock } from './histology.js';
 import { caseItemsBlock } from './supplies.js';
+import { anaesthesiaBlock } from './anaesthesia.js';
 import { specimenFields } from '../domain/histology.js';
 import { can, isDoctor } from '../roles.js';
 import { SIDES } from '../data/procedures.js';
@@ -226,6 +227,7 @@ function caseCard(ctx, patient, c) {
   card.append(consentBlock(ctx, patient, c, readiness, open));
   card.append(preopBlock(ctx, c, open));
   if (open || Object.values(c.who).some(p => Object.keys(p.ticks).length)) card.append(whoBlock(ctx, c, readiness, open));
+  card.append(anaesthesiaBlock(ctx, patient, c, open));
   const specimens = specimensBlock(ctx, patient, { kind: 'case', id: c.id });
   if (specimens) card.append(specimens);
   const items = caseItemsBlock(ctx, c);
