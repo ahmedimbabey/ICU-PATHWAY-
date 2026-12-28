@@ -6,9 +6,9 @@ import { theatresView } from '../src/ui/theatre.js';
 import {
   anaestheticFor, saveAssessment, recordInduction, addEntry, endAnaesthetic, addAnaestheticAddendum,
 } from '../src/domain/anaesthesia.js';
-import { bookCase, linkCaseConsent, setFastingTimes, answerPreop, tickWho } from '../src/domain/theatre.js';
+import { bookCase, cancelCase, linkCaseConsent, setFastingTimes, answerPreop, tickWho } from '../src/domain/theatre.js';
 import { signConsent } from '../src/domain/consent.js';
-import { admitPatient } from '../src/domain/patients.js';
+import { admitPatient, dischargePatient } from '../src/domain/patients.js';
 import { makeAccount } from '../src/domain/staff.js';
 import { STAFF } from '../src/roles.js';
 import { PREOP_CHECKLIST, WHO_CHECKLIST } from '../src/data/theatre.js';
@@ -75,6 +75,11 @@ const end = s => endAnaesthetic(s.db, ANAES, s.id, {
   at: at(9, 0), airway: 'Extubated awake', state: 'Awake', handedTo: 'thn-1', instructions: ['Oxygen'],
   instructionsNote: '', handoverNote: 'Comfortable',
 });
+// The rows of the entries list, and those shown.
+const rows = node => node.find(n => n.tagName === 'li' && n.parent?.className === 'entry-list');
+const shownRows = node => rows(node).filter(n => !n.hidden);
+const HINT = 'Leave as is to record the time you save';
+const OTHER_ANAES = { id: 'ana-2', name: 'Dr. Other', role: 'anaesthetist' };
 const clean = node => {
   for (const n of [node, ...node.find(() => true)]) {
     const shown = [n.own, ...Object.values(n.attributes), n.typed ?? '', ...n.children.filter(c => typeof c === 'string')];
@@ -188,17 +193,17 @@ test('a vitals entry adds a row and charts; striking it marks it and takes it of
   set(form, 'Diastolic', '80');
   submit(form);
   node = block(s);
-  assert.equal(byTag(node, 'tbody')[0].children.length, 1);
-  assert.match(text(node), /HR 72 · BP 120\/80/);
+  assert.equal(rows(node).length, 1);
+  assert.match(text(rows(node)[0]), /^09:00 · Vitals · HR 72 · BP 120\/80 · Dr\. Linus Carrow/);
   assert.deepEqual(byTag(node, 'svg').map(n => n.attributes['aria-label']),
     ['Heart rate', 'Systolic blood pressure', 'Diastolic blood pressure', 'SpO₂', 'End-tidal CO₂']);
   // A graph with under two points draws no title of its own, so it is captioned.
   const captions = () => byTag(block(s), 'p').filter(n => n.className === 'muted').map(text);
   assert.ok(captions().includes('SpO₂') && captions().includes('Heart rate'));
-  press(node, 'Strike out vitals 2026-12-20 09:00');
+  press(node, 'Strike out vitals 2026-12-20 09:00 HR 72 · BP 120/80');
   node = block(s);
-  assert.match(text(node), /Entered in error/);
-  assert.equal(byTag(node, 'tbody')[0].children[0].className, 'line-through');
+  assert.match(text(rows(node)[0]), /Entered in error/);
+  assert.equal(rows(node)[0].className, 'line-through');
   assert.equal(byTag(node, 'svg').length, 0);
 });
 
@@ -230,15 +235,21 @@ test('end and addendum through the forms; then only the addendum form remains', 
   const s = signedIn();
   assert.equal(formNamed(block(s), 'End of anaesthetic'), undefined);
   induce(s);
-  const form = formNamed(block(s), 'End of anaesthetic');
+  let node = block(s);
+  assert.equal(formNamed(node, 'End of anaesthetic'), undefined);
+  press(node, 'End anaesthetic');
+  const form = formNamed(node, 'End of anaesthetic');
   assert.deepEqual(byTag(control(form, 'Handed over to'), 'option').map(o => o.textContent), ['—', THEATRE_NURSE.name]);
   set(form, 'Airway at the end', 'Extubated awake');
   set(form, 'Patient state', 'Awake');
   set(form, 'Handed over to', 'thn-1');
   tick(form, 'Oxygen');
   submit(form);
-  let node = block(s);
+  node = block(s);
   assert.match(text(node), new RegExp(`Handed over to: ${THEATRE_NURSE.name}`));
+  assert.deepEqual(forms(node), []);
+  assert.deepEqual(buttons(node), ['Add addendum']);
+  press(node, 'Add addendum');
   assert.deepEqual(forms(node), ['Add anaesthetic addendum']);
   const addendum = formNamed(node, 'Add anaesthetic addendum');
   byTag(addendum, 'textarea')[0].value = 'Sore throat in recovery';
@@ -307,7 +318,9 @@ test('an untouched time box records the time of saving, not of drawing', () => {
   const record = anaestheticFor(s.db, s.id);
   assert.equal(record.entries[0].at, at(9, 20));
   assert.equal(record.induction.at, at(9, 20));
-  const form = formNamed(block(s), 'End of anaesthetic');
+  const node = block(s);
+  press(node, 'End anaesthetic');
+  const form = formNamed(node, 'End of anaesthetic');
   set(form, 'Airway at the end', 'Extubated awake');
   set(form, 'Patient state', 'Awake');
   set(form, 'Handed over to', 'thn-1');
@@ -349,7 +362,7 @@ test('print page: every section, readable by nurse and finance, with only Print 
     assert.equal(byTag(page, 'h1')[0].textContent, 'Anaesthetic record');
     for (const part of [
       /Patient: Test Person/, new RegExp(`MRN: ${patient(s).mrn}`), /Operation: Inguinal hernia repair — Right/, /Theatre: /,
-      /Date: 2026-12-20/, /Anaesthetist: Dr\. Linus Carrow/, /Pre-op assessment/, /Induction and airway/,
+      /Date: 2026-12-20/, /Booked anaesthetist: Dr\. Linus Carrow/, /Pre-op assessment/, /Induction and airway/,
       /Intra-operative chart/, /HR 70/, /Propofol 150 mg IV/, /Crystalloid 0 mL/, /End of anaesthetic/,
       /Handover note: Comfortable/, /Sore throat in recovery/,
     ]) assert.match(text(page), part);
@@ -373,4 +386,221 @@ test('print page: an unknown case, or a case with no record, is not found', () =
     assert.equal(byTag(page, 'h1')[0].textContent, 'Record not found');
     assert.deepEqual(buttons(page), []);
   }
+});
+
+test('an assessment once saved is behind Edit assessment, with Cancel', () => {
+  const s = signedIn();
+  saveAssessment(s.db, ANAES, s.id, { asa: 2 });
+  const node = block(s);
+  assert.equal(formNamed(node, 'Anaesthetic assessment'), undefined);
+  press(node, 'Edit assessment');
+  const form = formNamed(node, 'Anaesthetic assessment');
+  assert.equal(control(form, 'ASA grade').value, '2');
+  form.emit('input');
+  assert.equal(form.dataset.dirty, '');
+  press(form, 'Cancel');
+  assert.equal(formNamed(node, 'Anaesthetic assessment'), undefined);
+  assert.equal(form.dataset.dirty, undefined);
+  assert.equal(anaestheticFor(s.db, s.id).assessment.asa, 2);
+});
+
+test('Enter in a Complete assessment keeps it Complete; Save makes it In progress', () => {
+  const s = signedIn();
+  saveAssessment(s.db, ANAES, s.id, {
+    asa: 2, mallampati: 1, mouthOpening: '3 fingers or more', neckMovement: 'Full', dentition: 'Normal', weight: 70,
+    airwayPlan: ['Endotracheal tube'],
+  }, { complete: true });
+  let node = block(s);
+  press(node, 'Edit assessment');
+  let form = formNamed(node, 'Anaesthetic assessment');
+  const kinds = byTag(form, 'button').map(b => [b.textContent, b.attributes.type]);
+  assert.deepEqual(kinds, [['Complete', 'submit'], ['Cancel', 'button'], ['Save', 'button']]);
+  set(form, 'Weight (kg)', '71');
+  submit(form);
+  assert.deepEqual([anaestheticFor(s.db, s.id).assessment.status, anaestheticFor(s.db, s.id).assessment.weight],
+    ['complete', 71]);
+  node = block(s);
+  press(node, 'Edit assessment');
+  form = formNamed(node, 'Anaesthetic assessment');
+  press(form, 'Save');
+  assert.equal(anaestheticFor(s.db, s.id).assessment.status, 'in progress');
+  node = block(s);
+  press(node, 'Edit assessment');
+  assert.deepEqual(byTag(formNamed(node, 'Anaesthetic assessment'), 'button').map(b => [b.textContent, b.attributes.type]),
+    [['Save', 'submit'], ['Cancel', 'button'], ['Complete', 'button']]);
+});
+
+test('the end and addendum forms close with Cancel, which clears the unsaved mark', () => {
+  const s = signedIn();
+  induce(s);
+  let node = block(s);
+  press(node, 'End anaesthetic');
+  let form = formNamed(node, 'End of anaesthetic');
+  form.emit('input');
+  assert.equal(form.dataset.dirty, '');
+  press(form, 'Cancel');
+  assert.equal(formNamed(node, 'End of anaesthetic'), undefined);
+  assert.equal(form.dataset.dirty, undefined);
+  end(s);
+  node = block(s);
+  press(node, 'Add addendum');
+  form = formNamed(node, 'Add anaesthetic addendum');
+  press(form, 'Cancel');
+  assert.deepEqual(forms(node), []);
+});
+
+test('typing into a form marks it unsaved', () => {
+  const s = signedIn();
+  for (const name of ['Anaesthetic assessment', 'Induction', 'Add chart entry']) {
+    const form = formNamed(block(s), name);
+    assert.equal(form.dataset.dirty, undefined, name);
+    form.emit('input');
+    assert.equal(form.dataset.dirty, '', name);
+  }
+});
+
+test('form titles in the block come under the section headings', () => {
+  const s = signedIn();
+  const node = block(s);
+  assert.deepEqual(byTag(node, 'h3'), []);
+  assert.deepEqual(byTag(node, 'h6').map(text), ['Anaesthetic assessment', 'Induction', 'Add chart entry']);
+});
+
+test('each time box says what leaving it alone does', () => {
+  const s = signedIn();
+  let node = block(s);
+  const boxes = [formNamed(node, 'Induction'), formNamed(node, 'Add chart entry')];
+  induce(s);
+  node = block(s);
+  press(node, 'End anaesthetic');
+  boxes.push(formNamed(node, 'End of anaesthetic'));
+  for (const form of boxes) {
+    const box = control(form, 'Time');
+    const hint = box.parent.find(n => n.tagName === 'p' && n.textContent === HINT)[0];
+    assert.ok(hint, form.attributes['aria-label']);
+    assert.equal(box.attributes['aria-describedby'], hint.attributes.id);
+  }
+});
+
+test('the block lists the latest 10 entries, with Show all; the print page lists them all', () => {
+  const s = signedIn();
+  induce(s);
+  for (let m = 0; m < 12; m++) addEntry(s.db, ANAES, s.id, 'vitals', { hr: 60 + m, at: at(8, 31 + m) });
+  const node = block(s, NURSE);
+  assert.equal(rows(node).length, 12);
+  assert.equal(shownRows(node).length, 10);
+  assert.match(text(shownRows(node)[0]), /HR 62/);
+  press(node, 'Show all 12 entries');
+  assert.equal(shownRows(node).length, 12);
+  assert.ok(!buttons(node).includes('Show all 12 entries'));
+  const page = printed(s);
+  assert.equal(shownRows(page).length, 12);
+  const few = signedIn();
+  addEntry(few.db, ANAES, few.id, 'vitals', { hr: 60 });
+  assert.ok(!buttons(block(few, NURSE)).some(b => b.startsWith('Show all')));
+});
+
+test('the graphs and totals are under Chart, open until the end', () => {
+  const s = signedIn();
+  induce(s);
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 70 });
+  const chart = node => byTag(node, 'details')[0];
+  let details = chart(block(s));
+  assert.equal(byTag(details, 'summary')[0].textContent, 'Chart');
+  assert.equal(details.attributes.open, '');
+  assert.ok(byTag(details, 'svg').length);
+  assert.match(text(details), /Crystalloid 0 mL/);
+  end(s);
+  details = chart(block(s));
+  assert.equal(details.attributes.open, undefined);
+  assert.equal(chart(printed(s)).attributes.open, '');
+});
+
+test('no Strike out for another anaesthetist, or 2 hours after the entry was added', () => {
+  const s = signedIn();
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 70 });
+  const strikes = node => buttons(node).filter(b => b.startsWith('Strike out'));
+  assert.equal(strikes(block(s)).length, 1);
+  assert.deepEqual(strikes(block(s, OTHER_ANAES)), []);
+  s.setNow(new Date(2026, 11, 20, 11, 0, 1));
+  assert.deepEqual(strikes(block(s)), []);
+});
+
+test('Strike out names the entry, so two in the same minute differ', () => {
+  const s = signedIn();
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 70 });
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 80 });
+  assert.deepEqual(buttons(block(s)).filter(b => b.startsWith('Strike out')),
+    ['Strike out vitals 2026-12-20 09:00 HR 70', 'Strike out vitals 2026-12-20 09:00 HR 80']);
+});
+
+test('a struck entry shows Entered in error on the print page', () => {
+  const s = signedIn();
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 70 });
+  press(block(s), 'Strike out vitals 2026-12-20 09:00 HR 70');
+  const [row] = rows(printed(s));
+  assert.equal(row.className, 'line-through');
+  assert.match(text(row), /Entered in error/);
+});
+
+test('an edited end time is kept', () => {
+  const s = signedIn();
+  induce(s);
+  const node = block(s);
+  press(node, 'End anaesthetic');
+  const form = formNamed(node, 'End of anaesthetic');
+  set(form, 'Airway at the end', 'Extubated awake');
+  set(form, 'Patient state', 'Awake');
+  set(form, 'Handed over to', 'thn-1');
+  set(form, 'Time', '2026-12-20T08:45');
+  control(form, 'Time').emit('input');
+  submit(form);
+  assert.equal(anaestheticFor(s.db, s.id).end.at, at(8, 45));
+});
+
+test('a time box edited and then cleared is refused', () => {
+  const s = signedIn();
+  const form = formNamed(block(s), 'Induction');
+  set(form, 'Airway device', 'Face mask');
+  set(form, 'Time', '2026-12-20T08:30');
+  control(form, 'Time').emit('input');
+  set(form, 'Time', '');
+  control(form, 'Time').emit('input');
+  submit(form);
+  assert.equal(alertOf(form), 'Enter the time');
+  assert.equal(anaestheticFor(s.db, s.id), null);
+});
+
+test('after a refusal, an untouched time box records the time of the retry', () => {
+  const s = signedIn();
+  const form = formNamed(block(s), 'Induction');
+  s.setNow(new Date(2026, 11, 20, 9, 10));
+  submit(form);
+  assert.equal(alertOf(form), 'Choose an airway device');
+  set(form, 'Airway device', 'Face mask');
+  s.setNow(new Date(2026, 11, 20, 9, 20));
+  submit(form);
+  assert.equal(anaestheticFor(s.db, s.id).induction.at, at(9, 20));
+});
+
+test('a cancelled case or a discharged patient with no record shows one line', () => {
+  const cancelled = setup();
+  cancelCase(cancelled.db, SURGEON, cancelled.id, 'Patient unfit');
+  const gone = setup();
+  dischargePatient(gone.db, DOC, gone.pid, 'Home');
+  for (const s of [cancelled, gone]) {
+    const node = block(s, ANAES, false);
+    assert.deepEqual(byTag(node, 'h5'), []);
+    assert.equal(text(node), 'AnaesthesiaNo anaesthetic record');
+  }
+});
+
+test('the record open chip looks the same in the block as on the Theatres list', () => {
+  const s = signedIn();
+  phase(s, 'timeOut');
+  phase(s, 'signOut');
+  const chip = node => node.find(n => n.textContent === 'Anaesthetic record open' && /chip/.test(n.className))[0].className;
+  const page = root();
+  theatresView({ db: s.db, actor: NURSE, rerender: () => {} }, page, { date: '2026-12-20' });
+  assert.equal(chip(block(s)), chip(page));
 });

@@ -249,4 +249,10 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 
 /* The anaesthetic graphs have no normal range to shade. */
 .anaesthesia .linechart .band{display:none}
-.anaesthesia .items tr.line-through>td[data-label="Status"]{text-decoration:none;color:inherit}
+/* One compact line per chart entry; a struck one is crossed out, its chip is not. */
+.entry-list{list-style:none;padding:0;margin:6px 0;font-size:14px}
+.entry-list>li{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.entry-list>li[hidden]{display:none}
+.entry-list>li.line-through>.entry-text{text-decoration:line-through;color:var(--muted)}
+.anaesthesia details>summary{cursor:pointer;font-weight:600;padding:12px 0}
+.form .hint{font-size:13px;margin:0}

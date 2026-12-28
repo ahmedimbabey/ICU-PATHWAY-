@@ -1,17 +1,17 @@
 // The Anaesthesia block of a theatre case: the pre-op assessment, induction, the intra-operative chart, the end of
 // anaesthetic and addenda, and the page that prints them. Anaesthetists write it; everyone else reads it. The domain
 // enforces every rule.
-import { el, runAction, mayRedraw, inputValue, fmtDate, fmtDateTime, hhmm } from './dom.js';
+import { el, runAction, mayRedraw, inputValue, fmtDate, fmtDateTime, fmtShortTime, hhmm } from './dom.js';
 import { button, actionForm } from './procedures.js';
-import { table, cell } from './supplies.js';
+import { opener } from './supplies.js';
 import { lineChart } from './svgchart.js';
 import { can } from '../roles.js';
 import { ANAESTHESIA_RISKS, THEATRES } from '../data/theatre.js';
 import { operationName } from '../domain/theatre.js';
 import {
   ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, CONDITIONS, AIRWAY_PLANS, AIRWAY_DEVICES,
-  SIZED_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES, REGIONAL_SIDES, DRUGS, DOSE_UNITS,
-  ROUTES, FLUIDS, VENT_MODES, EVENTS, END_AIRWAY, END_STATE, RECOVERY_INSTRUCTIONS,
+  SIZED_DEVICES, TUBE_DEVICES, IN_PLACE_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES,
+  REGIONAL_SIDES, DRUGS, DOSE_UNITS, ROUTES, FLUIDS, VENT_MODES, EVENTS, END_AIRWAY, END_STATE, RECOVERY_INSTRUCTIONS,
 } from '../data/anaesthesia.js';
 import {
   anaestheticFor, saveAssessment, recordInduction, addEntry, strikeEntry, canStrike, chartOf, endAnaesthetic,
@@ -30,6 +30,9 @@ const GRAPHS = [
   ['hr', 'Heart rate'], ['sbp', 'Systolic blood pressure'], ['dbp', 'Diastolic blood pressure'], ['spo2', 'SpO₂'],
   ['etco2', 'End-tidal CO₂'],
 ];
+// The block lists this many of the latest entries until Show all is pressed.
+const SHOWN_ENTRIES = 10;
+const TIME_HINT = 'Leave as is to record the time you save';
 const TOTALS = [
   ['crystalloid', 'Crystalloid'], ['colloid', 'Colloid'], ['blood', 'Blood products'], ['bloodLoss', 'Blood loss'],
   ['urine', 'Urine'],
@@ -68,7 +71,8 @@ const choices = (legend, names, chosen = []) => {
   return { set, chosen: () => boxes.filter(x => x.box.checked).map(x => x.name) };
 };
 // The box for the time something happened, showing now. `value()` is what was typed into it, or undefined if it
-// was left alone: the card may have been drawn long before it is saved.
+// was left alone: the card may have been drawn long before it is saved. `row(row)` is its form row, with a hint
+// saying so.
 const timeBox = now => {
   const box = input('datetime-local');
   box.value = `${fmtDate(now)}T${hhmm(now)}`;
@@ -80,6 +84,13 @@ const timeBox = now => {
       const typed = inputValue(box); // refuses a half-typed time, edited or not
       return edited ? typed : undefined;
     },
+    row: row => {
+      const made = row('Time', box);
+      const id = `${box.id}-hint`;
+      box.setAttribute('aria-describedby', id);
+      made.append(el('p', { cls: 'muted hint', text: TIME_HINT, attrs: { id } }));
+      return made;
+    },
   };
 };
 
@@ -90,9 +101,14 @@ const listed = values => (values.length ? values.join(', ') : 'None');
 const given = (value, unit = '') => (value === null ? '—' : `${value}${unit}`);
 const section = (key, title, ...kids) => el('div', { attrs: { 'data-section': key } }, el('h5', { text: title }), ...kids);
 
-// A form that is always open, marked once typed into so that a redraw asks first.
+// A form marked once typed into, so that a redraw asks first; closing it (`options.close`) clears the mark. Its
+// title comes under the block's section headings.
 function openForm(ctx, options) {
-  const made = actionForm(ctx, options);
+  const close = options.close && (() => {
+    delete made.form.dataset.dirty;
+    options.close();
+  });
+  const made = actionForm(ctx, { ...options, close, heading: 'h6' });
   made.form.addEventListener('input', () => { made.form.dataset.dirty = ''; });
   return made;
 }
@@ -130,7 +146,8 @@ function assessmentView(patient, c, assessment) {
   ].filter(Boolean);
 }
 
-function assessmentForm(ctx, c, assessment) {
+// Editing a Complete assessment, Enter completes it again; Save would make it In progress.
+function assessmentForm(ctx, c, assessment, close) {
   const a = assessment ?? {};
   const asa = selectOf(blankThen(plain(ASA_GRADES)), a.asa);
   const emergency = checkbox(assessment ? a.emergency : c.urgency === 'Emergency');
@@ -158,10 +175,13 @@ function assessmentForm(ctx, c, assessment) {
     airwayPlan: airwayPlan.chosen(),
     risksDiscussed: risks.chosen(),
   }, { complete });
-  const { form, row, actions } = openForm(ctx, { title: 'Anaesthetic assessment', submit: 'Save', save: () => save(false) });
-  actions.append(button('Complete', () => {
+  const complete = assessment?.status === 'complete';
+  const { form, row, actions } = openForm(ctx, {
+    title: 'Anaesthetic assessment', submit: complete ? 'Complete' : 'Save', close, save: () => save(complete),
+  });
+  actions.append(button(complete ? 'Save' : 'Complete', () => {
     if (!mayRedraw(form)) return;
-    runAction(ctx, form, () => save(true));
+    runAction(ctx, form, () => save(!complete));
     form.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
   }));
   form.append(row('ASA grade', asa), check('Emergency (E)', emergency), row('Mallampati', mallampati),
@@ -221,15 +241,14 @@ function inductionForm(ctx, c) {
   const gradeRow = row('Laryngoscopy grade', grade);
   const attemptsRow = row('Attempts', attempts);
   const sync = () => {
-    const tube = device.value === 'Endotracheal tube';
     sizeRow.hidden = !SIZED_DEVICES.includes(device.value);
-    inPlaceRow.hidden = !(tube || device.value === 'Tracheostomy');
-    gradeRow.hidden = attemptsRow.hidden = !tube || inPlace.checked;
+    inPlaceRow.hidden = !IN_PLACE_DEVICES.includes(device.value);
+    gradeRow.hidden = attemptsRow.hidden = !TUBE_DEVICES.includes(device.value) || inPlace.checked;
   };
   device.addEventListener('change', sync);
   inPlace.addEventListener('change', sync);
   sync();
-  form.append(row('Time', at.box), row('Airway device', device), sizeRow, inPlaceRow, gradeRow, attemptsRow);
+  form.append(at.row(row), row('Airway device', device), sizeRow, inPlaceRow, gradeRow, attemptsRow);
   if (regional) {
     form.append(row('Site', regional.site), row('Needle gauge', regional.gauge), row('Needle type', regional.needleType),
       row('Side', regional.side));
@@ -331,31 +350,40 @@ function entryForm(ctx, c) {
   const sync = () => { for (const [k, group] of groups) group.hidden = k !== kind.value; };
   kind.addEventListener('change', sync);
   sync();
-  form.append(row('Kind', kind), row('Time', at.box), ...groups.map(([, group]) => group), actions);
+  form.append(row('Kind', kind), at.row(row), ...groups.map(([, group]) => group), actions);
   return form;
 }
 
-function entryTable(ctx, block, c, entries, may) {
+// One line per entry: time · kind · details · by. With `all` false only the latest few are shown, with a button to
+// show the rest.
+function entryList(ctx, block, c, entries, may, all) {
   const { db, actor } = ctx;
-  // Read only, the last column just says which entries were struck out.
-  const last = may ? 'Actions' : 'Status';
-  return table(['Time', 'Kind', 'Details', 'By', last], entries.map(e => {
-    const name = `${KINDS[e.kind].toLowerCase()} ${fmtDateTime(e.at)}`;
+  const items = entries.map(e => {
     const strike = may && canStrike(e, actor, db.now()) && button('Strike out', () => {
       if (!mayRedraw()) return;
       runAction(ctx, block, () => strikeEntry(db, actor, c.id, e.id));
       block.querySelector(':scope > p.alert')?.scrollIntoView({ block: 'nearest' });
-    }, `Strike out ${name}`);
-    return el('tr', { cls: e.struck ? 'line-through' : '' },
-      cell('Time', fmtDateTime(e.at)), cell('Kind', KINDS[e.kind]),
-      cell('Details', details(e),
-        e.values.allergy ? el('span', { cls: 'chip allergy', text: `Allergy: ${e.values.allergy} — given despite allergy` }) : null),
-      cell('By', e.by.name),
-      cell(last, e.struck ? el('span', { cls: 'chip review', text: 'Entered in error' }) : null, strike));
-  }));
+    }, `Strike out ${KINDS[e.kind].toLowerCase()} ${fmtDateTime(e.at)} ${details(e)}`);
+    const line = [fmtShortTime(e.at, entries[0].at), KINDS[e.kind], details(e), e.by.name].join(' · ');
+    return el('li', { cls: e.struck ? 'line-through' : '' },
+      el('span', { cls: 'entry-text', text: line }),
+      e.values.allergy ? el('span', { cls: 'chip allergy', text: `Allergy: ${e.values.allergy} — given despite allergy` }) : null,
+      e.struck ? el('span', { cls: 'chip review', text: 'Entered in error' }) : null,
+      strike);
+  });
+  const list = el('ol', { cls: 'entry-list' }, ...items);
+  const hidden = all ? 0 : Math.max(0, items.length - SHOWN_ENTRIES);
+  if (!hidden) return [list];
+  items.slice(0, hidden).forEach(item => { item.hidden = true; });
+  const more = button(`Show all ${items.length} entries`, () => {
+    items.forEach(item => { item.hidden = false; });
+    more.remove();
+  });
+  return [more, list];
 }
 
-function chartView(ctx, block, c, record, may) {
+// `open` shows the graphs and totals unfolded; `all` lists every entry.
+function chartView(ctx, block, c, record, may, { open, all }) {
   const { entries, series, totals } = chartOf(record);
   const graphs = GRAPHS.some(([key]) => series[key].length) && el('div', { cls: 'charts' },
     ...GRAPHS.map(([key, label]) => {
@@ -364,10 +392,10 @@ function chartView(ctx, block, c, record, may) {
       return el('div', {}, points.length < 2 ? muted(label) : null, lineChart(points, { label }));
     }));
   return [
-    graphs,
-    el('p', { text: TOTALS.map(([key, label]) => `${label} ${totals[key]} mL`).join(' · ') }),
-    entries.length ? entryTable(ctx, block, c, entries, may) : muted('No entries.'),
-  ].filter(Boolean);
+    el('details', { attrs: open ? { open: '' } : {} }, el('summary', { text: 'Chart' }), graphs,
+      el('p', { text: TOTALS.map(([key, label]) => `${label} ${totals[key]} mL`).join(' · ') })),
+    ...(entries.length ? entryList(ctx, block, c, entries, may, all) : [muted('No entries.')]),
+  ];
 }
 
 // ---- end of anaesthetic and addenda ----
@@ -386,7 +414,7 @@ function endView(db, end) {
   ];
 }
 
-function endForm(ctx, c) {
+function endForm(ctx, c, close) {
   const at = timeBox(ctx.db.now());
   const airway = selectOf(blankThen(plain(END_AIRWAY)));
   const state = selectOf(blankThen(plain(END_STATE)));
@@ -396,21 +424,21 @@ function endForm(ctx, c) {
   const instructionsNote = textarea();
   const handoverNote = textarea();
   const { form, row, actions } = openForm(ctx, {
-    title: 'End of anaesthetic', submit: 'Sign end of anaesthetic',
+    title: 'End of anaesthetic', submit: 'Sign end of anaesthetic', close,
     save: () => endAnaesthetic(ctx.db, ctx.actor, c.id, {
       at: at.value() ?? ctx.db.now().toISOString(), airway: airway.value, state: state.value, handedTo: handedTo.value,
       instructions: instructions.chosen(), instructionsNote: instructionsNote.value, handoverNote: handoverNote.value,
     }),
   });
-  form.append(row('Time', at.box), row('Airway at the end', airway), row('Patient state', state), row('Handed over to', handedTo),
+  form.append(at.row(row), row('Airway at the end', airway), row('Patient state', state), row('Handed over to', handedTo),
     instructions.set, row('Instructions note', instructionsNote), row('Handover note', handoverNote), actions);
   return form;
 }
 
-function addendumForm(ctx, c) {
+function addendumForm(ctx, c, close) {
   const box = textarea();
   const { form, row, actions } = openForm(ctx, {
-    title: 'Add anaesthetic addendum', submit: 'Add addendum',
+    title: 'Add anaesthetic addendum', submit: 'Add addendum', close,
     save: () => addAnaestheticAddendum(ctx.db, ctx.actor, c.id, box.value),
   });
   form.append(row('Addendum', box), actions);
@@ -426,7 +454,7 @@ const addendumViews = addenda => addenda.map(a => el('div', { cls: 'addendum' },
 function flagChips(flags) {
   const chips = [
     flags.assessmentIncomplete && ['review', 'Anaesthetic assessment not complete'],
-    flags.recordOpen && ['review', 'Anaesthetic record open'],
+    flags.recordOpen && ['overdue', 'Anaesthetic record open'], // as on the Theatres list
     flags.vitalsGap && ['overdue', 'No vitals for over 5 minutes'],
   ].filter(Boolean);
   return chips.length
@@ -444,33 +472,39 @@ export function anaesthesiaBlock(ctx, patient, c, open) {
     block.append(muted('No anaesthetic record for local anaesthesia'));
     return block;
   }
+  // A cancelled case or a discharged patient: nothing was recorded, and nothing can be.
+  if (!record && !open) {
+    block.append(muted('No anaesthetic record'));
+    return block;
+  }
   const may = open && !local && can(actor.role, 'anaesthesiaRecord');
   const { assessment = null, induction = null, entries = [], end = null, addenda = [] } = record ?? {};
   const signedIn = !!c.who.signIn.completeAt;
   const flags = flagChips(anaestheticFlags(db, c, db.now()));
   if (flags) block.append(flags);
 
-  // Once induction is recorded a Complete assessment is locked.
+  // Once induction is recorded a Complete assessment is locked. The form is open until there is an assessment.
   const assessable = may && !end && !(induction && assessment?.status === 'complete');
+  const assessForm = close => assessmentForm(ctx, c, assessment, close);
   block.append(section('assessment', 'Pre-op assessment', ...assessmentView(patient, c, assessment),
-    ...(assessable ? [assessmentForm(ctx, c, assessment)] : [])));
+    ...(!assessable ? [] : assessment ? opener('Edit assessment', assessForm) : [assessForm()])));
 
   block.append(section('induction', 'Induction and airway', ...inductionView(induction),
     ...(may && signedIn && !induction && !end ? [inductionForm(ctx, c)] : [])));
 
   if (signedIn || entries.length) {
-    block.append(section('chart', 'Intra-operative chart', ...chartView(ctx, block, c, record, may),
+    block.append(section('chart', 'Intra-operative chart', ...chartView(ctx, block, c, record, may, { open: !end, all: false }),
       ...(may && signedIn && !end ? [entryForm(ctx, c)] : [])));
   }
 
   block.append(section('end', 'End of anaesthetic', ...endView(db, end),
-    ...(may && induction && !end ? [endForm(ctx, c)] : [])));
+    ...(may && induction && !end ? opener('End anaesthetic', close => endForm(ctx, c, close)) : [])));
 
   if (record) {
     if (addenda.length || may) {
       block.append(section('addenda', 'Addenda',
         ...addendumViews(addenda),
-        ...(may ? [addendumForm(ctx, c)] : [])));
+        ...(may ? opener('Add addendum', close => addendumForm(ctx, c, close)) : [])));
     }
     block.append(el('p', {}, el('a', { text: 'Print anaesthetic record', attrs: { href: `#/anaesthetic/${c.id}` } })));
   }
@@ -499,10 +533,10 @@ export function anaestheticPrintView(ctx, root, caseId) {
       fact('Date of birth', patient.dob || 'Not recorded'), fact('Sex', patient.sex),
       fact('Operation', `${operationName(c)}${c.side ? ` — ${c.side}` : ''}`),
       fact('Theatre', THEATRES.find(t => t.id === c.theatreId)?.name ?? c.theatreId), fact('Date', c.date),
-      fact('Anaesthetist', findStaff(db, c.anaesthetistId)?.name ?? 'Not assigned')),
+      fact('Booked anaesthetist', findStaff(db, c.anaesthetistId)?.name ?? 'Not assigned')),
     card(section('assessment', 'Pre-op assessment', ...assessmentView(patient, c, assessment))),
     card(section('induction', 'Induction and airway', ...inductionView(induction))),
-    card(section('chart', 'Intra-operative chart', ...chartView(ctx, null, c, record, false))),
+    card(section('chart', 'Intra-operative chart', ...chartView(ctx, null, c, record, false, { open: true, all: true }))),
     card(section('end', 'End of anaesthetic', ...endView(db, end))),
     card(section('addenda', 'Addenda', ...(addenda.length ? addendumViews(addenda) : [muted('None.')])))));
 }

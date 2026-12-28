@@ -2427,7 +2427,9 @@ export const STEPS = [
     await form.getByLabel('Systolic').fill('117');
     await form.getByLabel('Diastolic').fill('71');
     await form.locator('button:text-is("Add entry")').click();
-    await block.locator('tbody tr:has-text("HR 77 · BP 117/71")').waitFor();
+    await block.locator('.entry-list > li:has-text("HR 77 · BP 117/71")').waitFor();
+    const shown = await block.locator('.entry-list > li').filter({ visible: true }).count();
+    check(shown >= 1 && shown <= 10, `the block lists ${shown} entries by default`);
     await noStrayValues(page, 'anaesthesia block');
     await noSidewaysScroll(page, 'surgery tab with an anaesthetic record');
 

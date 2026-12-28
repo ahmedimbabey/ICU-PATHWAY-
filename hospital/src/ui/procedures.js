@@ -224,14 +224,15 @@ function consentRow(ctx, patient, consent) {
 let formCount = 0;
 // A form of labelled rows that saves through runAction. `save` reads the controls and calls the domain.
 // `proceed` returning false leaves the form as it is: no save, no redraw.
-export function actionForm(ctx, { title, submit, close, save, proceed = mayRedraw }) {
+// `heading` is the title's level, lower where the form sits under deeper headings.
+export function actionForm(ctx, { title, submit, close, save, proceed = mayRedraw, heading = 'h3' }) {
   const uid = `procedure-${++formCount}`;
   let count = 0;
   const row = (label, control) => {
     control.id = `${uid}-${++count}`;
     return el('div', { cls: 'form-row' }, el('label', { text: label, attrs: { for: control.id } }), control);
   };
-  const form = el('form', { cls: 'card form procedure-form', attrs: { 'aria-label': title, novalidate: '' } }, el('h3', { text: title }));
+  const form = el('form', { cls: 'card form procedure-form', attrs: { 'aria-label': title, novalidate: '' } }, el(heading, { text: title }));
   const actions = el('div', { cls: 'toolbar' },
     el('button', { cls: 'btn', text: submit, attrs: { type: 'submit' } }),
     // A form that is always open has nothing to cancel.
