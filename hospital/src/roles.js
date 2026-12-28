@@ -79,6 +79,7 @@ const PERMISSIONS = {
   bookCase: ['surgeon'],
   surgicalConsent: ['surgeon'],
   anaesthesiaConsent: ['anaesthetist'],
+  anaesthesiaRecord: ['anaesthetist'],
   preop: ['nurse', 'theatre_nurse'],
   whoChecklist: ['theatre_nurse', 'surgeon', 'anaesthetist'],
   operationNote: ['surgeon'],

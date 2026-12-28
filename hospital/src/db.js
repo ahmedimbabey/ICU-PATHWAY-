@@ -1,6 +1,6 @@
 export const STORAGE_KEY = 'hospital-prototype:v1';
 
-export const emptyState = () => ({ version: 8, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {}, prices: [], stock: {}, stockMin: {}, supplyUses: [], equipment: [], preapprovals: [], voids: [], manualLines: [], invoices: [], payments: [], invoiceSeq: {}, receiptSeq: {} });
+export const emptyState = () => ({ version: 9, seq: 0, patients: [], notes: [], vitals: [], orders: [], doses: [], bundleInstances: [], ticks: [], events: [], audit: [], staff: [], drafts: [], handoverNotes: [], fluids: [], ventSettings: [], infusionRates: [], obsOverrides: [], escalations: [], riskAssessments: [], consents: [], procedures: [], cases: [], histology: [], specimens: [], histologySeq: {}, prices: [], stock: {}, stockMin: {}, supplyUses: [], equipment: [], preapprovals: [], voids: [], manualLines: [], invoices: [], payments: [], invoiceSeq: {}, receiptSeq: {}, anaesthetics: [] });
 
 const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isValid = s => Object.entries(emptyState()).every(([k, v]) => {

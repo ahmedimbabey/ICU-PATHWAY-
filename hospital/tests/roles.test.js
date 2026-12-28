@@ -136,3 +136,7 @@ test('the finance account', () => {
   assert.deepEqual(ROLES.find(r => r.id === 'finance'), { id: 'finance', label: 'Finance' });
   assert.deepEqual(STAFF.find(s => s.id === 'fin-1'), { id: 'fin-1', loginId: 'F7001', name: 'Finance Nadia Crane', role: 'finance' });
 });
+
+test('only anaesthetists write the anaesthesia record', () => {
+  for (const { id } of ROLES) assert.equal(can(id, 'anaesthesiaRecord'), id === 'anaesthetist', id);
+});
