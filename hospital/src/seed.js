@@ -28,6 +28,8 @@ import { recordInformed, recordReviewed } from './domain/escalation.js';
 import { recordRisk } from './domain/risk.js';
 import { setEdd, setMedicallyFit, setChecklistItem } from './domain/discharge-plan.js';
 import { RISK_TOOLS, DISCHARGE_CHECKLIST } from './data/ward.js';
+import { saveAssessment, recordInduction, addEntry, endAnaesthetic, addAnaestheticAddendum } from './domain/anaesthesia.js';
+import { MOUTH_OPENING, NECK_MOVEMENT, DENTITION, DRUGS, FLUIDS, RECOVERY_INSTRUCTIONS } from './data/anaesthesia.js';
 import {
   PROCEDURES, CONSENT_TYPES, EMERGENCY_REASONS, WITHDRAW_REASONS, ABANDON_REASONS, TIMEOUT_CHECKLIST,
 } from './data/procedures.js';
@@ -270,6 +272,8 @@ const SEED_PROCEDURES = {
 // items: supplies logged on the case, [minutes before now, item, quantity].
 // note.times = into theatre, anaesthesia start, knife to skin, closure, out of theatre. recovery: aldrete =
 // [when, points of each item], discharge = [when, destination].
+// anaesthetic: the anaesthesia record. assessed, induced, ended, addendum = when; vitals are charted every 5 minutes
+// from induction until `ended`, or until now while it is open. profile: hr, sbp, dbp at induction; asa; weight; height.
 // specimens: each logged and confirmed as labelled at `at` (frozen = a frozen section), received = [when, problem].
 // histology: the report on them, with `at` when it is written and `reviewed` when the surgeon reviews it.
 const SEED_CASES = [
@@ -280,7 +284,18 @@ const SEED_CASES = [
     histology: { at: 250, reviewed: 230, macro: 'Appendix 7 cm with a dull, congested serosa.', micro: 'Transmural acute inflammation. No tumour.',
       diagnosis: 'Acute appendicitis' },
     note: { at: 435, times: [525, 515, 500, 455, 440], findings: 'Inflamed appendix, not perforated', bloodLoss: 20 },
-    recovery: { arrive: 438, aldrete: [400, [2, 2, 2, 2, 2]], discharge: [390, 'unit'] } },
+    recovery: { arrive: 438, aldrete: [400, [2, 2, 2, 2, 2]], discharge: [390, 'unit'] },
+    anaesthetic: {
+      assessed: 560, induced: 515, ended: 445, addendum: 400, asa: 2, weight: 64, height: 166, vitals: [88, 122, 76],
+      entries: [
+        [515, 'drug', { drug: 'Fentanyl', dose: 100 }], [515, 'drug', { drug: 'Propofol', dose: 180 }],
+        [515, 'drug', { drug: 'Rocuronium', dose: 50 }],
+        [514, 'vent', { mode: 'Volume control', fio2: 40, vt: 450, rate: 12, peep: 5 }],
+        [512, 'drug', { drug: 'Cefazolin', dose: 2 }], [510, 'fluid', { fluid: 'Hartmann\'s', volume: 1000 }],
+        [455, 'drug', { drug: 'Ondansetron', dose: 4 }], [452, 'losses', { bloodLoss: 20, urine: 150 }],
+        [449, 'drug', { drug: 'Sugammadex', dose: 200 }],
+      ],
+    } },
   { name: 'Tobias Ancrum', op: 'tracheostomy', book: 540, list: 0, urgency: 'Elective', indication: 'Prolonged ventilation',
     decisionMaker: { name: 'Marta Ancrum', relationship: 'Wife' },
     consents: [['surgical', 530], ['anaesthesia', 525]], preop: 100 },
@@ -291,7 +306,16 @@ const SEED_CASES = [
     recovery: { arrive: 45, aldrete: [30, [2, 2, 2, 1, 1]] } },
   { name: 'Maribel Tashe', op: 'laparotomy', book: 480, list: 1, urgency: 'Urgent', indication: 'Perforated sigmoid diverticulitis',
     consents: [['surgical', 470], ['anaesthesia', 465], ['blood', 460]], preop: 150, signIn: 80, timeOut: 70,
-    specimens: [{ at: 12, site: 'Lymph node', description: 'Mesenteric lymph node', container: 'Fresh', frozen: true }] },
+    specimens: [{ at: 12, site: 'Lymph node', description: 'Mesenteric lymph node', container: 'Fresh', frozen: true }],
+    anaesthetic: {
+      assessed: 100, induced: 75, asa: 3, weight: 70, height: 162, vitals: [112, 104, 62],
+      entries: [
+        [75, 'drug', { drug: 'Fentanyl', dose: 100 }], [75, 'drug', { drug: 'Propofol', dose: 120 }],
+        [75, 'drug', { drug: 'Rocuronium', dose: 70 }],
+        [74, 'vent', { mode: 'Volume control', fio2: 50, vt: 430, rate: 16, peep: 8 }],
+        [72, 'fluid', { fluid: 'Hartmann\'s', volume: 1000 }],
+      ],
+    } },
   { name: 'Alaric Dunmore', op: 'debridement', side: 'Left', book: 460, list: 1, urgency: 'Elective', indication: 'Necrotic heel ulcer',
     consents: [['surgical', 450]] },
   { name: 'Hollis Brandt', op: 'knee_scope', side: 'Left', book: 440, list: 1, urgency: 'Elective', indication: 'Locked left knee',
@@ -638,6 +662,38 @@ export function buildSeed(now) {
       step(left, () => dischargeRecovery(db, THEATRE_NURSE, booked.id, destination));
     }
     if (cancel) step(cancel[0], () => cancelCase(db, surgeon, booked.id, CANCEL_REASONS[cancel[1]] ?? CANCEL_REASONS[0]));
+    if (spec.anaesthetic) scheduleAnaesthetic(spec, booked, step, anaesthesiaType);
+  };
+
+  // The anaesthesia record of a case, after the case's own steps so that sign in comes first at the same minute.
+  // Drugs and fluids that have gone from the editable lists are left out.
+  const scheduleAnaesthetic = (spec, booked, step, type) => {
+    const { assessed, induced, ended, addendum, asa, weight, height, entries, vitals: [hr, sbp, dbp] } = spec.anaesthetic;
+    step(assessed, () => saveAssessment(db, ANAES, booked.id, {
+      asa, mallampati: 2, mouthOpening: MOUTH_OPENING[0], neckMovement: NECK_MOVEMENT[0], dentition: DENTITION[0],
+      weight, height, airwayPlan: ['Endotracheal tube'], risksDiscussed: ANAESTHESIA_RISKS[type].slice(0, 3),
+    }, { complete: true }));
+    step(induced, () => recordInduction(db, ANAES, booked.id, {
+      at: clock.toISOString(), airway: { device: 'Endotracheal tube', size: 7.5, grade: 1, attempts: 1 }, regional: null,
+    }));
+    const add = (m, kind, values) => step(m, () => addEntry(db, ANAES, booked.id, kind, values));
+    for (const [m, kind, values] of entries) {
+      if (kind === 'drug' && !DRUGS.some(d => d.name === values.drug)) continue;
+      if (kind === 'fluid' && !FLUIDS.some(f => f.name === values.fluid)) continue;
+      add(m, kind, values);
+    }
+    // Every 5 minutes, up to the end; an open record is charted up to 5 minutes before now.
+    for (let m = induced, n = 0; m >= (ended ?? 5); m -= 5, n++) {
+      const wave = [0, -3, -6, -4, -2, 1][n % 6];
+      add(m, 'vitals', { hr: hr + wave, sbp: sbp + 2 * wave, dbp: dbp + wave, spo2: 99 - (n % 3 ? 0 : 1), etco2: n % 2 ? 4.8 : 5 });
+    }
+    if (ended == null) return;
+    step(ended, () => endAnaesthetic(db, ANAES, booked.id, {
+      at: clock.toISOString(), airway: 'Extubated awake', state: 'Awake', handedTo: THEATRE_NURSE.id,
+      instructions: ['Oxygen', 'Analgesia as charted', 'Antiemetic as needed'].filter(i => RECOVERY_INSTRUCTIONS.includes(i)),
+      instructionsNote: '', handoverNote: 'Uneventful anaesthetic. Reversed and extubated awake.',
+    }));
+    step(addendum, () => addAnaestheticAddendum(db, ANAES, booked.id, 'Seen in recovery: comfortable, no nausea or sore throat.'));
   };
 
   // The insurance is recorded soon after admission, before anything is invoiced.

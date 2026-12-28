@@ -1,11 +1,13 @@
 // The Anaesthesia block of a theatre case: the pre-op assessment, induction, the intra-operative chart, the end of
-// anaesthetic and addenda. Anaesthetists write it; everyone else reads it. The domain enforces every rule.
+// anaesthetic and addenda, and the page that prints them. Anaesthetists write it; everyone else reads it. The domain
+// enforces every rule.
 import { el, runAction, mayRedraw, inputValue, fmtDate, fmtDateTime, hhmm } from './dom.js';
 import { button, actionForm } from './procedures.js';
 import { table, cell } from './supplies.js';
 import { lineChart } from './svgchart.js';
 import { can } from '../roles.js';
-import { ANAESTHESIA_RISKS } from '../data/theatre.js';
+import { ANAESTHESIA_RISKS, THEATRES } from '../data/theatre.js';
+import { operationName } from '../domain/theatre.js';
 import {
   ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, CONDITIONS, AIRWAY_PLANS, AIRWAY_DEVICES,
   SIZED_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES, REGIONAL_SIDES, DRUGS, DOSE_UNITS,
@@ -335,7 +337,9 @@ function entryForm(ctx, c) {
 
 function entryTable(ctx, block, c, entries, may) {
   const { db, actor } = ctx;
-  return table(['Time', 'Kind', 'Details', 'By', 'Actions'], entries.map(e => {
+  // Read only, the last column just says which entries were struck out.
+  const last = may ? 'Actions' : 'Status';
+  return table(['Time', 'Kind', 'Details', 'By', last], entries.map(e => {
     const name = `${KINDS[e.kind].toLowerCase()} ${fmtDateTime(e.at)}`;
     const strike = may && canStrike(e, actor, db.now()) && button('Strike out', () => {
       if (!mayRedraw()) return;
@@ -347,7 +351,7 @@ function entryTable(ctx, block, c, entries, may) {
       cell('Details', details(e),
         e.values.allergy ? el('span', { cls: 'chip allergy', text: `Allergy: ${e.values.allergy} — given despite allergy` }) : null),
       cell('By', e.by.name),
-      cell('Actions', e.struck ? el('span', { cls: 'chip review', text: 'Entered in error' }) : null, strike));
+      cell(last, e.struck ? el('span', { cls: 'chip review', text: 'Entered in error' }) : null, strike));
   }));
 }
 
@@ -413,6 +417,10 @@ function addendumForm(ctx, c) {
   return form;
 }
 
+const addendumViews = addenda => addenda.map(a => el('div', { cls: 'addendum' },
+  el('p', { cls: 'byline muted', text: `Addendum · ${a.by.name}, ${fmtDateTime(a.at)}` }),
+  el('p', { cls: 'note-text', text: a.text })));
+
 // ---- the block ----
 
 function flagChips(flags) {
@@ -461,12 +469,40 @@ export function anaesthesiaBlock(ctx, patient, c, open) {
   if (record) {
     if (addenda.length || may) {
       block.append(section('addenda', 'Addenda',
-        ...addenda.map(a => el('div', { cls: 'addendum' },
-          el('p', { cls: 'byline muted', text: `Addendum · ${a.by.name}, ${fmtDateTime(a.at)}` }),
-          el('p', { cls: 'note-text', text: a.text }))),
+        ...addendumViews(addenda),
         ...(may ? [addendumForm(ctx, c)] : [])));
     }
     block.append(el('p', {}, el('a', { text: 'Print anaesthetic record', attrs: { href: `#/anaesthetic/${c.id}` } })));
   }
   return block;
+}
+
+// ---- the printable record ----
+
+export function anaestheticPrintView(ctx, root, caseId) {
+  const { db } = ctx;
+  const c = db.state.cases.find(x => x.id === caseId);
+  const record = c && anaestheticFor(db, c.id);
+  if (!record) {
+    root.append(el('h1', { text: 'Record not found' }), el('a', { text: 'Back to start', attrs: { href: '#/' } }));
+    return;
+  }
+  const patient = db.state.patients.find(p => p.id === c.patientId);
+  const { assessment, induction, end, addenda } = record;
+  const card = (...kids) => el('div', { cls: 'card' }, ...kids);
+  root.append(el('article', { cls: 'anaesthetic-print anaesthesia' },
+    el('div', { cls: 'toolbar screen-only' },
+      el('button', { cls: 'btn small', text: 'Print', attrs: { type: 'button' }, on: { click: () => window.print() } }),
+      el('a', { text: 'Back to chart', attrs: { href: `#/patient/${encodeURIComponent(patient.id)}/surgery` } })),
+    el('h1', { text: 'Anaesthetic record' }),
+    card(fact('Patient', patient.name), fact('MRN', patient.mrn),
+      fact('Date of birth', patient.dob || 'Not recorded'), fact('Sex', patient.sex),
+      fact('Operation', `${operationName(c)}${c.side ? ` — ${c.side}` : ''}`),
+      fact('Theatre', THEATRES.find(t => t.id === c.theatreId)?.name ?? c.theatreId), fact('Date', c.date),
+      fact('Anaesthetist', findStaff(db, c.anaesthetistId)?.name ?? 'Not assigned')),
+    card(section('assessment', 'Pre-op assessment', ...assessmentView(patient, c, assessment))),
+    card(section('induction', 'Induction and airway', ...inductionView(induction))),
+    card(section('chart', 'Intra-operative chart', ...chartView(ctx, null, c, record, false))),
+    card(section('end', 'End of anaesthetic', ...endView(db, end))),
+    card(section('addenda', 'Addenda', ...(addenda.length ? addendumViews(addenda) : [muted('None.')])))));
 }

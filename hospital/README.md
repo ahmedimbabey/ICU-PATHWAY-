@@ -51,7 +51,7 @@ The admin has a **Staff** page to add staff and reset passwords.
 | Consultant | Consult queue: reply to consultation requests (per specialty) |
 | Admin | Admit and transfer patients; view the audit log; manage staff accounts; restock stores; edit prices; see each patient's charges and the Accounts page |
 | Surgeon | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Books, moves, reorders and cancels operations; surgical consent; WHO checklist; operation note; **Items used** on cases |
-| Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override |
+| Anaesthetist | A doctor: doctor notes, orders, vitals, procedure and transfusion consent, procedures. Anaesthesia consent; WHO checklist; recovery override; anaesthesia record |
 | Theatre nurse | Pre-op checklist; WHO checklist; logging and labelling specimens; recovery (arrival, Aldrete score, discharge); **Items used** on cases; logging supplies on a chart |
 | Pathologist | Histopathology queue: frozen section results, reports and addenda. Not a doctor for notes, orders or consent |
 | Finance | Each patient's charges and the Accounts page; insurance and pre-approvals; voids and manual lines; invoices, payments and receipts |
@@ -163,6 +163,25 @@ The **Theatres** page shows one list per theatre for a day: **Previous day**, **
 **Sample data.** Today's lists hold cases at each stage, including an emergency laparotomy from the ER; there is one case yesterday waiting for consent after waking and two tomorrow. The times are set back from when the data is made, so just after midnight some of today's cases show steps timed the previous evening.
 
 The theatres, operations, anaesthesia types and risks, checklists, lists and Aldrete wording are placeholders in `src/data/theatre.js`.
+
+### Anaesthesia record
+
+Each theatre case has one record, in the **Anaesthesia** block of the case on the Surgery tab. Anaesthetists write it (any of them, on any case); everyone else reads it. A case under **Local** anaesthesia has none. It has four parts, followed by addenda:
+
+- **Pre-op assessment**: ASA grade (with E for emergency), Mallampati, mouth opening, neck movement, dentition, weight and height (with BMI), conditions, airway plan and risks discussed, shown with the patient's allergies, fasting times and booked anaesthesia. **Save** keeps it in progress; **Complete** needs the airway findings, ASA, weight and airway plan. A complete assessment is locked once induction is recorded.
+- **Induction and airway**: recorded once, after WHO sign in: time, airway device and, for a tube, laryngoscopy grade and attempts; site, needle and side for a spinal, epidural or regional block.
+- **Intra-operative chart**: timed entries for vitals, drugs, fluids and blood, losses, ventilator settings and events, from sign in until the end is signed, with graphs and totals. A drug matching an allergy is refused unless **Given despite allergy** is ticked.
+- **End of anaesthetic**: time, airway, patient state, the theatre nurse taking over, recovery instructions and handover note. It is signed once; after that only addenda can be added.
+
+**Not on the medicines chart or the bill.** Drugs and fluids on this record are not orders or doses: they do not go to pharmacy or take stock, and the bill keeps the one anaesthesia fee per case.
+
+**Mistakes.** The person who added a chart entry can **Strike out** it within 2 hours. It stays visible, struck through as **Entered in error**, and leaves the totals and graphs.
+
+**Flags.** **Anaesthetic assessment not complete** (until the end is signed), **Anaesthetic record open** (after WHO sign out, also on the Theatres page) and, in the block, **No vitals for over 5 minutes**. They are reminders: nothing in the theatre flow waits for the record.
+
+**Print.** **Print anaesthetic record** opens a page with the whole record and a **Print** button.
+
+The sample data has one finished record and one still open for the patient in theatre. The lists, ranges and default units and routes are placeholders in `src/data/anaesthesia.js`.
 
 ## Histopathology
 

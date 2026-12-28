@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, root, byTag, buttons, press, formNamed } from './fake-dom.js';
-import { anaesthesiaBlock } from '../src/ui/anaesthesia.js';
+import { anaesthesiaBlock, anaestheticPrintView } from '../src/ui/anaesthesia.js';
 import { theatresView } from '../src/ui/theatre.js';
 import {
   anaestheticFor, saveAssessment, recordInduction, addEntry, endAnaesthetic, addAnaestheticAddendum,
@@ -326,4 +326,51 @@ test('an edited time box keeps the time typed into it', () => {
   const record = anaestheticFor(s.db, s.id);
   assert.equal(record.entries[0].at, at(8, 45));
   assert.equal(record.induction.at, at(8, 30));
+});
+
+function printed(s, caseId = s.id, actor = NURSE) {
+  const page = root();
+  anaestheticPrintView({ db: s.db, actor, rerender: () => {} }, page, caseId);
+  return page;
+}
+
+test('print page: every section, readable by nurse and finance, with only Print and the way back', () => {
+  const s = signedIn();
+  saveAssessment(s.db, ANAES, s.id, {});
+  induce(s);
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 70, at: at(8, 35) });
+  addEntry(s.db, ANAES, s.id, 'vitals', { hr: 74, at: at(8, 40) });
+  addEntry(s.db, ANAES, s.id, 'drug', { drug: 'Propofol', dose: 150 });
+  end(s);
+  addAnaestheticAddendum(s.db, ANAES, s.id, 'Sore throat in recovery');
+  const finance = STAFF.find(x => x.role === 'finance');
+  for (const actor of [NURSE, finance, ANAES]) {
+    const page = printed(s, s.id, actor);
+    assert.equal(byTag(page, 'h1')[0].textContent, 'Anaesthetic record');
+    for (const part of [
+      /Patient: Test Person/, new RegExp(`MRN: ${patient(s).mrn}`), /Operation: Inguinal hernia repair — Right/, /Theatre: /,
+      /Date: 2026-12-20/, /Anaesthetist: Dr\. Linus Carrow/, /Pre-op assessment/, /Induction and airway/,
+      /Intra-operative chart/, /HR 70/, /Propofol 150 mg IV/, /Crystalloid 0 mL/, /End of anaesthetic/,
+      /Handover note: Comfortable/, /Sore throat in recovery/,
+    ]) assert.match(text(page), part);
+    assert.ok(byTag(page, 'svg').length);
+    assert.deepEqual(byTag(page, 'form'), []);
+    assert.deepEqual(buttons(page), ['Print']);
+    const back = byTag(page, 'a').find(a => a.textContent === 'Back to chart');
+    assert.equal(back.attributes.href, `#/patient/${s.pid}/surgery`);
+    clean(page);
+  }
+  let calls = 0;
+  window.print = () => { calls++; };
+  press(printed(s), 'Print');
+  assert.equal(calls, 1);
+});
+
+test('print page: an unknown case, or a case with no record, is not found', () => {
+  const s = setup();
+  for (const id of ['nope', s.id]) {
+    const page = printed(s, id);
+    assert.equal(byTag(page, 'h1')[0].textContent, 'Record not found');
+    assert.deepEqual(buttons(page), []);
+  }
 });

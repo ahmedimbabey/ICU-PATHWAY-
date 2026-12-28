@@ -22,6 +22,7 @@ import { shiftWindow } from '../src/time.js';
 import { procedureStatus, procedureAlerts, proceduresFor } from '../src/domain/procedures.js';
 import { consentState, cleanSignature } from '../src/domain/consent.js';
 import { casesOn, casesFor, caseStatus, caseConsentPending } from '../src/domain/theatre.js';
+import { anaestheticFor, anaestheticFlags } from '../src/domain/anaesthesia.js';
 import { caseFlags } from '../src/domain/surgery-note.js';
 import { chargesFor } from '../src/domain/charges.js';
 import { owed } from '../src/domain/payments.js';
@@ -512,5 +513,62 @@ test('seed: insurance, pre-approvals, invoices, payments and corrections, whatev
     const orin = patients.find(p => p.name === 'Orin Vexley');
     assert.ok(!invoices.some(i => i.patientId === orin.id));
     assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
+  }
+});
+
+const ANAESTHETIC_AUDIT = [
+  'Anaesthetic assessment saved', 'Anaesthetic assessment completed', 'Induction recorded', 'Anaesthetic chart: vitals',
+  'Anaesthetic chart: drug given', 'Anaesthetic chart: fluid given', 'Anaesthetic chart: losses',
+  'Anaesthetic chart: ventilator settings', 'Anaesthetic chart: event', 'Anaesthetic entry struck out',
+  'Anaesthetic ended', 'Anaesthetic addendum',
+];
+
+test('seed: a full anaesthetic record and an open one, whatever the clock', () => {
+  for (const now of [new Date(2026, 11, 21, 7, 0), new Date(2026, 11, 21, 19, 0), new Date(2026, 11, 21, 0, 5)]) {
+    const db = dbAt(now);
+    const named = name => {
+      const [c] = casesFor(db, db.state.patients.find(p => p.name === name).id);
+      return { c, record: anaestheticFor(db, c.id) };
+    };
+    assert.equal(db.state.anaesthetics.length, 2);
+    // Every entry from the minute of sign in up to the ISO time `until`, none struck.
+    const within = ({ c, record }, until) => {
+      const from = Math.floor(Date.parse(c.who.signIn.completeAt) / 60_000) * 60_000;
+      for (const { at, struck } of [record.induction, ...record.entries, ...(record.end ? [record.end] : [])]) {
+        assert.ok(Date.parse(at) >= from && at <= until, `${at} outside the case`);
+        assert.ok(!struck);
+      }
+    };
+
+    const done = named('Nadia Fenton');
+    const { assessment, induction, entries, end, addenda } = done.record;
+    assert.equal(assessment.status, 'complete');
+    assert.deepEqual([induction.airway.device, induction.airway.size, induction.airway.grade, induction.airway.attempts],
+      ['Endotracheal tube', 7.5, 1, 1]);
+    within(done, done.c.who.signOut.completeAt);
+    const of = kind => entries.filter(e => e.kind === kind);
+    const times = of('vitals').map(e => Date.parse(e.at));
+    assert.equal(times[0], Date.parse(induction.at));
+    assert.ok(times.every((t, i) => !i || t - times[i - 1] === 5 * 60_000));
+    assert.ok(Date.parse(end.at) - times.at(-1) <= 5 * 60_000);
+    assert.deepEqual(of('drug').map(e => e.values.drug).sort(),
+      ['Cefazolin', 'Fentanyl', 'Ondansetron', 'Propofol', 'Rocuronium', 'Sugammadex']);
+    assert.deepEqual(of('fluid').map(e => [e.values.fluid, e.values.volume]), [['Hartmann\'s', 1000]]);
+    assert.equal(of('losses')[0].values.bloodLoss, done.c.note.bloodLoss);
+    assert.equal(of('vent')[0].values.mode, 'Volume control');
+    assert.equal(end.handedTo, 'thn-1');
+    assert.equal(addenda.length, 1);
+    assert.deepEqual(anaestheticFlags(db, done.c, now), { assessmentIncomplete: false, recordOpen: false, vitalsGap: false });
+
+    const live = named('Maribel Tashe');
+    assert.equal(live.c.who.signOut.completeAt, null);
+    assert.equal(live.record.assessment.status, 'complete');
+    assert.equal(live.record.end, null);
+    assert.ok(live.record.entries.some(e => e.kind === 'vitals') && live.record.entries.some(e => e.kind === 'drug'));
+    within(live, now.toISOString());
+
+    assert.ok(db.state.audit.every(a => Date.parse(a.at) <= now.getTime()));
+    const audit = db.state.audit.filter(a => a.action.startsWith('anaesthetic'));
+    assert.ok(audit.length && audit.every(a => ANAESTHETIC_AUDIT.includes(a.summary)));
   }
 });

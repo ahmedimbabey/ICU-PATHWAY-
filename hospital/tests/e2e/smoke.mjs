@@ -2410,6 +2410,41 @@ export const STEPS = [
     await page.evaluate(() => window.__hospital.db.reset());
     await signOut(page);
   }],
+  ['anaesthetist adds vitals to an open anaesthetic record and prints it', async ({ page }) => {
+    await page.evaluate(() => window.__hospital.db.reset());
+    const c = await page.evaluate(() => {
+      const { cases, anaesthetics } = window.__hospital.db.state;
+      const open = x => !x.cancelled && x.anaesthesiaType !== 'Local' && x.who.signIn.completeAt
+        && !anaesthetics.find(r => r.caseId === x.id)?.end;
+      // The sample record still open, where there is one.
+      return cases.find(x => open(x) && anaesthetics.some(r => r.caseId === x.id)) ?? cases.find(open);
+    });
+    await signInAs(page, 'A8001');
+    await page.goto(URL_ + `#/patient/${c.patientId}/surgery`);
+    const block = page.locator(`[data-case="${c.id}"] [data-block="anaesthesia"]`);
+    const form = block.locator('form[aria-label="Add chart entry"]');
+    await form.getByLabel('Heart rate').fill('77');
+    await form.getByLabel('Systolic').fill('117');
+    await form.getByLabel('Diastolic').fill('71');
+    await form.locator('button:text-is("Add entry")').click();
+    await block.locator('tbody tr:has-text("HR 77 · BP 117/71")').waitFor();
+    await noStrayValues(page, 'anaesthesia block');
+    await noSidewaysScroll(page, 'surgery tab with an anaesthetic record');
+
+    await block.locator('a:text-is("Print anaesthetic record")').click();
+    const print = page.locator('.anaesthetic-print');
+    await print.locator('h1:text-is("Anaesthetic record")').waitFor();
+    check((await print.innerText()).includes('HR 77'), 'print page lacks the entry');
+    await noStrayValues(page, 'anaesthetic print page');
+    await noSidewaysScroll(page, 'anaesthetic print page');
+    await page.emulateMedia({ media: 'print' });
+    check(!(await print.locator('button, a').filter({ visible: true }).count()), 'controls shown in print');
+    await page.emulateMedia({ media: null });
+    await page.goto(URL_ + '#/anaesthetic/nope');
+    await page.waitForSelector('h1:text-is("Record not found")');
+    await page.evaluate(() => window.__hospital.db.reset());
+    await signOut(page);
+  }],
 ];
 
 async function main() {

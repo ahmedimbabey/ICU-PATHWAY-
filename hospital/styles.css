@@ -153,7 +153,7 @@ td.flag-H,td.flag-L{background:var(--bad-bg);color:var(--bad);font-weight:700}
 svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--fg);border-bottom:1px solid var(--line)}
 .consent-signature{margin:10px 0;break-inside:avoid}
 .consent-signature p{margin:2px 0}
-.consent-view{overflow-wrap:anywhere}
+.consent-view,.anaesthetic-print{overflow-wrap:anywhere}
 /* Procedures tab. Its forms and the consent forms sit inside cards and must fit a phone-width screen. */
 .form.procedure-form,.procedure-form .form-row:not([hidden]){grid-template-columns:minmax(0,1fr)}
 .chip.procedure{white-space:normal}
@@ -218,7 +218,7 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
   body{padding-top:0;background:#fff;color:#000}
   .banner{position:static;border-bottom:1px solid #000}
   #topbar,button,.btn,.tabs,.form input{display:none}
-  .consent-print .card{border:0;padding:0}
+  .consent-print .card,.anaesthetic-print .card{border:0;padding:0}
   .specimen-label .card{border:1px solid #000}
   .chip.ctas{background:#fff;color:#000;border-color:#000}
   .print-only{display:block}
@@ -249,3 +249,4 @@ svg.signature{display:block;width:100%;max-width:300px;height:auto;color:var(--f
 
 /* The anaesthetic graphs have no normal range to shade. */
 .anaesthesia .linechart .band{display:none}
+.anaesthesia .items tr.line-through>td[data-label="Status"]{text-decoration:none;color:inherit}

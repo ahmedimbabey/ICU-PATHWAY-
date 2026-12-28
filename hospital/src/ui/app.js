@@ -17,6 +17,7 @@ import { admitView, complianceView, auditView } from './admin.js';
 import { staffView, roleLabel } from './staff.js';
 import { triageView } from './er.js';
 import { consentPageView, consentPrintView } from './consent.js';
+import { anaestheticPrintView } from './anaesthesia.js';
 import { theatresView } from './theatre.js';
 import { stockView, STOCK_ROLES } from './supplies.js';
 import { equipmentView, viewsEquipment } from './equipment.js';
@@ -61,6 +62,7 @@ registerRoute('/accounts', accountsView);
 registerRoute('/receipt/:id', receiptView);
 registerRoute('/consent/:id', consentPageView);
 registerRoute('/consent/:id/print', (ctx, root, { id }) => consentPrintView(ctx, root, id));
+registerRoute('/anaesthetic/:caseId', (ctx, root, { caseId }) => anaestheticPrintView(ctx, root, caseId));
 
 // Setting the hash fires hashchange (which renders); render directly only if the hash is unchanged.
 function goHome() {
