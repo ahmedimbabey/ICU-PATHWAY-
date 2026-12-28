@@ -1,14 +1,18 @@
-// The anaesthesia record, one per theatre case: the pre-op assessment and induction. Drugs and fluids on it are
-// not medicine orders or doses. Only anaesthetists write it.
+// The anaesthesia record, one per theatre case: the pre-op assessment, induction, the intra-operative chart, the end
+// of anaesthetic and addenda. Drugs and fluids on it are not medicine orders or doses. Only anaesthetists write it.
 import { assertCan } from '../roles.js';
 import { ANAESTHESIA_RISKS } from '../data/theatre.js';
 import {
   ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, CONDITIONS, AIRWAY_PLANS, NOT_APPLICABLE,
   AIRWAY_DEVICES, SIZED_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES, REGIONAL_SIDES,
-  RANGES, TEXT_LIMITS,
+  RANGES, TEXT_LIMITS, DRUGS, DOSE_UNITS, ROUTES, FLUIDS, VENT_MODES, EVENTS, END_AIRWAY, END_STATE,
+  RECOVERY_INSTRUCTIONS, VITALS_GAP_MINUTES,
 } from '../data/anaesthesia.js';
 import { openCase } from './theatre.js';
-import { loggedBy } from './reversal.js';
+import { getPatient } from './patients.js';
+import { findStaff } from './staff.js';
+import { allergyMatch } from './pharmacy.js';
+import { loggedBy, assertReversible, canReverse } from './reversal.js';
 
 const LOCKED = 'Assessment is locked — add an addendum';
 const INCOMPLETE = 'Complete needs ASA, Mallampati, mouth opening, neck movement, dentition, weight and airway plan';
@@ -139,7 +143,9 @@ export function saveAssessment(db, actor, caseId, input, { complete = false } = 
 function airwayFields(input) {
   const device = oneOf(input?.device, AIRWAY_DEVICES, 'Choose an airway device');
   const size = SIZED_DEVICES.includes(device) ? number(input.size, 'size', 0.5, 'Airway size') : null;
-  const inPlace = (device === 'Endotracheal tube' || device === 'Tracheostomy') && !!input.inPlace;
+  const given = input.inPlace === undefined ? false : input.inPlace;
+  if (typeof given !== 'boolean') throw new Error('Say whether the airway was already in place');
+  const inPlace = (device === 'Endotracheal tube' || device === 'Tracheostomy') && given;
   const laryngoscopy = device === 'Endotracheal tube' && !inPlace;
   return {
     device,
@@ -172,4 +178,190 @@ export function recordInduction(db, actor, caseId, input) {
     draftRecord(db, st, c).induction = { at, airway, regional, by: loggedBy(actor) };
   });
   return anaestheticFor(db, caseId);
+}
+
+// ---- intra-operative chart ----
+
+const VITALS = [
+  ['hr', 1, 'Heart rate'], ['sbp', 1, 'Systolic'], ['dbp', 1, 'Diastolic'], ['spo2', 1, 'SpO₂'],
+  ['etco2', 0.1, 'End-tidal CO₂'], ['temp', 0.1, 'Temperature'],
+];
+
+function vitalsValues(input) {
+  const values = Object.fromEntries(VITALS.map(([key, step, label]) => [key, optionalNumber(input[key], key, step, label)]));
+  if (Object.values(values).every(v => v === null)) throw new Error('Enter at least one value');
+  if (values.sbp !== null && values.dbp !== null && values.dbp >= values.sbp) {
+    throw new Error('Diastolic must be below systolic');
+  }
+  return values;
+}
+
+function drugValues(input, patient) {
+  const known = DRUGS.find(d => d.name === input.drug);
+  if (!known) throw new Error('Choose the drug');
+  const dose = number(input.dose, 'dose', 0.01, 'Dose');
+  if (dose === 0) throw new Error('Dose must be above 0');
+  const unit = blank(input.unit) ? known.unit : oneOf(input.unit, DOSE_UNITS, 'Unknown unit');
+  const route = blank(input.route) ? known.route : oneOf(input.route, ROUTES, 'Unknown route');
+  const allergy = allergyMatch(known.name, patient.allergies);
+  if (allergy && input.allergyOverride !== true) {
+    throw new Error(`Allergy: ${allergy} — tick "Given despite allergy" to record it`);
+  }
+  return { drug: known.name, dose, unit, route, allergy };
+}
+
+const fluidValues = input => ({
+  fluid: oneOf(input.fluid, FLUIDS.map(f => f.name), 'Choose the fluid'),
+  volume: number(input.volume, 'volume', 1, 'Volume'),
+});
+
+function lossValues(input) {
+  const bloodLoss = optionalNumber(input.bloodLoss, 'loss', 1, 'Blood loss');
+  const urine = optionalNumber(input.urine, 'loss', 1, 'Urine');
+  if (!bloodLoss && !urine) throw new Error('Enter blood loss or urine');
+  return { bloodLoss, urine };
+}
+
+function ventValues(input) {
+  const values = {
+    mode: oneOf(input.mode, VENT_MODES, 'Choose the ventilator mode'),
+    fio2: optionalNumber(input.fio2, 'fio2', 1, 'FiO₂'),
+    vt: optionalNumber(input.vt, 'vt', 1, 'Tidal volume'),
+    rate: optionalNumber(input.rate, 'rate', 1, 'Rate'),
+    peep: optionalNumber(input.peep, 'peep', 1, 'PEEP'),
+  };
+  if (values.mode === 'Volume control' && (values.vt === null || values.rate === null)) {
+    throw new Error('Volume control needs tidal volume and rate');
+  }
+  return values;
+}
+
+function eventValues(input) {
+  const event = oneOf(input.event, EVENTS, 'Choose the event');
+  const note = limitedText(input.note, 'eventNote', 'Note');
+  if (event === 'Other' && !note) throw new Error('Describe the event');
+  return { event, note };
+}
+
+const ENTRY_KINDS = {
+  vitals: { check: vitalsValues, summary: 'vitals' },
+  drug: { check: drugValues, summary: 'drug given' },
+  fluid: { check: fluidValues, summary: 'fluid given' },
+  losses: { check: lossValues, summary: 'losses' },
+  vent: { check: ventValues, summary: 'ventilator settings' },
+  event: { check: eventValues, summary: 'event' },
+};
+
+// `input.at` is the clinical time, now when left out; `addedAt` is when the entry was made.
+export function addEntry(db, actor, caseId, kind, input) {
+  const c = writableRecord(db, actor, caseId);
+  if (!Object.hasOwn(ENTRY_KINDS, kind)) throw new Error('Unknown entry kind');
+  if (recordOf(db.state, caseId)?.end) throw new Error('Anaesthetic has ended — add an addendum');
+  const at = minuteTime(db, c, input.at === undefined ? db.now().toISOString() : input.at);
+  const { check, summary } = ENTRY_KINDS[kind];
+  const values = check(input, getPatient(db, c.patientId));
+  const id = db.id('ae');
+  db.commit(actor, `anaesthetic-${kind}`, c.patientId, `Anaesthetic chart: ${summary}`, st => {
+    draftRecord(db, st, c).entries.push({
+      id, kind, at, addedAt: db.now().toISOString(), by: loggedBy(actor), values, struck: null,
+    });
+  });
+  return anaestheticFor(db, caseId).entries.find(e => e.id === id);
+}
+
+// An entry as reversal.js sees it.
+const reversible = entry => ({ by: entry.by, reversed: entry.struck });
+
+export const canStrike = (entry, actor, now) => canReverse(reversible(entry), entry.addedAt, actor, now);
+
+// The entry stays on the chart, struck through.
+export function strikeEntry(db, actor, caseId, entryId) {
+  const c = writableRecord(db, actor, caseId);
+  const entry = recordOf(db.state, caseId)?.entries.find(e => e.id === entryId);
+  if (!entry) throw new Error('Unknown entry');
+  assertReversible(reversible(entry), entry.addedAt, actor, db.now());
+  db.commit(actor, 'anaesthetic-strike', c.patientId, 'Anaesthetic entry struck out', st => {
+    recordOf(st, caseId).entries.find(e => e.id === entryId).struck = {
+      at: db.now().toISOString(), by: loggedBy(actor), reason: 'Entered in error',
+    };
+  });
+  return anaestheticFor(db, caseId);
+}
+
+// ISO times in one zone order as text.
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const liveEntries = (record, kind) => (record?.entries ?? []).filter(e => !e.struck && (!kind || e.kind === kind));
+const latestAt = entries => entries.map(e => e.at).sort(byText).at(-1);
+
+// The record as charted: every entry in time order, and the graph and totals without the struck ones.
+export function chartOf(record) {
+  const entries = structuredClone(record?.entries ?? [])
+    .sort((a, b) => byText(a.at, b.at) || byText(a.addedAt, b.addedAt));
+  const live = entries.filter(e => !e.struck);
+  const series = Object.fromEntries(['hr', 'sbp', 'dbp', 'spo2', 'etco2'].map(key => [key,
+    live.filter(e => e.kind === 'vitals' && e.values[key] !== null).map(e => ({ at: e.at, value: e.values[key] }))]));
+  const totals = { crystalloid: 0, colloid: 0, blood: 0, bloodLoss: 0, urine: 0 };
+  for (const { kind, values } of live) {
+    const group = kind === 'fluid' && FLUIDS.find(f => f.name === values.fluid)?.group;
+    if (group) totals[group] += values.volume;
+    if (kind === 'losses') {
+      totals.bloodLoss += values.bloodLoss ?? 0;
+      totals.urine += values.urine ?? 0;
+    }
+  }
+  return { entries, series, totals };
+}
+
+// ---- end of anaesthetic and addenda ----
+
+export function endAnaesthetic(db, actor, caseId, input) {
+  const c = writableRecord(db, actor, caseId);
+  const record = recordOf(db.state, caseId);
+  if (!record?.induction) throw new Error('Record induction first');
+  if (record.end) throw new Error('Anaesthetic is already ended');
+  const at = minuteTime(db, c, input.at);
+  const last = [record.induction.at, latestAt(liveEntries(record))].filter(Boolean).sort(byText).at(-1);
+  if (at < last) throw new Error('End cannot be before the last entry');
+  const airway = oneOf(input.airway, END_AIRWAY, 'Choose the airway at the end');
+  const state = oneOf(input.state, END_STATE, 'Choose the patient state');
+  if (findStaff(db, input.handedTo)?.role !== 'theatre_nurse') throw new Error('Choose the theatre nurse taking over');
+  const end = {
+    at, airway, state, handedTo: input.handedTo,
+    instructions: someOf(input.instructions, RECOVERY_INSTRUCTIONS, 'Unknown recovery instruction'),
+    instructionsNote: limitedText(input.instructionsNote, 'instructionsNote', 'Instructions note'),
+    handoverNote: limitedText(input.handoverNote, 'handover', 'Handover note'),
+    by: loggedBy(actor),
+  };
+  db.commit(actor, 'anaesthetic-end', c.patientId, 'Anaesthetic ended', st => {
+    recordOf(st, caseId).end = end;
+  });
+  return anaestheticFor(db, caseId);
+}
+
+export function addAnaestheticAddendum(db, actor, caseId, text) {
+  const c = writableRecord(db, actor, caseId);
+  if (!recordOf(db.state, caseId)) throw new Error('Nothing recorded yet');
+  const note = limitedText(text, 'addendum', 'Addendum');
+  if (!note) throw new Error('Enter the addendum');
+  db.commit(actor, 'anaesthetic-addendum', c.patientId, 'Anaesthetic addendum', st => {
+    recordOf(st, caseId).addenda.push({ at: db.now().toISOString(), by: loggedBy(actor), text: note });
+  });
+  return anaestheticFor(db, caseId);
+}
+
+// ---- flags ----
+
+// What is missing from case `c`'s record. None where nothing can be written.
+export function anaestheticFlags(db, c, now) {
+  if (c.anaesthesiaType === 'Local' || c.cancelled || getPatient(db, c.patientId).dischargedAt) {
+    return { assessmentIncomplete: false, recordOpen: false, vitalsGap: false };
+  }
+  const record = recordOf(db.state, c.id);
+  const open = !record?.end;
+  const since = record?.induction && (latestAt(liveEntries(record, 'vitals')) ?? record.induction.at);
+  return {
+    assessmentIncomplete: open && record?.assessment?.status !== 'complete',
+    recordOpen: open && !!c.who.signOut.completeAt,
+    vitalsGap: open && !!since && now - Date.parse(since) > VITALS_GAP_MINUTES * 60_000,
+  };
 }
