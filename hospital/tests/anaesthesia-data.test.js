@@ -36,6 +36,9 @@ test('assessment and induction lists', () => {
     'Awake fibreoptic intubation', NOT_APPLICABLE]);
   assert.deepEqual(AIRWAY_DEVICES, ['None', 'Face mask', 'Laryngeal mask', 'Endotracheal tube', 'Tracheostomy']);
   assert.deepEqual(SIZED_DEVICES, ['Laryngeal mask', 'Endotracheal tube', 'Tracheostomy']);
+  // Laryngoscopy grade and attempts are asked for these; Airway already in place is offered for these.
+  assert.deepEqual(data.TUBE_DEVICES, ['Endotracheal tube']);
+  assert.deepEqual(data.IN_PLACE_DEVICES, ['Endotracheal tube', 'Tracheostomy']);
   assert.deepEqual(LARYNGOSCOPY_GRADES, [1, 2, 3, 4, 'Not applicable']);
 });
 

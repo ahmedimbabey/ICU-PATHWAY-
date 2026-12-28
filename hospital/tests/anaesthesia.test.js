@@ -11,6 +11,7 @@ import { makeAccount } from '../src/domain/staff.js';
 import { STAFF } from '../src/roles.js';
 import { PREOP_CHECKLIST, WHO_CHECKLIST } from '../src/data/theatre.js';
 import { makeDb, DOC, NURSE, SURGEON, ANAES, THEATRE_NURSE, ADMIN } from './helpers.js';
+import * as data from '../src/data/anaesthesia.js';
 
 // Sign in is completed at 08:00:30, so 08:00 is the earliest time that can be recorded.
 const START = new Date(2026, 11, 20, 8, 0, 30);
@@ -313,6 +314,10 @@ test('a drug entry takes its default unit and route and checks the dose', () => 
   assert.equal(give(s, { dose: 10000 }).values.dose, 10000);
   assert.equal(give(s, { dose: 0.01 }).values.dose, 0.01);
   refused(s, () => give(s, { dose: 0 }), 'Dose must be above 0');
+  // Stored rounded to its step: a dose that rounds to 0 is refused.
+  refused(s, () => give(s, { dose: 1e-12 }), 'Dose must be above 0');
+  assert.equal(give(s, { dose: 0.1 + 0.2 }).values.dose, 0.3);
+  assert.equal(vitals(s, { temp: 36.1 + 0.2 }).values.temp, 36.3);
   for (const dose of [0.001, -1, 10000.01, '', null]) {
     assert.throws(() => give(s, { dose }), /^Error: Dose must be /, String(dose));
   }
@@ -550,6 +555,49 @@ test('the vitals reminder shows more than 5 minutes after the latest vitals, or 
   assert.equal(gap(8, 36), true);
   ending(s);
   assert.equal(gap(9, 30), false);
+});
+
+test('the vitals reminder counts from induction when the latest vitals came before it', () => {
+  const s = signedIn();
+  const gap = (h, m) => flags(s, new Date(2026, 11, 20, h, m)).vitalsGap;
+  vitals(s, { hr: 70, at: at(8, 10) });
+  induce(s);
+  assert.equal(gap(8, 34), false);
+  assert.equal(gap(8, 36), true);
+});
+
+test('an entry draws its id inside the commit', () => {
+  const s = signedIn();
+  const { db } = s;
+  const { commit, id } = db;
+  let committing = false;
+  const drawn = [];
+  db.commit = (...args) => {
+    committing = true;
+    try { return commit.apply(db, args); } finally { committing = false; }
+  };
+  db.id = prefix => {
+    if (prefix === 'ae') drawn.push(committing);
+    return id.call(db, prefix);
+  };
+  vitals(s, { hr: 70 });
+  assert.deepEqual(drawn, [true]);
+});
+
+test('the device rules follow the lists in the data file', () => {
+  const s = signedIn();
+  const list = data.IN_PLACE_DEVICES;
+  list.push('Laryngeal mask');
+  try {
+    induce(s, { airway: { device: 'Laryngeal mask', size: 4, inPlace: true } });
+  } finally { list.pop(); }
+  assert.equal(anaestheticFor(s.db, s.id).induction.airway.inPlace, true);
+  const other = signedIn();
+  const tubes = data.TUBE_DEVICES;
+  tubes.push('Tracheostomy');
+  try {
+    refused(other, () => induce(other, { airway: { device: 'Tracheostomy', size: 7 } }), 'Choose the laryngoscopy grade');
+  } finally { tubes.pop(); }
 });
 
 test('inPlace must be true or false', () => {

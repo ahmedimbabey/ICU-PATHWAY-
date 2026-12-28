@@ -4,9 +4,9 @@ import { assertCan } from '../roles.js';
 import { ANAESTHESIA_RISKS } from '../data/theatre.js';
 import {
   ASA_GRADES, MALLAMPATI, MOUTH_OPENING, NECK_MOVEMENT, DENTITION, CONDITIONS, AIRWAY_PLANS, NOT_APPLICABLE,
-  AIRWAY_DEVICES, SIZED_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES, NEEDLE_TYPES, REGIONAL_SIDES,
-  RANGES, TEXT_LIMITS, DRUGS, DOSE_UNITS, ROUTES, FLUIDS, VENT_MODES, EVENTS, END_AIRWAY, END_STATE,
-  RECOVERY_INSTRUCTIONS, VITALS_GAP_MINUTES,
+  AIRWAY_DEVICES, SIZED_DEVICES, TUBE_DEVICES, IN_PLACE_DEVICES, LARYNGOSCOPY_GRADES, REGIONAL_TYPES, REGIONAL_SITES,
+  NEEDLE_TYPES, REGIONAL_SIDES, RANGES, TEXT_LIMITS, DRUGS, DOSE_UNITS, ROUTES, FLUIDS, VENT_MODES, EVENTS, END_AIRWAY,
+  END_STATE, RECOVERY_INSTRUCTIONS, VITALS_GAP_MINUTES,
 } from '../data/anaesthesia.js';
 import { openCase } from './theatre.js';
 import { getPatient } from './patients.js';
@@ -74,7 +74,7 @@ function someOf(value, list, message) {
   return [...new Set(value.map(v => oneOf(v, list, message)))];
 }
 
-// A number within RANGES[key] that is a whole multiple of `step`.
+// A number within RANGES[key] that is a whole multiple of `step`, stored rounded to the step (0.1 + 0.2 is 0.3).
 function number(value, key, step, label) {
   const [low, high] = RANGES[key];
   const n = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
@@ -83,7 +83,8 @@ function number(value, key, step, label) {
     const unit = step === 1 ? ', whole numbers' : ` in steps of ${step}`;
     throw new Error(`${label} must be ${low} to ${high}${unit}`);
   }
-  return n;
+  const decimals = String(step).split('.')[1]?.length ?? 0;
+  return Number((Math.round(steps) * step).toFixed(decimals));
 }
 
 const optionalNumber = (value, key, step, label) => blank(value) ? null : number(value, key, step, label);
@@ -145,8 +146,8 @@ function airwayFields(input) {
   const size = SIZED_DEVICES.includes(device) ? number(input.size, 'size', 0.5, 'Airway size') : null;
   const given = input.inPlace === undefined ? false : input.inPlace;
   if (typeof given !== 'boolean') throw new Error('Say whether the airway was already in place');
-  const inPlace = (device === 'Endotracheal tube' || device === 'Tracheostomy') && given;
-  const laryngoscopy = device === 'Endotracheal tube' && !inPlace;
+  const inPlace = IN_PLACE_DEVICES.includes(device) && given;
+  const laryngoscopy = TUBE_DEVICES.includes(device) && !inPlace;
   return {
     device,
     size,
@@ -260,8 +261,9 @@ export function addEntry(db, actor, caseId, kind, input) {
   const at = minuteTime(db, c, input.at === undefined ? db.now().toISOString() : input.at);
   const { check, summary } = ENTRY_KINDS[kind];
   const values = check(input, getPatient(db, c.patientId));
-  const id = db.id('ae');
+  let id;
   db.commit(actor, `anaesthetic-${kind}`, c.patientId, `Anaesthetic chart: ${summary}`, st => {
+    id = db.id('ae');
     draftRecord(db, st, c).entries.push({
       id, kind, at, addedAt: db.now().toISOString(), by: loggedBy(actor), values, struck: null,
     });
@@ -358,7 +360,9 @@ export function anaestheticFlags(db, c, now) {
   }
   const record = recordOf(db.state, c.id);
   const open = !record?.end;
-  const since = record?.induction && (latestAt(liveEntries(record, 'vitals')) ?? record.induction.at);
+  // From the later of induction and the latest vitals.
+  const since = record?.induction && [record.induction.at, latestAt(liveEntries(record, 'vitals'))]
+    .filter(Boolean).sort(byText).at(-1);
   return {
     assessmentIncomplete: open && record?.assessment?.status !== 'complete',
     recordOpen: open && !!c.who.signOut.completeAt,
