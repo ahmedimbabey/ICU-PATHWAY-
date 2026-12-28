@@ -65,11 +65,20 @@ const choices = (legend, names, chosen = []) => {
   const set = el('fieldset', { cls: 'checklist' }, el('legend', { text: legend }), ...boxes.map(x => check(x.name, x.box)));
   return { set, chosen: () => boxes.filter(x => x.box.checked).map(x => x.name) };
 };
-// The box for the time something happened, now to start with.
+// The box for the time something happened, showing now. `value()` is what was typed into it, or undefined if it
+// was left alone: the card may have been drawn long before it is saved.
 const timeBox = now => {
   const box = input('datetime-local');
   box.value = `${fmtDate(now)}T${hhmm(now)}`;
-  return box;
+  let edited = false;
+  box.addEventListener('input', () => { edited = true; });
+  return {
+    box,
+    value: () => {
+      const typed = inputValue(box); // refuses a half-typed time, edited or not
+      return edited ? typed : undefined;
+    },
+  };
 };
 
 const fact = (label, text) => el('p', { cls: 'note-text' }, el('strong', { text: `${label}: ` }), String(text));
@@ -194,7 +203,7 @@ function inductionForm(ctx, c) {
   const { form, row, actions } = openForm(ctx, {
     title: 'Induction', submit: 'Record induction',
     save: () => recordInduction(ctx.db, ctx.actor, c.id, {
-      at: inputValue(at),
+      at: at.value() ?? ctx.db.now().toISOString(),
       airway: {
         device: device.value, size: numberOf(size), grade: grade.value, attempts: numberOf(attempts),
         inPlace: inPlace.checked,
@@ -218,7 +227,7 @@ function inductionForm(ctx, c) {
   device.addEventListener('change', sync);
   inPlace.addEventListener('change', sync);
   sync();
-  form.append(row('Time', at), row('Airway device', device), sizeRow, inPlaceRow, gradeRow, attemptsRow);
+  form.append(row('Time', at.box), row('Airway device', device), sizeRow, inPlaceRow, gradeRow, attemptsRow);
   if (regional) {
     form.append(row('Site', regional.site), row('Needle gauge', regional.gauge), row('Needle type', regional.needleType),
       row('Side', regional.side));
@@ -313,14 +322,14 @@ function entryForm(ctx, c) {
   let fields;
   const { form, row, actions } = openForm(ctx, {
     title: 'Add chart entry', submit: 'Add entry',
-    save: () => addEntry(ctx.db, ctx.actor, c.id, kind.value, { at: inputValue(at), ...fields[kind.value].read() }),
+    save: () => addEntry(ctx.db, ctx.actor, c.id, kind.value, { at: at.value(), ...fields[kind.value].read() }),
   });
   fields = Object.fromEntries(Object.keys(KINDS).map(k => [k, kindFields(k, row)]));
   const groups = Object.entries(fields).map(([k, f]) => [k, el('div', { cls: 'form-row' }, ...f.rows)]);
   const sync = () => { for (const [k, group] of groups) group.hidden = k !== kind.value; };
   kind.addEventListener('change', sync);
   sync();
-  form.append(row('Kind', kind), row('Time', at), ...groups.map(([, group]) => group), actions);
+  form.append(row('Kind', kind), row('Time', at.box), ...groups.map(([, group]) => group), actions);
   return form;
 }
 
@@ -385,11 +394,11 @@ function endForm(ctx, c) {
   const { form, row, actions } = openForm(ctx, {
     title: 'End of anaesthetic', submit: 'Sign end of anaesthetic',
     save: () => endAnaesthetic(ctx.db, ctx.actor, c.id, {
-      at: inputValue(at), airway: airway.value, state: state.value, handedTo: handedTo.value,
+      at: at.value() ?? ctx.db.now().toISOString(), airway: airway.value, state: state.value, handedTo: handedTo.value,
       instructions: instructions.chosen(), instructionsNote: instructionsNote.value, handoverNote: handoverNote.value,
     }),
   });
-  form.append(row('Time', at), row('Airway at the end', airway), row('Patient state', state), row('Handed over to', handedTo),
+  form.append(row('Time', at.box), row('Airway at the end', airway), row('Patient state', state), row('Handed over to', handedTo),
     instructions.set, row('Instructions note', instructionsNote), row('Handover note', handoverNote), actions);
   return form;
 }

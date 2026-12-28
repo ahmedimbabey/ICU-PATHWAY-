@@ -287,3 +287,43 @@ test('no undefined, null or NaN anywhere, for a fresh and a full record', () => 
   clean(block(s));
   clean(block(s, NURSE, false));
 });
+
+// The card is drawn at 09:00 and each form saved 20 minutes later.
+function lateForms() {
+  const s = signedIn();
+  const node = block(s);
+  const induction = formNamed(node, 'Induction');
+  set(induction, 'Airway device', 'Face mask');
+  const vitals = formNamed(node, 'Add chart entry');
+  set(vitals, 'Heart rate', '72');
+  s.setNow(new Date(2026, 11, 20, 9, 20));
+  return { s, induction, vitals };
+}
+
+test('an untouched time box records the time of saving, not of drawing', () => {
+  const { s, induction, vitals } = lateForms();
+  submit(vitals);
+  submit(induction);
+  const record = anaestheticFor(s.db, s.id);
+  assert.equal(record.entries[0].at, at(9, 20));
+  assert.equal(record.induction.at, at(9, 20));
+  const form = formNamed(block(s), 'End of anaesthetic');
+  set(form, 'Airway at the end', 'Extubated awake');
+  set(form, 'Patient state', 'Awake');
+  set(form, 'Handed over to', 'thn-1');
+  s.setNow(new Date(2026, 11, 20, 9, 40));
+  submit(form);
+  assert.equal(anaestheticFor(s.db, s.id).end.at, at(9, 40));
+});
+
+test('an edited time box keeps the time typed into it', () => {
+  const { s, induction, vitals } = lateForms();
+  for (const [form, time] of [[vitals, '2026-12-20T08:45'], [induction, '2026-12-20T08:30']]) {
+    set(form, 'Time', time);
+    control(form, 'Time').emit('input');
+    submit(form);
+  }
+  const record = anaestheticFor(s.db, s.id);
+  assert.equal(record.entries[0].at, at(8, 45));
+  assert.equal(record.induction.at, at(8, 30));
+});
