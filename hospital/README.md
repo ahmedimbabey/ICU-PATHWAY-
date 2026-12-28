@@ -168,20 +168,22 @@ The theatres, operations, anaesthesia types and risks, checklists, lists and Ald
 
 Each theatre case has one record, in the **Anaesthesia** block of the case on the Surgery tab. Anaesthetists write it (any of them, on any case); everyone else reads it. A case under **Local** anaesthesia has none. It has four parts, followed by addenda:
 
-- **Pre-op assessment**: ASA grade (with E for emergency), Mallampati, mouth opening, neck movement, dentition, weight and height (with BMI), conditions, airway plan and risks discussed, shown with the patient's allergies, fasting times and booked anaesthesia. **Save** keeps it in progress; **Complete** needs the airway findings, ASA, weight and airway plan. A complete assessment is locked once induction is recorded.
+- **Pre-op assessment**: ASA grade (with E for emergency), Mallampati, mouth opening, neck movement, dentition, weight and height (with BMI), conditions, airway plan and risks discussed, shown with the patient's allergies, fasting times and booked anaesthesia. **Save** keeps it in progress; **Complete** needs the airway findings, ASA, weight and airway plan. Once saved, it is changed with **Edit assessment**; editing a complete one, Enter (or **Complete**) keeps it complete and **Save** makes it in progress again. A complete assessment is locked once induction is recorded.
 - **Induction and airway**: recorded once, after WHO sign in: time, airway device and, for a tube, laryngoscopy grade and attempts; site, needle and side for a spinal, epidural or regional block.
-- **Intra-operative chart**: timed entries for vitals, drugs, fluids and blood, losses, ventilator settings and events, from sign in until the end is signed, with graphs and totals. A drug matching an allergy is refused unless **Given despite allergy** is ticked.
-- **End of anaesthetic**: time, airway, patient state, the theatre nurse taking over, recovery instructions and handover note. It is signed once; after that only addenda can be added.
+- **Intra-operative chart**: timed entries for vitals, drugs, fluids and blood, losses, ventilator settings and events, from sign in until the end is signed, with graphs and totals under **Chart** (folded away after the end). Each entry is one line; the block lists the latest 10, with **Show all**. A drug matching an allergy is refused unless **Given despite allergy** is ticked.
+- **End of anaesthetic** (behind **End anaesthetic**): time, airway, patient state, the theatre nurse taking over, recovery instructions and handover note. It is signed once; after that only addenda can be added (**Add addendum**), and a mistaken entry can still be struck out by its author within 2 hours.
+
+**Times.** Each time box shows the time the form was drawn. Left as it is, it records the time you save, as the hint under it says; a time typed into it is kept.
 
 **Not on the medicines chart or the bill.** Drugs and fluids on this record are not orders or doses: they do not go to pharmacy or take stock, and the bill keeps the one anaesthesia fee per case.
 
-**Mistakes.** The person who added a chart entry can **Strike out** it within 2 hours. It stays visible, struck through as **Entered in error**, and leaves the totals and graphs.
+**Mistakes.** The person who added a chart entry can strike it out (**Strike out**) within 2 hours of adding it. It stays visible, struck through as **Entered in error**, and leaves the totals and graphs.
 
-**Flags.** **Anaesthetic assessment not complete** (until the end is signed), **Anaesthetic record open** (after WHO sign out, also on the Theatres page) and, in the block, **No vitals for over 5 minutes**. They are reminders: nothing in the theatre flow waits for the record.
+**Flags.** **Anaesthetic assessment not complete** (until the end is signed), **Anaesthetic record open** (after WHO sign out, also on the Theatres page) and, in the block, **No vitals for over 5 minutes** (counted from the later of induction and the latest vitals). They are reminders: nothing in the theatre flow waits for the record.
 
 **Print.** **Print anaesthetic record** opens a page with the whole record and a **Print** button.
 
-The sample data has one finished record and one still open for the patient in theatre. The lists, ranges and default units and routes are placeholders in `src/data/anaesthesia.js`.
+The sample data has one full finished record, one still open for the patient in theatre, and a short finished record for each other signed-out case. The lists, ranges and default units and routes are placeholders in `src/data/anaesthesia.js`.
 
 ## Histopathology
 

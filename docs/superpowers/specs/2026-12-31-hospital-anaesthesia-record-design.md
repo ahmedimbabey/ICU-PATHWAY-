@@ -85,8 +85,9 @@ Fields:
 
 Rules:
 - **Save** keeps it as "In progress" (anyone may see it, any anaesthetist may change it). **Complete** needs ASA,
-  Mallampati, mouth opening, neck movement, dentition, weight and airway plan. Saving after Complete keeps it
-  Complete only if it still has them.
+  Mallampati, mouth opening, neck movement, dentition, weight and airway plan. Editing a Complete assessment,
+  **Save** stores it as In progress; Complete must be chosen again (in that form Complete is the default, so
+  Enter keeps it Complete).
 - A Complete assessment can be changed until induction is recorded; then it is locked and corrections are
   addenda. An assessment that is not Complete (or missing) stays editable until the end is signed, so an
   emergency induced before assessment can still be assessed (my call). Induction does not require it.
@@ -116,6 +117,10 @@ Entries can be added from the completion of WHO sign in until the end is signed,
 minute (default now): not before the sign-in minute, not in the future. They may be entered late, in any
 order; the chart sorts by time.
 
+Time boxes (induction, entries, end) show the time the form was drawn. A box left as it is records the time of
+saving, not of drawing, and says so under it ("Leave as is to record the time you save"); a time typed into it is
+kept.
+
 Kinds:
 - **Vitals**: heart rate 20–250, systolic 40–300, diastolic 20–200 and below systolic, SpO₂ 50–100 %,
   end-tidal CO₂ 0–15 kPa (one decimal), temperature 30–43 °C (one decimal). At least one value.
@@ -141,16 +146,23 @@ Kinds:
   `Desaturation`, `Bronchospasm`, `Anaphylaxis suspected`, `Cardiac arrest`, `Other`, with a note up to 200
   characters (required for Other).
 
-Mistakes: the person who added an entry can strike it out within 2 hours (the existing `assertReversible`
-rule); it stays visible, struck through, with "Entered in error", and leaves the totals and the graph.
+Mistakes: the person who added an entry can strike it out within 2 hours of adding it (the existing
+`assertReversible` rule), also after the end is signed; it stays visible, struck through, with "Entered in
+error", and leaves the totals and the graph.
 
 Shown in the block:
-- A graph over time of heart rate, blood pressure (systolic and diastolic), SpO₂ and end-tidal CO₂, one small
-  line chart each (the existing `lineChart`).
-- Totals: fluids in (crystalloid, colloid, blood products), blood loss, urine.
-- A table of all entries in time order.
-- While the anaesthetic is open, **No vitals for over 5 minutes** shows when the latest vitals entry, or
-  induction if none, is more than 5 minutes ago. A reminder only.
+- Under **Chart** (folded away once the anaesthetic has ended): a graph over time of heart rate, blood pressure
+  (systolic and diastolic), SpO₂ and end-tidal CO₂, one small line chart each (the existing `lineChart`), and
+  totals: fluids in (crystalloid, colloid, blood products), blood loss, urine.
+- The entries in time order, one line each (time · kind · details · by): the latest 10, with **Show all <n>
+  entries**. The print page lists them all.
+- While the anaesthetic is open, **No vitals for over 5 minutes** shows when the later of induction and the
+  latest vitals entry is more than 5 minutes ago (vitals charted before induction do not count after it). A
+  reminder only.
+
+On a phone the block stays short: the assessment form is open only until there is an assessment, then behind
+**Edit assessment**; the end and addendum forms are behind **End anaesthetic** and **Add addendum**, each with
+Cancel. The entry form stays open while the anaesthetic is open.
 
 ## End of anaesthetic
 
@@ -162,8 +174,9 @@ Shown in the block:
 - Recovery instructions: any of `Oxygen`, `Analgesia as charted`, `PCA`, `Antiemetic as needed`,
   `Blood glucose checks`, `Observe regional block`, `Call anaesthetist if Aldrete below 9`, plus a note up to
   1,000 characters, and a handover note up to 1,000 characters.
-- Signed once; then the record is closed and only addenda can be added (any anaesthetist, text up to 1,000
-  characters, each with author and time).
+- Signed once; then the record is closed: only addenda can be added (any anaesthetist, text up to 1,000
+  characters, each with author and time), and a mistaken entry can still be struck out by its author within 2
+  hours.
 - After WHO sign out, a non-Local case whose anaesthetic is not ended (including one with no record yet) shows
   **Anaesthetic record open** on the case card and the theatre list, until the end is signed. Neither flag shows
   on a cancelled case or for a discharged patient, since nothing can be written then (my call). It does not block recovery arrival or discharge.
@@ -187,8 +200,10 @@ No drug names, doses, values or notes.
 
 - A finished case gets a full record (complete assessment, induction with a tube, about an hour of vitals every
   5 minutes, induction drugs, fluids, losses, ventilator settings, an end and handover). A case in theatre now,
-  if the seed has one, gets an assessment, induction and a few entries, open. Times are relative to `db.now()`;
-  the seed builds at 07:00, 19:00 and 00:05.
+  if the seed has one, gets an assessment, induction and a few entries, open. Every other signed-out case that
+  is not under Local gets a short finished record (complete assessment, induction, 3–4 vitals, end), so the
+  Theatres list does not show it as open for good. Times are relative to `db.now()`; the seed builds at 07:00,
+  19:00 and 00:05.
 - README: an Anaesthesia record section in the theatre part.
 - Smoke: log in as A8001, open a case's Anaesthesia block, add a vitals entry, see it in the table, open the
   print page.
